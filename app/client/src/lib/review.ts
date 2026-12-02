@@ -23,6 +23,14 @@ export function describeChange(change: DriveChange): string {
   }
 }
 
+const SHORT: Record<string, string> = { MOVED: 'Moved', RENAMED: 'Renamed', CONTENT: 'Replaced', RESTORED: 'Restored' };
+
+/** The badge's one word: "Moved" when that is all that happened, "Changed" for more. */
+export function changeLabel(changes: DriveChange[] | undefined): string {
+  const kinds = [...new Set((changes ?? []).map((c) => c.kind))];
+  return kinds.length === 1 ? SHORT[kinds[0]] ?? 'Changed' : 'Changed';
+}
+
 /** One sentence for everything that changed: "Renamed …; moved …". */
 export function describeChanges(changes: DriveChange[] | undefined): string {
   if (!changes?.length) return '';
@@ -38,3 +46,11 @@ export function reviewMeaning(reason: ReviewReason | undefined, changes?: DriveC
   }
   return 'Added in Google Drive and picked up by the sync. Its type was guessed and it has no real tags yet — review it and tag it.';
 }
+
+// What the sync writes on every folder and file it adopts. Shown on every row
+// it was noise, so screens show a description only when somebody wrote one.
+const AUTO_DESCRIPTIONS = new Set([
+  'Found in Google Drive and added automatically.',
+  'Adopted from Google Drive during reconciliation.',
+]);
+export const ownDescription = (d: string | null | undefined): boolean => Boolean(d && !AUTO_DESCRIPTIONS.has(d.trim()));

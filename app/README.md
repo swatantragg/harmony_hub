@@ -82,6 +82,32 @@ restart does not cause one — and the nightly reconciliation's listing is reuse
 A full walk also probes, with one `files.get` each, every known file and folder it did not
 see, to tell "deleted" from "moved out of the library" from "in the bin".
 
+**One row per Drive item.** Every process loads the catalogue once and only sees its own
+writes, so two servers syncing one database (a laptop and the deployed app) used to adopt
+the same Drive folder under two random ids, and the library listed it twice. Adopted rows
+now take ids derived from the Drive id (`folder_<sha1 12>`, a UUID-shaped `assetId`), so both
+write the same row. Every pass also folds rows that already share a `driveFolderId` or
+`drive.fileId` into one — the reviewed, tagged, oldest one — carrying tags, review and share
+links across and marking the rest `deletedAt` + `mergedInto`.
+
+**What a full walk puts right.** Drive's parent is where a row belongs, always. A row filed
+under the wrong parent (a duplicate, a folder that never was in Drive, the top level) is
+re-filed quietly; only a parent that differs from the one recorded last pass
+(`driveParentId` on folders, `drive.parentId` on files) counts as a move somebody made and
+is flagged for review. Folder rows with no Drive folder are taken off the lists
+(`driveState: 'MISSING'`, `notInDrive: true`); a row deleted here whose folder is still in
+Drive is brought back; anything the walk did not find beyond the `files.get` probe budget
+is marked gone instead of staying listed. `MIRROR_REVISION` in `services/sync.js` makes the
+first automatic pass after an upgrade a full walk, so this happens straight away.
+
+**What is listed.** Files in the Drive bin or gone from Drive (`TRASHED`, `MISSING`) are not
+counted or listed in folders, on the dashboard or in search unless a status filter asks for
+them (`services/listing.js`). `GET /api/folders/root` answers the top of the library — the
+top-level folders and the files beside them — for the Folders page. Folder and file lists
+can be arranged by name, size, number of files (folders, counted through every subfolder) or
+date; the choice is kept in `localStorage`. Whole-drive mode creates nothing in Drive (it used
+to create a `Quarantine` folder at the top of My Drive on every boot).
+
 **Pressing sync.** The top bar, Storage health and Review share one run
 (`client/src/lib/sync.ts`): `POST /api/admin/storage/sync` with `wait: false` starts it — or
 joins the one already going — and answers at once with a `runId`; the client polls
@@ -100,9 +126,10 @@ after 90 days by a TTL index; `GET /api/admin/storage/sync/history` and
 
 **Review.** Nothing in the mirror invents a tag or a category, and search runs on exactly
 those. So everything the mirror adopts is stamped `origin: 'DRIVE'`, `reviewedAt: null` and
-badged **New**; and every rename, move, replacement or restore it follows on a row somebody
-had already reviewed is recorded in `driveChanges` (`{ kind, from, to, at }`, folded per
-kind, dropped again if it is undone in Drive) and badged **Changed**. The **Review** page
+badged **New**; and every rename, move, replacement or restore it follows is recorded in
+`driveChanges` (`{ kind, from, to, at }`, folded per kind, dropped again if it is undone in
+Drive) and badged with what happened — **Moved**, **Renamed**, **Replaced**, or **Changed**
+for more than one — even on a row that is still New. The **Review** page
 (`GET /api/review`, sidebar count from `GET /api/review/count`) lists both, newest first,
 with what changed; **Check tags** opens the details editor — type, **song**, folder, tags —
 and **Looks right** clears one or many (`POST /api/review/done` with `assetIds` and/or

@@ -462,6 +462,9 @@ adminRouter.post('/storage/findings/:findingId/resolve', requires('admin:storage
       }
 
       case 'quarantine': {
+        if (!ROOTS.quarantine) {
+          return problem(res, 422, 'Unprocessable Entity', 'There is no Quarantine folder when the library is the whole Drive. Move the file in Google Drive, or bin it.');
+        }
         const drive = await storage.move(fileId, { toParentId: ROOTS.quarantine, fromParentId: null });
         return complete(`Moved to the Quarantine folder in Drive (${drive.name}).`);
       }

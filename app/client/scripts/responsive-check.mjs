@@ -132,7 +132,17 @@ const FIXTURES = `
         <span class="row-main"><span class="name-line"><button class="row-title link-button truncate">raag_final_master_v3_extended_mix_2026_mastered.wav</button><span class="new-badge changed">Changed</span></span>
         <span class="row-sub">Moved from “Reels” to “Masters / 2026 / Festival cuts”; renamed from “raag.wav” to “raag_final_master_v3_extended_mix_2026_mastered.wav” 3 minutes ago.</span></span>
         <span class="row-tight review-actions"><span class="badge">Available</span><button class="btn btn-primary btn-sm">Check tags</button><button class="btn btn-secondary btn-sm">Looks right</button></span></div></div>
-      <footer class="build-tag">SK-V6.1.0</footer>
+      <div class="spread page-head"><div class="title-row"><h1 class="t-display" style="font-size:clamp(28px,3.4vw,40px)">Review</h1>
+        <button type="button" class="info-tip" aria-label="About Review"><svg width="15" height="15"></svg></button></div>
+        <div class="row-tight" style="flex-wrap:wrap"><button class="btn btn-secondary">Check Drive now</button><button class="btn btn-primary">Open Google Drive</button></div></div>
+      <div class="note"><svg width="15" height="15"></svg><div class="grow"><b>Only folders waiting for review</b> <button type="button" class="info-tip sm"><svg width="12" height="12"></svg></button></div><button class="btn btn-ghost btn-sm">Show every folder</button></div>
+      <div class="field"><div class="label-row"><label class="label">How long should it work?</label><button type="button" class="info-tip sm"><svg width="12" height="12"></svg></button></div></div>
+      <div role="tooltip" class="info-pop" style="top:120px;left:8px"><p>Files are added, renamed and moved in Google Drive, and the library follows by itself. What it cannot do is choose a file’s type and tags — and those are what search finds things by.</p><p>Everything here was added or changed in Drive since anybody looked. Check each one, fix its type and tags, and mark it reviewed.</p></div>
+      <section class="stack-3"><div class="section-head"><h2 class="t-h3">Files at the top level <span class="section-count">1,204</span></h2>
+        <span class="arrange"><svg class="arrange-icon" width="14" height="14"></svg><button type="button" class="select select-trigger arrange-select" aria-label="Arrange files" style="width:auto"><span class="select-value">Least recently updated</span><svg width="15" height="15"></svg></button></span></div>
+        <div class="panel rows"><div class="row-item"><span class="row-icon info"><svg width="20" height="20"></svg></span><span class="row-main"><span class="name-line"><span class="row-title">GG App Launch Event - 16th Jan</span><span class="new-badge changed">Moved</span></span></span>
+        <span class="row-meta" title="Everything inside, its subfolders included"><span>12,431 files</span><b>482.6 GB</b></span></div></div></section>
+      <footer class="build-tag">SK-V6.1.1</footer>
     </div>
   </div>
 </div>

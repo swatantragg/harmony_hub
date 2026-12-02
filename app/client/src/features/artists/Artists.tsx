@@ -15,6 +15,7 @@ import type { Artist, ArtistFolder } from '../../lib/types';
 import {
   FiltersDialog, SearchResults, SearchToolbar, useAssetSearch,
 } from '../search/searchControls';
+import { InfoTip } from '../../components/InfoTip';
 
 const ARTIST_SORTS = [
   ['name', 'Name — A to Z'],
@@ -406,9 +407,11 @@ export function ArtistDetail() {
             </>
           )}
           {(data.looseCount ?? 0) > 0 && (
-            <div className="hint" style={{ marginTop: 14 }}>
-              {pluralise(data.looseCount!, 'file')} of theirs {data.looseCount === 1 ? 'is' : 'are'} not in
-              any folder — they sit at the library root. The <b>Everything</b> tab includes them.
+            <div className="hint row-tight" style={{ marginTop: 14 }}>
+              {pluralise(data.looseCount!, 'file')} not in any folder
+              <InfoTip label="Where these are" className="sm" size={12}>
+                <p>They sit at the top level of the library. The <b>Everything</b> tab includes them.</p>
+              </InfoTip>
             </div>
           )}
         </section>

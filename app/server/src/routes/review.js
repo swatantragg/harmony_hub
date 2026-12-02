@@ -2,7 +2,7 @@ import express from 'express';
 import { db, persist, allAssets, assetContext } from '../db.js';
 import { authenticate, requires, problem } from '../middleware/auth.js';
 import { shape } from '../services/assets.js';
-import { awaitingReview, fileNeedsReview, isNewFromDrive, markReviewed, reviewReason } from '../services/review.js';
+import { awaitingReview, fileNeedsReview, hasDriveChanges, isNewFromDrive, markReviewed, reviewReason } from '../services/review.js';
 import { record } from '../services/audit.js';
 import { syncState } from '../services/sync.js';
 import * as storage from '../services/storage.js';
@@ -34,13 +34,13 @@ export function reviewCounts() {
   const out = { newFiles: 0, changedFiles: 0, newFolders: 0, changedFolders: 0 };
   for (const { asset } of allAssets()) {
     if (!fileNeedsReview(asset)) continue;
-    if (isNewFromDrive(asset)) out.newFiles += 1;
-    else out.changedFiles += 1;
+    if (hasDriveChanges(asset)) out.changedFiles += 1;
+    else out.newFiles += 1;
   }
   for (const folder of db.folders) {
     if (!listedFolder(folder) || !awaitingReview(folder)) continue;
-    if (isNewFromDrive(folder)) out.newFolders += 1;
-    else out.changedFolders += 1;
+    if (hasDriveChanges(folder)) out.changedFolders += 1;
+    else out.newFolders += 1;
   }
   out.files = out.newFiles + out.changedFiles;
   out.folders = out.newFolders + out.changedFolders;
@@ -80,8 +80,10 @@ reviewRouter.get('/', (req, res) => {
 
   const wanted = (row) => {
     if (!awaitingReview(row)) return false;
-    if (reason === 'new' && !isNewFromDrive(row)) return false;
-    if (reason === 'changed' && isNewFromDrive(row)) return false;
+    // Changed wins over New, as on the badge: a new file that was then moved
+    // is listed with the moves.
+    if (reason === 'new' && (hasDriveChanges(row) || !isNewFromDrive(row))) return false;
+    if (reason === 'changed' && !hasDriveChanges(row)) return false;
     return true;
   };
 

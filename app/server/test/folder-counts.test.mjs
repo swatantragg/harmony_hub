@@ -43,6 +43,7 @@ before(async () => {
         folder('folder_leaf', 'Cuts', { parentId: 'folder_mid' }),
         folder('folder_gone', 'Deleted', { parentId: 'folder_top', deletedAt: now }),
         folder('folder_other', 'Other'),
+        folder('folder_stuck', 'Stuck', { driveFolderId: 'drive-stuck' }),
       ],
       unfiled: [
         asset('top_1', 'folder_top', 100),
@@ -67,13 +68,13 @@ describe('folder counts', () => {
     const res = await admin.send('/api/folders?parentId=root');
     assert.equal(res.status, 200);
     const top = res.body.data.find((f) => f._id === 'folder_top');
-    assert.equal(top.assetCount, 2, 'the deleted file is not counted');
-    assert.equal(top.totalBytes, 300);
-    assert.deepEqual(top.byStatus, { AVAILABLE: 1, MISSING: 1 });
-    assert.equal(top.needsAttention, 1);
+    assert.equal(top.assetCount, 1, 'neither the deleted file nor the one gone from Drive is counted');
+    assert.equal(top.totalBytes, 100);
+    assert.deepEqual(top.byStatus, { AVAILABLE: 1 });
+    assert.equal(top.needsAttention, 0);
     assert.equal(top.subfolderCount, 1, 'the deleted subfolder is not counted');
-    assert.equal(top.totalAssetCount, 5, 'two here, one in Video, two in Cuts — nothing from the deleted folder');
-    assert.equal(top.totalBytesDeep, 313);
+    assert.equal(top.totalAssetCount, 4, 'one here, one in Video, two in Cuts — nothing from the deleted folder');
+    assert.equal(top.totalBytesDeep, 113);
     assert.equal(res.body.data.find((f) => f._id === 'folder_other').totalAssetCount, 0);
   });
 
@@ -102,10 +103,46 @@ describe('folder counts', () => {
     const res = await admin.send('/api/folders/lookup/tree');
     assert.equal(res.status, 200);
     const names = (nodes) => nodes.map((n) => n.name);
-    assert.deepEqual(names(res.body.root.children), ['Launch', 'Other']);
+    assert.deepEqual(names(res.body.root.children), ['Launch', 'Other', 'Stuck']);
     const [launch] = res.body.root.children;
-    assert.equal(launch.assetCount, 2);
+    assert.equal(launch.assetCount, 1);
     assert.deepEqual(names(launch.children), ['Video']);
     assert.equal(launch.children[0].children[0].assetCount, 2);
+  });
+
+  test('the top of the library: the top-level folders and the files beside them', async () => {
+    const res = await admin.send('/api/folders/root');
+    assert.equal(res.status, 200);
+    assert.deepEqual(res.body.subfolders.map((f) => f._id).sort(), ['folder_other', 'folder_stuck', 'folder_top']);
+    assert.deepEqual(
+      res.body.assets.map((a) => a.assetId).sort(),
+      ['in_gone', 'loose'],
+      'a loose file, and one filed under a folder row that no longer exists',
+    );
+    assert.equal(res.body.assetCount, 2);
+    assert.equal(res.body.totalBytes, 7009);
+    const top = res.body.subfolders.find((f) => f._id === 'folder_top');
+    assert.equal(top.totalAssetCount, 4, 'decorated like any listing');
+  });
+
+  test('a file gone from Drive is not a search result, unless its status is asked for', async () => {
+    const plain = await admin.send('/api/search?limit=100');
+    assert.equal(plain.status, 200);
+    const ids = plain.body.data.map((a) => a.assetId);
+    assert.ok(ids.includes('top_1'));
+    assert.equal(ids.includes('top_2'), false, 'not listed, as it is not in My Drive');
+    assert.equal(ids.includes('top_deleted'), false);
+    assert.ok(plain.body.facets.availability.some((f) => f.value === 'MISSING' && f.count === 1), 'still counted, so it can be asked for');
+
+    const asked = await admin.send('/api/search?availability=MISSING');
+    assert.deepEqual(asked.body.data.map((a) => a.assetId), ['top_2']);
+  });
+
+  test('a folder Drive will not bin stays listed, rather than going from here and coming back', async () => {
+    const res = await admin.send('/api/folders/folder_stuck', { method: 'DELETE' });
+    assert.equal(res.status, 502);
+    assert.match(res.body.detail, /still listed/);
+    const again = await admin.send('/api/folders?parentId=root');
+    assert.ok(again.body.data.some((f) => f._id === 'folder_stuck'));
   });
 });

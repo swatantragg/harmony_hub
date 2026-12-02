@@ -6,6 +6,7 @@ import { FilePreview } from '../preview/FilePreview';
 import { api } from '../../lib/api';
 import { bytes } from '../../lib/format';
 import type { Asset, Folder, Share, ShareAudience } from '../../lib/types';
+import { InfoTip } from '../../components/InfoTip';
 
 const DURATIONS = [
   ['1h', '1 hour'], ['24h', '24 hours'], ['7d', '7 days'], ['30d', '30 days'],
@@ -148,7 +149,12 @@ export function ShareDialog({
     return (
       <Modal
         title="Link ready"
-        subtitle="Send this to your recipient. You can revoke it at any moment."
+        info={(
+          <>
+            <p>Send this to your recipient. You can revoke it at any moment from Share links.</p>
+            <p>It is a GCloud address, not a storage address. Every open is recorded with time and IP address, and the link checks that the file is still really in storage before handing anything over.</p>
+          </>
+        )}
         onClose={onClose}
         footer={<button className="btn btn-primary" onClick={onClose}>Done</button>}
       >
@@ -171,7 +177,6 @@ export function ShareDialog({
                 <input className="input mono" readOnly value={created.url} onFocus={(e) => e.target.select()} />
                 <CopyButton value={created.url} label="Copy" />
               </div>
-              <div className="hint">A GCloud address, not a storage address. Revocable at any time.</div>
             </div>
           )}
           {created.audience === 'RESTRICTED' && (
@@ -179,9 +184,10 @@ export function ShareDialog({
               <div className="note neutral">
                 <UserCheck size={15} />
                 <div>
-                  Each person below has a link of their own. Send each one only to the address
-                  beside it — opening someone else’s is refused. Any one of them can be
-                  withdrawn later without affecting the rest.
+                  Each person has a link of their own.{' '}
+                  <InfoTip label="More about this" className="sm" size={12}>
+                    <p>Send each one only to the address beside it — opening someone else’s is refused. Any one of them can be withdrawn later without affecting the rest.</p>
+                  </InfoTip>
                 </div>
               </div>
               {(created.recipients ?? []).map((r) => (
@@ -195,13 +201,6 @@ export function ShareDialog({
               ))}
             </div>
           )}
-          <div className="note indigo">
-            <ShieldCheck size={15} />
-            <div>
-              Every open is recorded with time and IP address, and the link checks that the file is
-              still really in storage before handing anything over.
-            </div>
-          </div>
         </div>
       </Modal>
     );
@@ -289,19 +288,32 @@ export function ShareDialog({
             <ShieldCheck size={15} />
             <div>
               <b>{folderFiles} files, each preview-able and downloadable on its own.</b>{' '}
-              {nested > 0 && (
-                <>
-                  {nested} of them {nested === 1 ? 'sits' : 'sit'} in a folder inside this one — a link
-                  covers the whole tree.{' '}
-                </>
-              )}
-              Nothing is zipped or copied — the link always shows what is in the folder right now.
+              <InfoTip label="More about this" className="sm" size={12}>
+                <p>
+                  {nested > 0 && (
+                    <>
+                      {nested} of them {nested === 1 ? 'sits' : 'sit'} in a folder inside this one — a link
+                      covers the whole tree.{' '}
+                    </>
+                  )}
+                  Nothing is zipped or copied — the link always shows what is in the folder right now.
+                </p>
+              </InfoTip>
             </div>
           </div>
         )}
 
         <div className="field">
-          <label className="label">How long should it work?</label>
+          <div className="label-row">
+            <label className="label">How long should it work?</label>
+            <InfoTip label="About how long it works" className="sm" size={12}>
+              <p>
+                {expiresIn === 'never'
+                  ? 'This one keeps working until you revoke it. Revoking is instant and applies everywhere, including to anyone who already has the page open.'
+                  : 'The link stops working on its own.'}
+              </p>
+            </InfoTip>
+          </div>
           <div className="wrap-gap">
             {DURATIONS.map(([v, l]) => (
               <button
@@ -315,20 +327,16 @@ export function ShareDialog({
               </button>
             ))}
           </div>
-          <div className="hint">
-            {expiresIn === 'never'
-              ? 'This one keeps working until you revoke it. Revoking is instant and applies everywhere, including to anyone who already has the page open.'
-              : 'The link stops working on its own.'}
-          </div>
         </div>
 
         {expiresIn === 'never' && (
           <div className="note warn">
             <ShieldCheck size={15} />
             <div>
-              <b>Nothing will lapse this link for you.</b> It stays open until somebody revokes it
-              from <b>Share links</b>. Every open is still logged, the download cap below still
-              applies, and revoking cuts it off immediately.
+              <b>Nothing will lapse this link for you.</b>{' '}
+              <InfoTip label="More about this" className="sm" size={12}>
+                <p>It stays open until somebody revokes it from Share links. Every open is still logged, the download cap below still applies, and revoking cuts it off immediately.</p>
+              </InfoTip>
             </div>
           </div>
         )}

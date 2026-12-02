@@ -7,6 +7,7 @@ import { Modal, useToast } from '../../components/ui';
 import { Select } from '../../components/Select';
 import { TagPicker } from '../tagging/TagPicker';
 import type { Folder } from '../../lib/types';
+import { InfoTip } from '../../components/InfoTip';
 
 const NEW = '__new__';
 
@@ -39,7 +40,12 @@ export function FolderPicker({
   return (
     <>
       <div className="field grow" style={{ minWidth: 190 }}>
-        <label className="label">{label}</label>
+        <div className="label-row">
+          <label className="label">{label}</label>
+          <InfoTip label="About folders" className="sm" size={12}>
+            <p>{hint ?? 'Optional. A real folder in Google Drive — files move into it without any bytes being copied.'}</p>
+          </InfoTip>
+        </div>
         <Select
           value={value}
           searchable
@@ -52,7 +58,6 @@ export function FolderPicker({
           options={options}
           ariaLabel={label}
         />
-        <div className="hint">{hint ?? 'Optional. A real folder in Google Drive — files move into it without any bytes being copied.'}</div>
       </div>
 
       {creating !== null && (
@@ -107,7 +112,8 @@ export function NewFolderDialog({
   return (
     <Modal
       title="New folder"
-      subtitle={`${parentName ? `Inside “${parentName}”. ` : ''}Created in Google Drive as well as here.`}
+      subtitle={parentName ? `Inside “${parentName}”` : undefined}
+      info={<p>Created in Google Drive as well as here.</p>}
       onClose={onClose}
       footer={
         <>

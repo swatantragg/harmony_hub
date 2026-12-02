@@ -208,7 +208,9 @@ test('a folder the test suite left, once in the Drive bin, comes off the lists â
 
   const out = await syncDrive({ trigger: 'test', mode: 'full' });
 
-  assert.equal(out.counts.leftoversRemoved, 2);
+  // The second copy is folded into the first before the bin is looked at.
+  assert.equal(out.counts.foldersMerged, 1);
+  assert.equal(out.counts.leftoversRemoved, 1);
   for (const id of ['folder_h1', 'folder_h2']) {
     assert.ok(db.folders.find((f) => f._id === id).deletedAt, `${id} is off the lists`);
   }

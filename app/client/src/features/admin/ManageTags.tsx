@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Tags, Search, Pencil, Trash2, ExternalLink, Loader2, Info, AlertTriangle, Merge,
+  Tags, Search, Pencil, Trash2, ExternalLink, Loader2, AlertTriangle, Merge,
 } from 'lucide-react';
 import { ApiError, api } from '../../lib/api';
 import { ConfirmDialog, EmptyState, Modal, Skeleton, useToast } from '../../components/ui';
@@ -10,6 +10,7 @@ import { AssetList } from '../assets/AssetCard';
 import { AssetDrawer } from '../assets/AssetDrawer';
 import { pluralise } from '../../lib/format';
 import type { Asset } from '../../lib/types';
+import { InfoTip } from '../../components/InfoTip';
 
 interface ManagedTag {
   _id: string | null;
@@ -118,14 +119,9 @@ function RenameDialog({
           />
         </div>
 
-        <div className="note">
-          <Info size={15} />
-          <div>
-            Every one of the {pluralise(tag.fileCount, 'file')}
-            {tag.folderCount > 0 && <> and {pluralise(tag.folderCount, 'folder')}</>} carrying
-            this tag is updated in one go. Nothing is re-uploaded — a tag is metadata, so the
-            files themselves are not touched.
-          </div>
+        <div className="hint">
+          Updates {pluralise(tag.fileCount, 'file')}
+          {tag.folderCount > 0 && <> and {pluralise(tag.folderCount, 'folder')}</>} in one go.
         </div>
 
         {tag.variants.length > 1 && (
@@ -133,8 +129,10 @@ function RenameDialog({
             <Merge size={15} />
             <div>
               <b>{tag.variants.length} spellings of this tag are in use:</b>{' '}
-              {tag.variants.map((v) => `“${v}”`).join(', ')}. Renaming settles all of them on
-              the one name, which is usually the reason to do it.
+              {tag.variants.map((v) => `“${v}”`).join(', ')}.{' '}
+              <InfoTip label="What renaming does" className="sm" size={12}>
+                <p>Renaming settles all of them on the one name, which is usually the reason to do it.</p>
+              </InfoTip>
             </div>
           </div>
         )}
@@ -144,8 +142,7 @@ function RenameDialog({
             <AlertTriangle size={15} />
             <div>
               <b>“{merge.into}” already exists</b>, on {pluralise(merge.files, 'file')}. Going
-              ahead merges the two into one tag. A file that had both ends up with one, and
-              there is no way to tell them apart again afterwards.
+              ahead merges the two into one tag, and they cannot be told apart again.
             </div>
           </div>
         )}
@@ -166,9 +163,7 @@ function TagFiles({ tag, onOpen }: { tag: ManagedTag; onOpen: (id: string) => vo
   if (isPending) return <div className="stack-2" style={{ marginTop: 12 }}><Skeleton h={54} /><Skeleton h={54} /></div>;
   if (!data?.data.length) {
     return (
-      <div className="hint" style={{ marginTop: 12 }}>
-        Nothing carries this tag. It can be deleted without affecting any file.
-      </div>
+      <div className="hint" style={{ marginTop: 12 }}>Nothing carries this tag.</div>
     );
   }
 
@@ -300,7 +295,17 @@ export function ManageTags() {
     <div className="page stack-5">
       <div className="spread page-head" style={{ alignItems: 'flex-start', flexWrap: 'wrap', gap: 14 }}>
         <div>
-          <h1 className="t-h1">Manage tags</h1>
+          <div className="title-row">
+            <h1 className="t-h1">Manage tags</h1>
+            <InfoTip label="About tags">
+              <p><b>A tag is a label copied onto every file that carries it, not a folder.</b></p>
+              <p>
+                Renaming one here rewrites it on every file and folder at once, and deleting one takes it off
+                them — no file is ever deleted, moved or re-uploaded.
+              </p>
+              <p>The number beside each tag is counted from the files themselves; click it to see them.</p>
+            </InfoTip>
+          </div>
           <div className="hint" style={{ marginTop: 4 }}>
             {totals.tags} tags across {(data?.sections ?? []).length} sections
             {totals.unused > 0 && <> · {totals.unused} on nothing yet</>}
@@ -327,16 +332,6 @@ export function ManageTags() {
             />
             <span className="label" style={{ margin: 0 }}>In use only</span>
           </label>
-        </div>
-      </div>
-
-      <div className="note indigo">
-        <Tags size={16} />
-        <div>
-          <b>A tag is a label copied onto every file that carries it, not a folder.</b> Renaming
-          one here rewrites it on every file and folder at once, and deleting one takes it off
-          them — <b>no file is ever deleted, moved or re-uploaded</b>. The number beside each tag
-          is counted from the files themselves; click it to see them.
         </div>
       </div>
 

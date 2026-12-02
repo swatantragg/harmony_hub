@@ -23,10 +23,13 @@ test('a row adopted from Drive is New until reviewed', () => {
   assert.equal(row.reviewedBy, 'u1');
 });
 
-test('a change to a New row is not recorded — it is already waiting', () => {
+test('a change to a New row is recorded too, and the badge says what changed', () => {
   const row = { ...tagged(), ...arrivedFromDrive() };
-  assert.equal(noteDriveChange(row, { kind: 'RENAMED', from: 'a', to: 'b' }, AT), false);
-  assert.equal(row.driveChanges, undefined);
+  assert.equal(noteDriveChange(row, { kind: 'MOVED', from: 'Albums', to: 'Reels' }, AT), true);
+  assert.equal(reviewReason(row), 'CHANGED', 'a move says more than "new"');
+  assert.equal(markReviewed(row, 'u1', AT), true);
+  assert.equal(reviewReason(row), null, 'one review clears both');
+  assert.ok(row.reviewedAt);
 });
 
 test('a change to a reviewed row asks for another look', () => {

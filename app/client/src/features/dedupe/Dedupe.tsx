@@ -12,6 +12,7 @@ import { bytes, date, pluralise, relative } from '../../lib/format';
 import { useSession } from '../../app/session';
 import { AssetDrawer } from '../assets/AssetDrawer';
 import type { DuplicateGroup, DuplicateMember, DuplicateReport } from '../../lib/types';
+import { InfoTip } from '../../components/InfoTip';
 
 function ScanResultDialog({ report, onClose }: { report: DuplicateReport; onClose: () => void }) {
   const certain = report.groups.filter((g) => g.kind === 'IDENTICAL').length;
@@ -148,7 +149,13 @@ export function Dedupe() {
   return (
     <div className="page stack-5">
       <div className="spread page-head" style={{ alignItems: 'flex-start', flexWrap: 'wrap', gap: 14 }}>
-        <h1 className="t-h1">Duplicates</h1>
+        <div className="title-row">
+          <h1 className="t-h1">Duplicates</h1>
+          <InfoTip label="About duplicates">
+            <p>Files stored more than once in Google Drive, found from the checksums Google computes when a file arrives — no file is read to do it.</p>
+            <p>Scanned {data.assetsScanned} files in {data.durationMs}ms.</p>
+          </InfoTip>
+        </div>
         <button className="btn btn-secondary" disabled={scanning || isFetching} onClick={runScan}>
           {scanning || isFetching ? <Loader2 size={16} className="spin" /> : <RefreshCw size={16} />}
           {scanning || isFetching ? 'Scanning…' : 'Scan again'}
@@ -164,22 +171,22 @@ export function Dedupe() {
                 {bytes(data.totals.certainReclaimableBytes)} of Google Drive is holding files it
                 already has.
               </b>{' '}
-              {pluralise(certain.length, 'group')} of byte-identical copies, confirmed by the
-              checksum Google itself computed when the file arrived.
-              {data.totals.crossFolderGroups > 0 && (
-                <> {pluralise(data.totals.crossFolderGroups, 'group spans', 'groups span')} more than one folder.</>
-              )}
+              <InfoTip label="More about this" className="sm" size={12}>
+                <p>
+                  {pluralise(certain.length, 'group')} of byte-identical copies, confirmed by the
+                  checksum Google itself computed when the file arrived.
+                  {data.totals.crossFolderGroups > 0 && (
+                    <> {pluralise(data.totals.crossFolderGroups, 'group spans', 'groups span')} more than one folder.</>
+                  )}
+                </p>
+              </InfoTip>
             </>
           ) : (
             <>
-              <b>No file is stored twice.</b> Every file in the library has a distinct checksum.
-              {uncertain.length > 0 && <> {pluralise(uncertain.length, 'set')} below look similar and are worth a glance.</>}
+              <b>No file is stored twice.</b>
+              {uncertain.length > 0 && <> {pluralise(uncertain.length, 'set')} below look similar.</>}
             </>
           )}
-          <div className="t-small" style={{ marginTop: 4 }}>
-            Scanned {data.assetsScanned} files in {data.durationMs}ms — no Drive calls needed, the
-            checksums are already on every record.
-          </div>
         </div>
       </div>
 
@@ -223,7 +230,7 @@ export function Dedupe() {
         <EmptyState
           icon={<CheckCircle2 size={26} />}
           title="Nothing is duplicated"
-          body="Every file in the library is distinct. Put a copy of something in Google Drive and it shows up here once the sync has picked it up — the check runs on Google's own checksums, so it does not need to read a single byte."
+          body="Every file in the library is distinct."
         />
       ) : (
         <div className="stack-4">
@@ -241,20 +248,24 @@ export function Dedupe() {
       )}
 
       <section className="panel">
-        <div className="panel-head"><span className="t-h3 row-tight"><Sparkles size={15} color="var(--ink-3)" /> Find the same footage at different resolutions</span></div>
+        <div className="panel-head">
+          <span className="t-h3 row-tight">
+            <Sparkles size={15} color="var(--ink-3)" /> Find the same footage at different resolutions
+            <InfoTip label="About finding the same footage" className="sm" size={12}>
+              <p>
+                Checksums, sizes and names cannot tell a 1080p master from its 720p re-encode — every byte
+                differs. Perceptual hashing can: it samples frames from each file, reduces them to their broad
+                light-and-dark structure, and compares those.
+              </p>
+              <p>
+                It reads every video back out of Google Drive and decodes it, so it is slow and costs
+                bandwidth, and it needs ffmpeg on the server. Results are cached against each file until that
+                file changes.
+              </p>
+            </InfoTip>
+          </span>
+        </div>
         <div className="panel-body stack-3">
-          <p className="t-body" style={{ fontSize: 15.5, margin: 0, maxWidth: '70ch' }}>
-            Everything above compares checksums, sizes and names. None of that can tell you a 1080p
-            master and its 720p re-encode are the same video — every byte differs. Perceptual
-            hashing can: it samples frames from each file, reduces them to their broad light-and-dark
-            structure, and compares those. Resolution, bitrate and compression artefacts live in the
-            detail it throws away, which is exactly why it survives a re-encode.
-          </p>
-          <div className="hint">
-            It has to read every video back out of Google Drive and decode it, so it is slow and
-            costs bandwidth. It also needs <span className="keytext">ffmpeg</span> installed on the
-            server. Run it once and the results are cached against each file until that file changes.
-          </div>
           {data.perceptualEnabled ? (
             <div>
               <button className="btn btn-secondary" disabled={buildHashes.isPending} onClick={() => buildHashes.mutate()}>
@@ -266,9 +277,10 @@ export function Dedupe() {
             <div className="note neutral">
               <Info size={15} />
               <div>
-                Turned off. Set <span className="keytext">DEDUPE_PERCEPTUAL=true</span> in
-                <span className="keytext"> app/.env</span> and install ffmpeg to enable it. The other
-                three tiers work without it.
+                Turned off.{' '}
+                <InfoTip label="How to turn it on" className="sm" size={12}>
+                  <p>Set DEDUPE_PERCEPTUAL=true in app/.env and install ffmpeg. The other three tiers work without it.</p>
+                </InfoTip>
               </div>
             </div>
           )}
@@ -309,8 +321,12 @@ function GroupCard({
                 <span className="tag">across {pluralise(group.folders.length, 'folder')}</span>
               )}
             </div>
-            <div style={{ fontWeight: 700, fontSize: 17 }}>{meta.label}</div>
-            <p className="t-body" style={{ fontSize: 15, margin: '6px 0 0', maxWidth: '72ch' }}>{group.reason}</p>
+            <div className="row-tight" style={{ fontWeight: 700, fontSize: 17 }}>
+              {meta.label}
+              {group.reason && (
+                <InfoTip label="Why these are grouped" className="sm" size={12}><p>{group.reason}</p></InfoTip>
+              )}
+            </div>
           </div>
 
           <div style={{ textAlign: 'right' }}>
@@ -592,13 +608,19 @@ function EmptyTrashPanel() {
   return (
     <>
       <section className="panel">
-        <div className="panel-head"><span className="t-h3 row-tight"><HardDrive size={15} color="var(--ink-3)" /> Get the space back now</span></div>
+        <div className="panel-head">
+          <span className="t-h3 row-tight">
+            <HardDrive size={15} color="var(--ink-3)" /> Get the space back now
+            <InfoTip label="About emptying the bin" className="sm" size={12}>
+              <p>
+                Removing a duplicate moves it to the Google Drive bin, where it still counts against the
+                quota until Google clears it 30 days later. If the Drive is full today, emptying the bin is
+                the only thing that helps today.
+              </p>
+            </InfoTip>
+          </span>
+        </div>
         <div className="panel-body stack-3">
-          <p className="t-body" style={{ fontSize: 15.5, margin: 0, maxWidth: '70ch' }}>
-            Removing a duplicate moves it to the Google Drive bin, where it still counts against the
-            quota until Google clears it 30 days later. That delay is a safety net worth having — but
-            if the Drive is full today, emptying the bin is the only thing that helps today.
-          </p>
           <div className="note">
             <AlertTriangle size={15} />
             <div>

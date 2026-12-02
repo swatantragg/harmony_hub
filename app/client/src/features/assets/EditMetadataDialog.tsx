@@ -11,6 +11,7 @@ import { LanguagePicker } from '../../components/LanguagePicker';
 import { VERSION_LABELS, carriesLanguage, familyOf } from '../../lib/assetTypes';
 import { api } from '../../lib/api';
 import type { Asset } from '../../lib/types';
+import { InfoTip } from '../../components/InfoTip';
 
 export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: () => void }) {
   const [type, setType] = useState(asset.type);
@@ -72,7 +73,7 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
   return (
     <Modal
       title="Edit details"
-      subtitle="Classification, song, folder, tags and description. The file itself is not touched."
+      info={<p>Classification, song, folder, tags and description. The file itself is not touched.</p>}
       onClose={onClose}
       footer={
         <>
@@ -96,7 +97,12 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
         </div>
 
         <div className="field">
-          <label className="label">Song</label>
+          <div className="label-row">
+            <label className="label">Song</label>
+            <InfoTip label="About the song" className="sm" size={12}>
+              <p>Which release this file was made for. It then shows on that song&rsquo;s page, and search finds it by the song and the artist too.</p>
+            </InfoTip>
+          </div>
           <Select
             value={songId}
             onChange={setSongId}
@@ -105,10 +111,6 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
             searchPlaceholder="Find a song or artist"
             ariaLabel="Song"
           />
-          <div className="hint">
-            Which release this file was made for. It then shows on that song&rsquo;s page, and search
-            finds it by the song and the artist too.
-          </div>
         </div>
 
         <div className="row" style={{ gap: 12, alignItems: 'flex-start', flexWrap: 'wrap' }}>
@@ -134,10 +136,10 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
           <div className="note indigo">
             <Info size={15} />
             <div>
-              <b>The file moves in Google Drive too.</b> It keeps its file id{' '}
-              <span className="keytext">{asset.drive.fileId}</span>, so no bytes are copied and every
-              share link keeps working — but open the Drive and you will find it in the new folder,
-              which is the whole point of the two staying in step.
+              <b>The file moves in Google Drive too.</b>{' '}
+              <InfoTip label="About moving" className="sm" size={12}>
+                <p>It keeps its file id, so no bytes are copied and every share link keeps working — open the Drive and you will find it in the new folder.</p>
+              </InfoTip>
             </div>
           </div>
         )}

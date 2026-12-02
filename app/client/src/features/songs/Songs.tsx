@@ -178,7 +178,7 @@ export function SongDetailPage() {
         <EmptyState
           icon={<Disc3 size={26} />}
           title="No files on this song yet"
-          body="Add the master audio, the cover art, the reels and anything else made for this release in Google Drive. Once the sync has brought a file in, open it, choose Edit details and pick this song — everything for the release then stays grouped here."
+          body="Put its files in Google Drive, then pick this song in each file’s Edit details."
           action={<Link className="btn btn-spark" to="/review">Open the review list</Link>}
         />
       ) : (

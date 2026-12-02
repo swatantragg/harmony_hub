@@ -17,6 +17,23 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: 'SK-V6.1.1',
+    date: '2026-12-02',
+    headline: 'The folders match Google Drive exactly, and every folder can be arranged by name, size or number of files.',
+    highlights: [
+      'Fixed: the library listed more folders and files than Google Drive has. When two copies of the app synced the same library — a laptop and the live site — each added what it found in Drive, so folders and files were listed twice or more. Copies are now combined into one, keeping every tag put on either, and the two can no longer make new ones.',
+      'Fixed: folders deleted in Drive, folders that were never in Drive, and folders listed at the top level when Drive has them inside another folder are put right on the first sync after the update. A folder still in Drive that had been taken off the lists here comes back, tags and all.',
+      'Files in the Drive bin or deleted from Drive are no longer listed in folders or in search, the same as in Drive. Their tags are kept for the day they come back. To find them, search by status, or open Storage health.',
+      'The Folders page shows the top of your Drive as Drive does: its folders, and the files beside them.',
+      'Arrange any folder: name A to Z or Z to A, biggest or smallest first, most or fewest files, or most recently updated. Files can be arranged by name, size, date or type. Inside a folder, All lists its folders first and then its files, like Drive. Your choice is remembered on this device.',
+      'A folder’s size and number of files now include everything in its subfolders.',
+      'A file moved to another folder in Drive is marked “Moved” and listed under Changed on the Review page, even if nobody had reviewed it yet. Tidying up the library, as above, is not marked for review.',
+      'The app no longer creates a “Quarantine” folder at the top of your Drive.',
+      'Cleaner screens: the explanations under page titles, in boxes and under form fields have moved behind a small “i”. Hover it — or tap it on a phone — to read them; move away, tap elsewhere or press Escape to close. Warnings and errors still show in full.',
+      'Folders and files picked up from Drive no longer all say “Found in Google Drive and added automatically.” A description shows only when somebody wrote one.',
+    ],
+  },
+  {
     version: 'SK-V6.1.0',
     date: '2026-12-02',
     headline: 'Files are added in Google Drive now, and the library keeps up with every change made there.',

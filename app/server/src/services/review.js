@@ -43,8 +43,12 @@ export const fileNeedsReview = (asset) => awaitingReview(asset)
   && !asset.permanentlyLost
   && !['TRASHED', 'MISSING'].includes(asset.availability?.status);
 
-/** 'NEW', 'CHANGED' or null — what the badge on a row should say. */
-export const reviewReason = (row) => (isNewFromDrive(row) ? 'NEW' : hasDriveChanges(row) ? 'CHANGED' : null);
+/**
+ * 'CHANGED', 'NEW' or null — what the badge on a row should say. A change wins:
+ * "moved from Reels to Albums" tells somebody more than "new" does, even about
+ * a file nobody has reviewed yet.
+ */
+export const reviewReason = (row) => (hasDriveChanges(row) ? 'CHANGED' : isNewFromDrive(row) ? 'NEW' : null);
 
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
@@ -57,14 +61,15 @@ const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
  * Drive — moved back, renamed back — is dropped, because there is nothing left
  * to look at.
  *
- * A row that is still New is left alone. It is already waiting for a person,
- * and "changed" means nothing about something nobody has reviewed yet.
+ * A row that is still New gets the change too. It was already waiting for a
+ * person, but "moved to another folder" is worth saying: a file nobody had
+ * tagged yet has still been put somewhere new, and the review list should say
+ * where.
  *
  * Returns whether anything was recorded.
  */
 export function noteDriveChange(row, change, now = new Date().toISOString()) {
   if (!row || !CHANGE_KINDS.includes(change?.kind)) return false;
-  if (isNewFromDrive(row)) return false;
 
   const list = Array.isArray(row.driveChanges) ? row.driveChanges : [];
   const earlier = list.find((c) => c.kind === change.kind);
