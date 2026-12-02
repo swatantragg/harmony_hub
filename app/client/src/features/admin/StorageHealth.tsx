@@ -13,7 +13,7 @@ import { Pagination } from '../../components/Pagination';
 import { AssetDrawer } from '../assets/AssetDrawer';
 import { bytes, pluralise, relative } from '../../lib/format';
 import { FINDING_COPY, STATUS_COPY } from '../../lib/assetTypes';
-import { describeSync, useDriveSync } from '../../lib/sync';
+import { useDriveSync } from '../../lib/sync';
 import type { Availability, Finding, Quota, SongRow, StorageHealth as Health } from '../../lib/types';
 
 interface SyncStatus {
@@ -134,7 +134,7 @@ function TestLeftovers() {
 
 const REMEDIES: Record<string, Remedy[]> = {
   MISSING_IN_DRIVE: [
-    { action: 'mark-lost', label: 'Mark permanently lost', hint: 'Flags the record so nobody keeps trying to download it. Re-upload later to replace it.', danger: true },
+    { action: 'mark-lost', label: 'Mark permanently lost', hint: 'Flags the record so nobody keeps trying to download it. Put the file back in Google Drive later to replace it.', danger: true },
     { action: 'adopt', label: 'Re-scan and adopt', hint: 'If the file turned up somewhere else in the Drive, this brings it back under management.' },
   ],
   TRASHED_IN_DRIVE: [
@@ -297,7 +297,7 @@ function QuotaPanel({ quota, trashDays }: { quota: Quota; trashDays: number }) {
               <div className="note danger">
                 <AlertTriangle size={15} />
                 <div>
-                  <b>Uploads stop working when this reaches zero.</b> Free space by emptying the bin
+                  <b>Nobody can add files in Drive when this reaches zero.</b> Free space by emptying the bin
                   and removing duplicates, or move the library to a Shared Drive with a pooled
                   Workspace allowance.
                 </div>
@@ -349,16 +349,8 @@ export function StorageHealth() {
     refetchInterval: 30_000,
   });
 
-  const sync = useDriveSync({
-    onDone: (summary) => {
-      qc.invalidateQueries();
-      toast({
-        kind: summary.changed ? 'ok' : 'info',
-        title: summary.changed ? 'Synced with Google Drive' : 'Already up to date',
-        body: describeSync(summary),
-      });
-    },
-  });
+  // Shared with the top bar: one run, and the popup in the corner reports it.
+  const sync = useDriveSync();
 
   const reconcile = useMutation({
     mutationFn: () => api<{ counts: Record<string, number>; objectsScanned: number }>('/admin/storage/reconcile', { method: 'POST' }),
@@ -394,7 +386,7 @@ export function StorageHealth() {
       <div className="spread page-head" style={{ alignItems: 'flex-start', flexWrap: 'wrap', gap: 14 }}>
         <h1 className="t-h1">Storage health</h1>
         <div className="row" style={{ flexWrap: 'wrap' }}>
-          <button className="btn" disabled={sync.isPending} onClick={() => sync.mutate(true)} aria-live="polite">
+          <button className="btn" onClick={() => sync.mutate(true)} aria-live="polite">
             {sync.isPending ? <Loader2 size={16} className="spin" /> : <FolderSync size={16} />}
             {sync.isPending
               ? <>Reading Drive… <span style={{ fontVariantNumeric: 'tabular-nums' }}>{sync.elapsed}</span></>

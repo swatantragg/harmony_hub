@@ -2,7 +2,7 @@ import express from 'express';
 import { db, allAssets, live } from '../db.js';
 import { authenticate } from '../middleware/auth.js';
 import { shape } from '../services/assets.js';
-import { awaitingReview } from '../services/review.js';
+import { reviewCounts } from './review.js';
 import { healthSummary } from '../services/reconcile.js';
 import { scan } from '../services/dedupe.js';
 import * as storage from '../services/storage.js';
@@ -33,12 +33,9 @@ dashboardRouter.get('/', async (req, res) => {
 
   const stale = rows.filter(({ asset }) => (asset.availability?.status ?? 'UNVERIFIED') === 'UNVERIFIED').length;
 
-  // Put straight into Drive and not yet looked at by anybody — not to be
+  // Added or changed in Drive and not yet looked at by anybody — not to be
   // confused with `needsReview` above, which is about missing bytes.
-  const fromDrive = {
-    files: rows.filter(({ asset }) => awaitingReview(asset)).length,
-    folders: db.folders.filter((f) => !f.deletedAt && awaitingReview(f)).length,
-  };
+  const fromDrive = reviewCounts();
 
   const activeShares = db.shares.filter(isLiveShare).length;
 
@@ -77,7 +74,7 @@ dashboardRouter.get('/', async (req, res) => {
       assets: rows.length,
       staleVerification: stale,
       activeShares,
-      folders: db.folders.filter((f) => !f.deletedAt).length,
+      folders: db.folders.filter((f) => !f.deletedAt && !['TRASHED', 'MISSING', 'OUTSIDE'].includes(f.driveState)).length,
       unfiled: db.unfiled.filter((a) => !a.deletedAt).length,
       openFindings: health.openFindings,
       duplicateGroups: duplicates.totals.groups,
@@ -87,7 +84,9 @@ dashboardRouter.get('/', async (req, res) => {
     recent,
     trendingTags,
     artists,
-    canUpload: can(req.user.role, 'asset:upload'),
+    canReview: can(req.user.role, 'asset:edit'),
+    // Files are added in Google Drive now; the home screen links straight to it.
+    driveUrl: storage.libraryUrl(),
     canSeeStorage: can(req.user.role, 'admin:storage'),
     activity: db.activityLog.slice(0, 6),
   });

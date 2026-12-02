@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Home, Search, Users, Disc3, UploadCloud, Share2, ShieldCheck, ScrollText,
+  Home, Search, Users, Disc3, Share2, ShieldCheck, ScrollText,
   UserCog, HelpCircle, Bell, LogOut, Menu, Command, RotateCcw, Folder, Copy, UserCircle2,
-  RefreshCw, Tags,
+  RefreshCw, Tags, Inbox, ExternalLink, X, History,
 } from 'lucide-react';
 import { Brandmark, ThemeToggle, useClickOutside, useToast } from './ui';
 import { CommandPalette } from './CommandPalette';
@@ -13,14 +13,17 @@ import { useSession, tour } from '../app/session';
 import { api } from '../lib/api';
 import { initials, relative } from '../lib/format';
 import { BUILD_TAG } from '../lib/version';
-import { useQueue } from '../features/upload/useUploadQueue';
-import { describeSync, useDriveSync, useSyncOnFocus } from '../lib/sync';
+import { syncStatus, useDriveSync, useSyncOnFocus, useSyncStore } from '../lib/sync';
+import { pluralise } from '../lib/format';
+import { SyncDock } from './SyncDock';
+import { SyncHistoryPanel } from './SyncHistory';
+import type { ReviewCounts } from '../lib/types';
 
 interface NavEntry { to: string; label: string; icon: typeof Home; perm?: string; end?: boolean }
 
 const PRIMARY: NavEntry[] = [
   { to: '/', label: 'Home', icon: Home, end: true },
-  { to: '/upload', label: 'Upload', icon: UploadCloud, perm: 'asset:upload' },
+  { to: '/review', label: 'Review', icon: Inbox },
   { to: '/folders', label: 'Folders', icon: Folder },
   { to: '/shares', label: 'Share links', icon: Share2, perm: 'share:create' },
 ];
@@ -44,24 +47,39 @@ export function Shell() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const [showTour, setShowTour] = useState(!tour.done());
-  // A count, not the list: the list changes with every progress tick, and the
-  // whole shell would re-render with it.
-  const uploading = useQueue((s) => s.items.filter((i) =>
-    i.state === 'UPLOADING' || i.state === 'FINALISING' || i.hashState === 'QUEUED' || i.hashState === 'RUNNING').length);
-
-  // Files put straight into the Drive folder have no catalogue row until a sync
-  // makes one, and until then the library cannot show them. The server syncs on a
+  // Files are added in Google Drive, and have no catalogue row until a sync
+  // makes one — until then the library cannot show them. The server syncs on a
   // timer and lazily behind library reads; this is the same pass on demand, plus
-  // one whenever the tab is brought back to the front.
-  const sync = useDriveSync({
-    onDone: (summary) => {
-      if (summary.changed > 0) {
-        toast({ kind: 'ok', title: 'Synced with Google Drive', body: describeSync(summary) });
-      }
-    },
+  // a silent one whenever the tab is brought back to the front. Every sync
+  // button shares one run, and the popup in the corner says how it is going.
+  const sync = useDriveSync();
+  useSyncOnFocus();
+
+  // When the library last caught up with Drive — whoever or whatever ran it.
+  const { data: driveSync } = useQuery({
+    queryKey: ['drive-sync'],
+    queryFn: syncStatus,
+    refetchInterval: 30_000,
   });
-  const syncSilently = useCallback(() => { if (!sync.isPending) sync.mutate(false); }, [sync.mutate, sync.isPending]);
-  useSyncOnFocus(syncSilently);
+  const historyOpen = useSyncStore((s) => s.historyOpen);
+  const openHistory = useSyncStore((s) => s.openHistory);
+  const historyRef = useClickOutside<HTMLDivElement>(() => { if (historyOpen) openHistory(false); });
+  const lastSynced = driveSync?.lastSyncedAt ?? sync.lastSyncedAt;
+  // Re-render once a minute so "2 min ago" keeps moving.
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => tick((n) => n + 1), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // What the sync added or changed that nobody has looked at. Polled, because
+  // the server's own timer brings things in while nobody is pressing anything.
+  const { data: pending } = useQuery({
+    queryKey: ['review-count'],
+    queryFn: () => api<ReviewCounts & { driveUrl: string | null }>('/review/count'),
+    refetchInterval: 60_000,
+  });
+  const waiting = pending?.total ?? 0;
 
   useEffect(() => { setNavOpen(false); }, [location.pathname]);
 
@@ -93,7 +111,7 @@ export function Shell() {
       if (typing) return;
       if (e.key === '/') { e.preventDefault(); setPaletteOpen(true); }
       if (e.key === '?') { e.preventDefault(); navigate('/help'); }
-      if (e.key === 'u' && can('asset:upload')) { e.preventDefault(); navigate('/upload'); }
+      if (e.key === 'r' && !e.metaKey && !e.ctrlKey) { e.preventDefault(); navigate('/review'); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -103,7 +121,7 @@ export function Shell() {
     if (entry.perm && !can(entry.perm)) return null;
     const Icon = entry.icon;
     const findings = entry.to === '/admin/storage' ? health?.counts.openFindings ?? 0 : 0;
-    const badge = entry.to === '/upload' && uploading > 0 ? uploading : 0;
+    const badge = entry.to === '/review' ? waiting : 0;
     return (
       <NavLink
         key={entry.to}
@@ -173,26 +191,42 @@ export function Shell() {
           <div className="grow" />
 
           {/* A large Drive takes a while to read. The spinner alone cannot say
-              whether it is working or stuck, so the seconds are shown climbing. */}
-          <button
-            className={`btn btn-ghost ${sync.isPending ? 'btn-sm' : 'btn-icon'}`}
-            onClick={() => sync.mutate(false)}
-            disabled={sync.isPending}
-            title={
-              sync.isPending
-                ? `Reading Google Drive — ${sync.elapsed} so far`
-                : sync.lastSyncedAt
-                  ? `Last checked ${relative(sync.lastSyncedAt)}. Click to check again.`
-                  : 'Check Google Drive for anything added outside the app'
-            }
-            aria-label={sync.isPending ? `Syncing with Google Drive, ${sync.elapsed} elapsed` : 'Sync with Google Drive'}
-            aria-live="polite"
-          >
-            <RefreshCw size={17} className={sync.isPending ? 'spin' : undefined} />
-            {sync.isPending && (
-              <span style={{ fontVariantNumeric: 'tabular-nums' }}>{sync.elapsed}</span>
-            )}
-          </button>
+              whether it is working or stuck, so the seconds are shown climbing —
+              here and in the popup in the corner. Never disabled: pressed while a
+              sync is already going (a silent one, or one from another screen),
+              it joins that run and shows the popup instead of doing nothing. */}
+          <div className="sync-control" ref={historyRef}>
+            <button
+              className={`btn btn-ghost ${sync.isPending ? 'btn-sm' : 'btn-icon'}`}
+              onClick={() => sync.mutate(false)}
+              title={
+                sync.isPending
+                  ? `Reading Google Drive — ${sync.elapsed} so far`
+                  : lastSynced
+                    ? `Last synced ${relative(lastSynced)}. Click to sync now.`
+                    : 'Sync with Google Drive now'
+              }
+              aria-label={sync.isPending ? `Syncing with Google Drive, ${sync.elapsed} elapsed` : 'Sync with Google Drive now'}
+            >
+              <RefreshCw size={17} className={sync.isPending ? 'spin' : undefined} />
+              {sync.isPending && (
+                <span className="sync-elapsed" style={{ fontVariantNumeric: 'tabular-nums' }}>{sync.elapsed}</span>
+              )}
+            </button>
+            <button
+              className={`btn btn-ghost btn-sm sync-last ${historyOpen ? 'on' : ''}`}
+              onClick={() => openHistory(!historyOpen)}
+              aria-expanded={historyOpen}
+              aria-label={lastSynced ? `Last synced ${relative(lastSynced)} — show the sync history` : 'Show the sync history'}
+              title="What each sync brought in from Google Drive"
+            >
+              <History size={15} />
+              <span className="hide-on-phone">
+                {sync.isPending ? 'Syncing…' : lastSynced ? `Synced ${relative(lastSynced)}` : 'Sync history'}
+              </span>
+            </button>
+            <SyncHistoryPanel status={driveSync} />
+          </div>
 
           <ThemeToggle />
 
@@ -201,21 +235,86 @@ export function Shell() {
             onNavigate={(to) => navigate(to)}
           />
 
-          {can('asset:upload') && (
-            <button className="btn btn-primary" data-tour="upload" onClick={() => navigate('/upload')} aria-label="Upload">
-              <UploadCloud size={16} />
-              <span className="hide-on-phone">Upload</span>
-            </button>
+          {pending?.driveUrl && (
+            <a
+              className="btn btn-primary topbar-drive"
+              data-tour="drive"
+              href={pending.driveUrl}
+              target="_blank"
+              rel="noreferrer"
+              title="Files are added in Google Drive. They appear here within a couple of minutes."
+              aria-label="Open Google Drive to add files"
+            >
+              <ExternalLink size={16} />
+              <span className="hide-on-phone">Add in Drive</span>
+            </a>
           )}
         </header>
+
+        <ReviewPrompt counts={pending} hidden={location.pathname === '/review' || !can('asset:edit')} onOpen={() => navigate('/review')} />
 
         <Outlet />
 
         <footer className="build-tag">{BUILD_TAG}</footer>
       </div>
 
+      <SyncDock />
+
       {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} />}
       {showTour && <Tour onDone={() => { setShowTour(false); toast({ kind: 'ok', title: 'You are set up', body: 'Press ⌘K any time, or open “How GCloud works” from the sidebar.' }); }} />}
+    </div>
+  );
+}
+
+const ACK_KEY = 'gcloud.review-ack';
+const readAck = () => { try { return Number(localStorage.getItem(ACK_KEY) ?? 0) || 0; } catch { return 0; } };
+const writeAck = (n: number) => { try { localStorage.setItem(ACK_KEY, String(n)); } catch { /* private mode */ } };
+
+/**
+ * Asks, on every screen, for somebody to look at what changed in Google Drive.
+ *
+ * The sync follows Drive by itself, but it cannot choose a file's type or tags,
+ * and those are what search runs on. "Later" quiets it until something else
+ * arrives; reviewing things lowers the count and it goes by itself.
+ */
+function ReviewPrompt({
+  counts, hidden, onOpen,
+}: { counts: ReviewCounts | undefined; hidden: boolean; onOpen: () => void }) {
+  const [ack, setAck] = useState(readAck);
+  const total = counts?.total ?? 0;
+
+  // Fewer waiting than were acknowledged: somebody reviewed some. Anything that
+  // arrives from here on is news again.
+  useEffect(() => {
+    if (counts && total < ack) { setAck(total); writeAck(total); }
+  }, [counts, total, ack]);
+
+  if (hidden || !counts || total === 0 || total <= ack) return null;
+
+  const fresh = counts.newFiles + counts.newFolders;
+  const changed = counts.changedFiles + counts.changedFolders;
+  const said = [
+    fresh ? `${pluralise(fresh, 'new item')} added` : null,
+    changed ? `${pluralise(changed, 'item')} renamed, moved or replaced` : null,
+  ].filter(Boolean).join(' and ');
+
+  return (
+    <div className="note indigo review-prompt" role="status" style={{ margin: '12px clamp(14px, 3vw, 32px) 0' }}>
+      <Inbox size={15} />
+      <div className="grow">
+        <b>Google Drive: {said}.</b>{' '}
+        Check their type and tags so search keeps finding them.
+      </div>
+      <div className="row-tight" style={{ flexWrap: 'wrap' }}>
+        <button className="btn btn-primary btn-sm" onClick={onOpen}>Review now</button>
+        <button
+          className="btn btn-ghost btn-sm"
+          onClick={() => { setAck(total); writeAck(total); }}
+          aria-label="Remind me later"
+        >
+          <X size={13} /> Later
+        </button>
+      </div>
     </div>
   );
 }

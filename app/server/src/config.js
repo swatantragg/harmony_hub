@@ -111,7 +111,9 @@ const Env = z.object({
   DRIVE_SYNC_WAIT_MS: int(6000, 0),
   DRIVE_SYNC_FIRST_RUN_SEC: int(20, 0),
   DRIVE_SYNC_INCREMENTAL: bool(true),
-  DRIVE_SYNC_FULL_EVERY_HOURS: int(24, 1),
+  // A backstop for the changes feed. Every few hours, not daily: a sync-only
+  // library has nowhere else to catch what the feed did not say.
+  DRIVE_SYNC_FULL_EVERY_HOURS: int(6, 1),
   DRIVE_SYNC_MAX_PROBES: int(200, 0),
   // A page load used to block on the Drive sync it triggered. That is a Drive
   // round trip in front of a MongoDB read, and it gets slower as the library

@@ -133,7 +133,7 @@ export function TagPicker({
   label?: string;
   hint?: string;
   knownTags?: string[];
-  /** Shown under the label — the upload screen uses it to list what every file shares. */
+  /** Shown under the label, for a summary of what is chosen. */
   summary?: ReactNode;
 }) {
   const [custom, setCustom] = useState('');

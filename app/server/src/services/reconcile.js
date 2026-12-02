@@ -290,7 +290,7 @@ async function reconcile(req, { trigger, applyAvailability, mirror }) {
       category: 'storage',
       level: 'warn',
       title: `Google Drive is ${space.percentUsed}% full`,
-      body: 'New uploads will start failing when it fills. Free space, or move the library to a Shared Drive.',
+      body: 'Nobody will be able to add files in Google Drive once it fills. Free space, or move the library to a Shared Drive.',
       link: '/admin/storage',
     });
   }

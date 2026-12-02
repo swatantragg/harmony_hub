@@ -1,11 +1,11 @@
 import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAssetTypes } from '../../lib/vocabulary';
 import { Info } from 'lucide-react';
 import { Modal, useToast } from '../../components/ui';
 import { Select } from '../../components/Select';
-import { TagPicker } from '../upload/TagPicker';
-import { TypePicker } from '../upload/TypePicker';
+import { TagPicker } from '../tagging/TagPicker';
+import { TypePicker } from '../tagging/TypePicker';
 import { FolderPicker } from '../folders/FolderPicker';
 import { LanguagePicker } from '../../components/LanguagePicker';
 import { VERSION_LABELS, carriesLanguage, familyOf } from '../../lib/assetTypes';
@@ -19,6 +19,7 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
   const [tags, setTags] = useState<string[]>(asset.tags);
   const [language, setLanguage] = useState(asset.languageSource === 'file' ? asset.language ?? '' : '');
   const [folderId, setFolderId] = useState(asset.folderId ?? '');
+  const [songId, setSongId] = useState(asset.songId ?? '');
   const qc = useQueryClient();
   const toast = useToast();
 
@@ -27,10 +28,29 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
   const speaks = carriesLanguage(family);
 
   const folderChanged = (asset.folderId ?? '') !== folderId;
+  const songChanged = (asset.songId ?? '') !== songId;
+
+  // Files arrive from Google Drive tied to no release. Choosing one here puts
+  // the file on that song's page, and its title and artist into search.
+  const { data: songs } = useQuery({
+    queryKey: ['songs', 'options'],
+    queryFn: () => api<{ data: { _id: string; title: string; artistName?: string }[] }>('/songs'),
+    staleTime: 60_000,
+  });
+  const songOptions = [
+    { value: '', label: 'No song' },
+    ...(songs?.data ?? []).map((s) => ({ value: s._id, label: s.artistName ? `${s.title} — ${s.artistName}` : s.title })),
+  ];
 
   const save = useMutation({
     mutationFn: async () => {
-      await api(`/assets/${asset.assetId}`, { method: 'PATCH', body: { type, version, description, tags, language: speaks ? language : '' } });
+      await api(`/assets/${asset.assetId}`, {
+        method: 'PATCH',
+        body: {
+          type, version, description, tags, language: speaks ? language : '',
+          ...(songChanged ? { songId } : {}),
+        },
+      });
       if (folderChanged) {
         await api(`/folders/${folderId || 'none'}/assets`, { method: 'POST', body: { assetIds: [asset.assetId] } });
       }
@@ -52,7 +72,7 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
   return (
     <Modal
       title="Edit details"
-      subtitle="Classification, version, folder, tags and description. The file itself is not touched."
+      subtitle="Classification, song, folder, tags and description. The file itself is not touched."
       onClose={onClose}
       footer={
         <>
@@ -72,6 +92,22 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
               options={VERSION_LABELS.map((v) => ({ value: v, label: v }))}
               ariaLabel="Version"
             />
+          </div>
+        </div>
+
+        <div className="field">
+          <label className="label">Song</label>
+          <Select
+            value={songId}
+            onChange={setSongId}
+            options={songOptions}
+            searchable
+            searchPlaceholder="Find a song or artist"
+            ariaLabel="Song"
+          />
+          <div className="hint">
+            Which release this file was made for. It then shows on that song&rsquo;s page, and search
+            finds it by the song and the artist too.
           </div>
         </div>
 

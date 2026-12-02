@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
-  Search, ArrowRight, UploadCloud, Users as UsersIcon, Disc3, Share2, Clock,
+  Search, ArrowRight, ExternalLink, Users as UsersIcon, Disc3, Share2, Clock,
   AlertTriangle, Sparkles, X, Inbox,
 } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -24,7 +24,7 @@ const QUICK_FILTERS = [
   { label: 'Cover art', to: '/?family=Image' },
   { label: 'Added this month', to: '/?sort=newest' },
   { label: 'Needs checking', to: '/?availability=UNVERIFIED' },
-  { label: 'New from Drive', to: '/?review=pending' },
+  { label: 'Needs review', to: '/?review=pending' },
 ];
 
 const ARTISTS_ON_HOME = 5;
@@ -35,6 +35,10 @@ export function Dashboard() {
   const [text, setText] = useState(params.get('q') ?? '');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [openAsset, setOpenAsset] = useState<string | null>(params.get('asset'));
+  // A link to a file — from the command bar or the sync history — opens its
+  // drawer even when Home is already the page on screen.
+  const linkedAsset = params.get('asset');
+  useEffect(() => { if (linkedAsset) setOpenAsset(linkedAsset); }, [linkedAsset]);
   const { user } = useSession();
   const [dismissed, dismiss] = useSeen('home-intro');
   const debounced = useDebounced(text, 300);
@@ -67,8 +71,10 @@ export function Dashboard() {
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   const needsReview = data?.counts.needsReview ?? 0;
-  const fromDrive = data?.counts.fromDrive ?? { files: 0, folders: 0 };
-  const fromDriveTotal = fromDrive.files + fromDrive.folders;
+  const fromDrive = data?.counts.fromDrive;
+  const fromDriveNew = (fromDrive?.newFiles ?? 0) + (fromDrive?.newFolders ?? 0);
+  const fromDriveChanged = (fromDrive?.changedFiles ?? 0) + (fromDrive?.changedFolders ?? 0);
+  const fromDriveTotal = fromDriveNew + fromDriveChanged;
 
   return (
     <div className="page stack-5">
@@ -193,26 +199,21 @@ export function Dashboard() {
 
           {fromDriveTotal > 0 && (
             <section>
-              <div className="note">
+              <div className="note indigo">
                 <Inbox size={15} />
                 <div className="grow">
                   <b>
+                    Google Drive:{' '}
                     {[
-                      ...(fromDrive.files ? [pluralise(fromDrive.files, 'file')] : []),
-                      ...(fromDrive.folders ? [pluralise(fromDrive.folders, 'folder')] : []),
-                    ].join(' and ')}{' '}
-                    added straight to Google Drive {fromDriveTotal === 1 ? 'needs' : 'need'} review.
+                      fromDriveNew ? `${pluralise(fromDriveNew, 'new item')} added` : null,
+                      fromDriveChanged ? `${pluralise(fromDriveChanged, 'item')} renamed, moved or replaced` : null,
+                    ].filter(Boolean).join(' and ')}.
                   </b>{' '}
-                  Types were guessed and nothing is tagged yet. Each one is marked New until somebody tags
-                  it or marks it reviewed.
+                  The library has followed. What it cannot do is choose a type and tags — check them so
+                  search keeps finding these. Each one is marked until somebody does.
                 </div>
                 <div className="row-tight" style={{ flexWrap: 'wrap' }}>
-                  {fromDrive.files > 0 && (
-                    <Link className="btn btn-secondary btn-sm" to="/?review=pending">Review files</Link>
-                  )}
-                  {fromDrive.folders > 0 && (
-                    <Link className="btn btn-secondary btn-sm" to="/folders?review=pending">Review folders</Link>
-                  )}
+                  <Link className="btn btn-primary btn-sm" to="/review">Review {fromDriveTotal}</Link>
                 </div>
               </div>
             </section>
@@ -277,10 +278,10 @@ export function Dashboard() {
                     <div className="t-small" style={{ fontSize: 13.5 }}>{relative(e.timestamp)}</div>
                   </div>
                 ))}
-                {data?.canUpload && (
-                  <Link className="btn btn-secondary btn-sm btn-block" to="/upload">
-                    <UploadCloud size={14} /> Add a file
-                  </Link>
+                {data?.driveUrl && (
+                  <a className="btn btn-secondary btn-sm btn-block" href={data.driveUrl} target="_blank" rel="noreferrer">
+                    <ExternalLink size={14} /> Add files in Google Drive
+                  </a>
                 )}
               </div>
             </div>
@@ -291,7 +292,19 @@ export function Dashboard() {
       {filtersOpen && (
         <FiltersDialog search={search} onClose={() => setFiltersOpen(false)} resetKey={params.toString()} />
       )}
-      {openAsset && <AssetDrawer assetId={openAsset} onClose={() => setOpenAsset(null)} />}
+      {openAsset && (
+        <AssetDrawer
+          assetId={openAsset}
+          onClose={() => {
+            setOpenAsset(null);
+            if (params.has('asset')) {
+              const next = new URLSearchParams(params);
+              next.delete('asset');
+              setParams(next, { replace: true });
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

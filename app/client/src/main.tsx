@@ -1,7 +1,8 @@
 import { StrictMode, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { queryClient } from './app/queryClient';
 
 import './styles/tokens.css';
 import './styles/base.css';
@@ -20,7 +21,7 @@ import { Dashboard } from './features/home/Dashboard';
 import { ArtistDetail, ArtistList } from './features/artists/Artists';
 import { SongDetailPage, SongList } from './features/songs/Songs';
 import { FolderDetail, FolderList } from './features/folders/Folders';
-import { UploadCenter } from './features/upload/UploadCenter';
+import { Review } from './features/review/Review';
 import { ShareManager } from './features/shares/ShareManager';
 import { PublicShare } from './features/share/PublicShare';
 import { StorageHealth } from './features/admin/StorageHealth';
@@ -29,12 +30,6 @@ import { Dedupe } from './features/dedupe/Dedupe';
 import { ActivityLog } from './features/admin/ActivityLog';
 import { Users } from './features/admin/Users';
 import { Help } from './features/help/Help';
-
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: { staleTime: 15_000, refetchOnWindowFocus: false, retry: 1 },
-  },
-});
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { user, loading } = useSession();
@@ -98,7 +93,10 @@ function App() {
         <Route path="dedupe" element={<Dedupe />} />
         <Route path="help" element={<Help />} />
         <Route path="profile" element={<Profile />} />
-        <Route path="upload" element={<RequirePermission permission="asset:upload"><UploadCenter /></RequirePermission>} />
+        <Route path="review" element={<Review />} />
+        {/* Retired in SK-V6.1.0: files are added in Google Drive and synced in.
+            Old bookmarks land on the review list, which links to Drive. */}
+        <Route path="upload" element={<Navigate to="/review" replace />} />
         <Route path="shares" element={<RequirePermission permission="share:create"><ShareManager /></RequirePermission>} />
         <Route path="admin/storage" element={<RequirePermission permission="admin:storage"><StorageHealth /></RequirePermission>} />
         <Route path="admin/tags" element={<RequirePermission permission="catalogue:edit"><ManageTags /></RequirePermission>} />

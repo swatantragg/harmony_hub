@@ -21,9 +21,9 @@ const STEPS = [
     body: 'Artists hold songs, songs hold files. You can also press ⌘K anywhere to jump straight to a screen or a file without touching the mouse.',
   },
   {
-    anchor: '[data-tour="upload"]',
-    title: 'Uploading is a three-step form',
-    body: 'Drop a file, tell GCloud what it is, add tags. Large files upload in parallel chunks and can be paused and resumed — nothing restarts from zero.',
+    anchor: '[data-tour="drive"]',
+    title: 'Files are added in Google Drive',
+    body: 'Put files and folders in Google Drive — the website, the desktop app or a phone. They appear here within a couple of minutes, and renames, moves and deletions there are followed too. Anything new or changed waits under Review for somebody to check its type and tags.',
   },
   {
     anchor: '[data-tour="help"]',

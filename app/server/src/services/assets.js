@@ -1,6 +1,6 @@
 import { db, assetContext, folderOf } from '../db.js';
 import { staleness } from './storage.js';
-import { awaitingReview } from './review.js';
+import { awaitingReview, reviewReason } from './review.js';
 
 export const resolveLanguage = (asset, song) => ({
   language: asset?.language || song?.language || null,
@@ -32,6 +32,8 @@ export function shape({ asset, song, artist, folder }) {
     verificationStale: stale,
     verificationAgeHours: ageHours,
     awaitingReview: awaitingReview(asset),
+    reviewReason: reviewReason(asset),
+    driveChanges: asset.driveChanges ?? [],
   };
 }
 export const context = assetContext;

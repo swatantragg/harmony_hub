@@ -67,7 +67,22 @@ const FIXTURES = `
       <a class="nav-item">Manage tags</a></div></nav>
   </aside>
   <div class="main">
-    <div class="topbar"><div class="searchbar topbar-search"><input placeholder="Search"></div></div>
+    <div class="topbar"><button class="btn btn-ghost btn-icon topbar-menu"><svg width="18" height="18"></svg></button>
+      <button class="searchbar grow topbar-search"><svg width="17" height="17"></svg><span class="grow t-small truncate">Search files, songs, artists…</span><span class="kbd">⌘ K</span></button>
+      <div class="grow"></div>
+      <div class="sync-control"><button class="btn btn-ghost btn-sm"><svg width="17" height="17"></svg><span class="sync-elapsed">1m 04s</span></button>
+        <button class="btn btn-ghost btn-sm sync-last on"><svg width="15" height="15"></svg><span class="hide-on-phone">Synced 12 minutes ago</span></button>
+        <div class="panel sync-history"><div class="panel-head spread"><span class="t-h3">Sync with Google Drive</span><button class="btn btn-ghost btn-icon">x</button></div>
+          <div class="sync-history-status"><div class="grow t-small">Last synced <b>12 minutes ago</b> (changes only). Checked automatically every 2 min.</div><button class="btn btn-secondary btn-sm">Sync now</button></div>
+          <div class="sync-history-list"><ul><li class="sync-run"><button class="sync-run-head"><span class="grow"><span class="sync-run-when">12 minutes ago</span><span class="sync-run-meta">Asked for by Swatantra Kumar · whole Drive · 1m 48s</span><span class="sync-run-summary">9,896 new files added, 3,840 new folders added.</span></span></button>
+            <div class="sync-run-items"><ul><li class="sync-item"><svg width="13" height="13"></svg><span class="sync-kind info">Moved</span><span class="grow"><a class="sync-item-name">raag_final_master_v3_extended_mix_2026_mastered_for_streaming.wav</a><span class="sync-item-detail"> “Reels / Festival cuts 2026” → “Masters / 2026 / Festival cuts”</span></span></li></ul></div></li></ul></div>
+        </div></div>
+      <button class="btn btn-ghost btn-icon theme-toggle"><svg width="17" height="17"></svg></button>
+      <button class="btn btn-ghost btn-icon"><svg width="18" height="18"></svg></button>
+      <a class="btn btn-primary topbar-drive"><svg width="16" height="16"></svg><span class="hide-on-phone">Add in Drive</span></a></div>
+    <div class="sync-dock running"><div class="sync-dock-icon"><svg width="18" height="18"></svg></div><div class="grow" style="min-width:0">
+      <div class="sync-dock-title">Reading all of Google Drive<span class="sync-dock-time">1m 04s</span></div>
+      <div class="sync-dock-body">Reading the whole Drive — 1,240 folders and 3,400 files so far</div><div class="sync-dock-bar"><i></i></div></div></div>
     <div class="page stack-5">
       <div class="spread page-head">
         <h1 class="t-h1">Goongoonalo_Content_Mgt_Songs_2026-09-17.xlsx</h1>
@@ -105,15 +120,19 @@ const FIXTURES = `
       </span></span></div></div>
       <div class="spread page-head"><div class="row tip-host" style="gap:12px;align-items:center;flex-wrap:wrap">
         <h1 class="t-h1">Folders</h1>
-        <span class="tip open"><button class="new-pill on" aria-pressed="false">New<span class="new-pill-count">12</span></button>
-        <span class="tip-bubble" role="tooltip">12 folders were added straight to Google Drive and nobody has reviewed them yet. Click to list them.</span></span>
+        <span class="tip open"><button class="new-pill on" aria-pressed="false">To review<span class="new-pill-count">12</span></button>
+        <span class="tip-bubble" role="tooltip">12 folders were added or changed in Google Drive and nobody has reviewed them yet. Click to list them.</span></span>
       </div><button class="btn btn-primary">New folder</button></div>
       <div class="wrap-gap"><button class="chip">Romantic</button><button class="chip chip-more">Show all 133 <svg width="13" height="13"></svg></button></div>
       <div class="choice on"><span class="choice-mark"></span><span><span class="label">…and every file in its subfolders — 1,204 in all</span>
         <span class="hint">The same, reaching down through every folder inside this one.</span></span></div>
-      <div class="queue-bar"><div class="queue-bar-status"><b>12 ready to upload</b> · 3 still need a type or a tag · 2 being fingerprinted · 1 paused or stopped</div>
-        <div class="row-tight"><button class="btn btn-ghost btn-sm">Clear queue</button><button class="btn btn-spark">Upload 12 files</button></div></div>
-      <footer class="build-tag">SK-V6.0.1</footer>
+      <div class="note indigo review-prompt"><svg width="15" height="15"></svg><div class="grow"><b>Google Drive: 12 new items added and 3 items renamed, moved or replaced.</b> Check their type and tags so search keeps finding them.</div>
+        <div class="row-tight"><button class="btn btn-primary btn-sm">Review now</button><button class="btn btn-ghost btn-sm">Later</button></div></div>
+      <div class="panel"><div class="row-item review-row" data-reason="CHANGED"><input type="checkbox" aria-label="Select"><span class="row-icon" data-family="Audio"><svg width="18" height="18"></svg></span>
+        <span class="row-main"><span class="name-line"><button class="row-title link-button truncate">raag_final_master_v3_extended_mix_2026_mastered.wav</button><span class="new-badge changed">Changed</span></span>
+        <span class="row-sub">Moved from “Reels” to “Masters / 2026 / Festival cuts”; renamed from “raag.wav” to “raag_final_master_v3_extended_mix_2026_mastered.wav” 3 minutes ago.</span></span>
+        <span class="row-tight review-actions"><span class="badge">Available</span><button class="btn btn-primary btn-sm">Check tags</button><button class="btn btn-secondary btn-sm">Looks right</button></span></div></div>
+      <footer class="build-tag">SK-V6.1.0</footer>
     </div>
   </div>
 </div>

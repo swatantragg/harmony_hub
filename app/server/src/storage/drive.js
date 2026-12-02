@@ -478,25 +478,6 @@ export async function cancelResumableSession(sessionUri) {
   return res.status === 499 || res.status === 200 || res.status === 204 || res.status === 404;
 }
 
-export async function probeResumableSession(sessionUri, totalBytes) {
-  const res = await fetch(sessionUri, {
-    method: 'PUT',
-    headers: { 'content-range': `bytes */${totalBytes}`, 'content-length': '0' },
-  });
-  // A finished session answers with the file itself. Its id is the only way to
-  // catalogue an upload whose last chunk landed but whose answer never got back.
-  if (res.status === 200 || res.status === 201) {
-    const file = await res.json().catch(() => null);
-    return { complete: true, received: totalBytes, fileId: file?.id ?? null };
-  }
-  if (res.status === 308) {
-    const range = res.headers.get('range');
-    const received = range ? Number(range.split('-')[1]) + 1 : 0;
-    return { complete: false, received };
-  }
-  throw new DriveError(res.status, 'sessionGone', 'That upload session is no longer valid. Start the upload again.');
-}
-
 
 export async function downloadResponse(fileId, { range, exportMimeType, signal } = {}) {
   const url = exportMimeType

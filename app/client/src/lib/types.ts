@@ -106,11 +106,26 @@ export interface Asset {
   versions?: VersionRow[];
   activity?: ActivityEntry[];
   shares?: AssetShareRef[];
-  /** 'DRIVE' when the sync adopted it from Google Drive rather than it being uploaded here. */
+  /** 'DRIVE' when the sync adopted it from Google Drive. */
   origin?: 'DRIVE' | null;
   reviewedAt?: string | null;
-  /** Added straight to Drive and not yet reviewed by anybody — shows the New badge. */
+  /** New from Drive, or changed there, and nobody has looked since — shows a badge. */
   awaitingReview?: boolean;
+  /** What the badge says: 'NEW' (adopted from Drive) or 'CHANGED' (renamed, moved or replaced there). */
+  reviewReason?: ReviewReason;
+  /** The changes made in Drive that are waiting for a look, oldest first. */
+  driveChanges?: DriveChange[];
+}
+
+export type ReviewReason = 'NEW' | 'CHANGED' | null;
+
+/** One change made in Google Drive that the sync followed. */
+export interface DriveChange {
+  kind: 'MOVED' | 'RENAMED' | 'CONTENT' | 'RESTORED';
+  /** Folder name, file name or size before; null when there was no "before". */
+  from: string | number | null;
+  to: string | number | null;
+  at: string;
 }
 
 /**
@@ -252,8 +267,49 @@ export interface Folder {
   origin?: 'DRIVE' | null;
   reviewedAt?: string | null;
   awaitingReview?: boolean;
-  /** Files directly inside, put straight into Drive and not reviewed yet. */
+  reviewReason?: ReviewReason;
+  driveChanges?: DriveChange[];
+  /** Trashed, deleted or moved out of the library in Drive: off the lists. */
+  goneFromDrive?: boolean;
+  driveState?: 'TRASHED' | 'MISSING' | 'OUTSIDE' | null;
+  /** Files directly inside that are new from Drive or changed there and not reviewed yet. */
   newFileCount?: number;
+}
+
+/** What is waiting for a look, counted. */
+export interface ReviewCounts {
+  newFiles: number;
+  changedFiles: number;
+  newFolders: number;
+  changedFolders: number;
+  files: number;
+  folders: number;
+  total: number;
+}
+
+/** A folder on the review list. */
+export interface ReviewFolder {
+  _id: string;
+  name: string;
+  description: string;
+  tags: string[];
+  parentId: string | null;
+  parentName: string | null;
+  driveWebViewLink: string | null;
+  createdAt: string;
+  updatedAt: string;
+  assetCount: number;
+  awaitingReview: true;
+  reviewReason: ReviewReason;
+  driveChanges: DriveChange[];
+}
+
+export interface ReviewQueue {
+  counts: ReviewCounts;
+  files: { total: number; page: number; limit: number; data: Asset[] };
+  folders: { total: number; data: ReviewFolder[] };
+  sync: { lastFinishedAt: string | null; running: boolean; driveReady: boolean };
+  driveUrl: string | null;
 }
 export interface FolderOption { _id: string; name: string; path: string; depth: number; assetCount: number }
 export interface FolderTreeNode {
@@ -467,6 +523,8 @@ export interface DuplicateMember {
   tags: string[];
   createdAt: string;
   uploadedByName: string;
+  /** 'DRIVE' when the sync adopted it from Google Drive. */
+  origin?: 'DRIVE' | null;
   version: string;
   isLinkedCopy: boolean;
 }
@@ -527,13 +585,16 @@ export interface Dashboard {
     folders: number; unfiled: number; duplicateGroups: number;
     /** Missing or mismatched bytes — a storage problem. */
     needsReview: number;
-    /** Added straight to Google Drive and not yet reviewed by a person. */
-    fromDrive?: { files: number; folders: number };
+    /** Added or changed in Google Drive and not yet reviewed by a person. */
+    fromDrive?: ReviewCounts;
   };
   recent: Asset[];
   trendingTags: { _id: string; name: string; type: string; usageCount: number }[];
   artists: { _id: string; name: string; genre: string; imageAssetId: string | null; songCount: number; assetCount: number; totalBytes: number }[];
-  canUpload: boolean;
+  /** May mark things reviewed and edit their tags. */
+  canReview: boolean;
+  /** The library in Google Drive — where files are added now. Null when Drive is not reachable. */
+  driveUrl: string | null;
   canSeeStorage: boolean;
   activity: ActivityEntry[];
 }

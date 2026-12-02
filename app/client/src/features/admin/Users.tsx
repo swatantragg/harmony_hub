@@ -373,7 +373,7 @@ function ResetPasswordDialog({ person, minLength, onClose }: { person: UserRow; 
 
 const ROLE_HINT: Record<string, string> = {
   Admin: 'Everything, including adding and removing people.',
-  User: 'Everything except adding people — uploads, edits, deletions, shares, storage health.',
+  User: 'Everything except adding people — reviewing and tagging, edits, deletions, shares, storage health.',
 };
 
 function AddUserDialog({

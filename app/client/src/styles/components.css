@@ -120,11 +120,14 @@
   line-height: 1.2; padding: 3px 7px; border-radius: 6px; white-space: nowrap;
   background: var(--spark-soft); color: var(--spark-deep); border: 1px solid var(--spark-edge);
 }
+.new-badge.changed {
+  background: var(--indigo-soft); color: var(--indigo-deep); border-color: var(--indigo-edge, var(--indigo-soft));
+}
 .name-line { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .name-line > .truncate, .name-line > .row-title { min-width: 0; }
 
-/* The upload screen's "put all in a folder" picker. Folder names run long, so
-   a chip truncates rather than widening the page on a phone. */
+/* Folder chips in the pickers. Folder names run long, so a chip truncates
+   rather than widening the page on a phone. */
 .chip.folder-chip { max-width: 100%; }
 .chip.folder-chip .chip-label { overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 34ch; }
 .chip.folder-chip .count { overflow: hidden; text-overflow: ellipsis; max-width: 26ch; }
@@ -173,18 +176,6 @@
   opacity: 1; visibility: visible; transform: none;
 }
 
-/* Upload queue actions, pinned to the bottom of the screen while the queue is
-   longer than it — nobody should scroll back up to press Upload. */
-.queue-bar {
-  position: sticky; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 15;
-  display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap;
-  padding: 12px 16px; border-radius: var(--r-lg); border: 1px solid var(--line-2);
-  background: var(--glass); backdrop-filter: blur(14px) saturate(1.4); -webkit-backdrop-filter: blur(14px) saturate(1.4);
-  box-shadow: var(--shadow-lg);
-}
-.queue-bar-status { font-size: var(--fs-small); color: var(--ink-2); min-width: 0; overflow-wrap: anywhere; }
-.queue-bar-status b { color: var(--ink); }
-.queue-bar .row-tight { flex-wrap: wrap; margin-left: auto; }
 .searchbar {
   display: flex; align-items: center; gap: 12px;
   background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r-md);
@@ -744,17 +735,6 @@
 .bar i { display: block; height: 100%; background: var(--indigo); border-radius: 4px; transition: width 180ms linear; }
 .bar i.ok { background: var(--ok); }
 .bar i.danger { background: var(--danger); }
-.parts { display: flex; gap: 2px; flex-wrap: wrap; }
-.parts i { width: 12px; height: 5px; border-radius: 2px; background: var(--line); transition: background var(--t-fast); }
-.parts i.doing { background: var(--indigo); opacity: .45; }
-.parts i.done { background: var(--indigo); }
-.parts i.failed { background: var(--danger); }
-.dropzone {
-  border: 2px dashed var(--line-2); border-radius: var(--r-xl); padding: 42px 24px;
-  text-align: center; background: var(--surface); transition: all var(--t-med); cursor: pointer;
-}
-.dropzone:hover { border-color: var(--indigo); background: var(--indigo-soft); }
-.dropzone.over { border-color: var(--spark); background: var(--spark-soft); transform: scale(1.005); }
 .palette { width: 100%; max-width: 620px; background: var(--surface); border-radius: var(--r-lg); box-shadow: var(--shadow-lg); overflow: hidden; animation: rise var(--t-med); }
 .palette-input { display: flex; align-items: center; gap: 12px; padding: 15px 18px; border-bottom: 1px solid var(--line); }
 .palette-input input { flex: 1; border: none; outline: none; font-size: 18px; font-family: var(--sans); background: transparent; }
@@ -924,7 +904,6 @@ body:has(.shell) .pwa-dock { left: calc(var(--sidebar-w) + 16px); }
   .eyebrow { letter-spacing: .09em; }
   .empty { padding: 40px 18px; }
   .empty h3 { font-size: 20.5px; }
-  .dropzone { padding: 30px 16px; }
   .panel-body, .panel-head { padding: 15px 16px; }
   .note { padding: 13px 14px; }
   .build-tag { padding: 15px 14px calc(15px + env(safe-area-inset-bottom)); }
@@ -1118,4 +1097,110 @@ body:has(.shell) .pwa-dock { left: calc(var(--sidebar-w) + 16px); }
   margin-left: 6px; padding: 0 6px; border-radius: var(--r-pill);
   font-size: 12.5px; font-weight: 600; letter-spacing: .02em;
   background: var(--surface-2); color: var(--ink-3);
+}
+/* ── Review (files and folders added or changed in Google Drive) ─────────── */
+.review-row { cursor: default; align-items: flex-start; }
+.review-row .row-icon { width: 38px; height: 38px; border-radius: 11px; }
+.review-row .row-icon[data-family] {
+  background: linear-gradient(135deg, var(--fam-a), var(--fam-b)); color: var(--fam-ink);
+}
+.review-row[data-reason="CHANGED"] { box-shadow: inset 3px 0 0 var(--indigo); }
+.review-row[data-reason="NEW"] { box-shadow: inset 3px 0 0 var(--spark-edge); }
+.review-row input[type="checkbox"] {
+  margin-top: 12px; width: 17px; height: 17px; accent-color: var(--indigo); font-size: 16px; flex: none;
+}
+.review-actions { gap: 6px; padding-top: 4px; }
+.link-button {
+  background: none; border: none; padding: 0; font: inherit; text-align: left;
+  color: var(--ink); cursor: pointer; max-width: 100%;
+}
+.link-button:hover { color: var(--indigo-deep); text-decoration: underline; }
+@media (max-width: 720px) {
+  .review-row { flex-wrap: wrap; }
+  .review-row .row-main { flex: 1 1 calc(100% - 90px); }
+  .review-actions { flex: 1 1 100%; min-width: 0; justify-content: flex-start !important; padding-top: 0; }
+}
+
+/* ── Drive sync: the corner popup, "Last synced", and the history ────────── */
+.sync-dock {
+  position: fixed; right: 20px; bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 190;
+  width: min(370px, calc(100vw - 32px));
+  display: flex; gap: 11px; align-items: flex-start;
+  padding: 13px 12px 13px 15px; border-radius: var(--r-lg);
+  background: var(--surface); border: 1px solid var(--line-2); border-left: 3px solid var(--indigo);
+  box-shadow: var(--shadow-lg); animation: syncIn var(--t-med);
+}
+/* Rises rather than slides in from the side: sliding in from the right put it
+   past the edge of a phone screen for the length of the animation. */
+@keyframes syncIn { from { opacity: 0; transform: translateY(14px); } }
+.sync-dock.done { border-left-color: var(--ok); }
+.sync-dock.error { border-left-color: var(--danger); }
+.sync-dock-icon { flex: none; margin-top: 1px; color: var(--indigo); }
+.sync-dock.done .sync-dock-icon { color: var(--ok); }
+.sync-dock.error .sync-dock-icon { color: var(--danger); }
+.sync-dock-title { font-weight: 650; font-size: 15.5px; color: var(--ink); display: flex; gap: 8px; align-items: baseline; }
+.sync-dock-time { margin-left: auto; font-family: var(--mono); font-size: 13.5px; font-weight: 500; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.sync-dock-body { font-size: var(--fs-small); color: var(--ink-2); margin-top: 3px; overflow-wrap: anywhere; }
+.sync-dock-bar { position: relative; height: 3px; margin-top: 10px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.sync-dock-bar i {
+  position: absolute; top: 0; bottom: 0; width: 35%; border-radius: 3px; background: var(--indigo);
+  animation: syncSlide 1.3s ease-in-out infinite;
+}
+@keyframes syncSlide { from { left: -35%; } to { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .sync-dock-bar i { animation: none; left: 0; width: 100%; opacity: .45; } }
+/* On a phone the toasts share the bottom of the screen; they move up out of its way. */
+@media (max-width: 720px) {
+  .sync-dock { right: 12px; left: 12px; width: auto; bottom: calc(12px + env(safe-area-inset-bottom)); }
+  body:has(.sync-dock) .toasts { bottom: 150px; }
+}
+
+.sync-control { position: relative; display: flex; align-items: center; gap: 2px; flex: none; }
+.sync-last { color: var(--ink-3); font-weight: 500; white-space: nowrap; gap: 6px; }
+.sync-last.on, .sync-last:hover { color: var(--ink); }
+.sync-history {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 40;
+  width: min(440px, calc(100vw - 24px)); max-height: min(560px, 76vh); max-height: min(560px, 76dvh);
+  display: flex; flex-direction: column; overflow: hidden;
+}
+.sync-history-status {
+  display: flex; gap: 12px; align-items: center; padding: 11px 16px;
+  border-bottom: 1px solid var(--line); flex: none;
+}
+.sync-history-list { overflow-y: auto; overscroll-behavior: contain; }
+.sync-history-list > ul, .sync-run-items ul { list-style: none; margin: 0; padding: 0; }
+.sync-run { border-top: 1px solid var(--line); }
+.sync-run:first-child { border-top: none; }
+.sync-run-head {
+  display: flex; gap: 10px; align-items: flex-start; width: 100%; padding: 11px 16px;
+  background: none; border: none; text-align: left; cursor: pointer; color: var(--ink); font: inherit;
+}
+.sync-run-head:hover { background: var(--surface-2); }
+.sync-run-when { display: block; font-weight: 650; font-size: 15px; }
+.sync-run-meta { display: block; font-size: 13.5px; color: var(--ink-3); }
+.sync-run-summary { display: block; font-size: var(--fs-small); color: var(--ink-2); margin-top: 2px; overflow-wrap: anywhere; }
+.sync-run.failed .sync-run-summary { color: var(--danger); }
+.sync-run-items { padding: 0 16px 12px; }
+.sync-item { display: flex; gap: 8px; align-items: baseline; padding: 5px 0; font-size: 14.5px; border-top: 1px dashed var(--line); }
+.sync-item:first-child { border-top: none; }
+.sync-item-icon { flex: none; color: var(--ink-3); position: relative; top: 2px; }
+.sync-item-name { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+a.sync-item-name:hover { color: var(--indigo-deep); }
+.sync-item-detail { color: var(--ink-3); overflow-wrap: anywhere; }
+.sync-kind {
+  flex: none; font-size: 11.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  padding: 2px 6px; border-radius: 5px; background: var(--surface-2); color: var(--ink-2); white-space: nowrap;
+}
+.sync-kind.ok { background: var(--ok-soft, var(--surface-2)); color: var(--ok); }
+.sync-kind.info { background: var(--indigo-soft); color: var(--indigo-deep); }
+.sync-kind.warn { background: var(--spark-soft); color: var(--spark-deep); }
+.sync-kind.danger { background: var(--danger-soft); color: var(--danger-ink, var(--danger)); }
+/* A phone's top bar holds six controls at most. The Drive link is on Home,
+   Review and every folder as well, and the seconds are in the popup. */
+@media (max-width: 480px) {
+  .topbar { gap: 4px; }
+  .topbar .topbar-drive { display: none; }
+  .sync-control .sync-elapsed { display: none; }
+}
+@media (max-width: 560px) {
+  .sync-history { position: fixed; top: calc(var(--topbar-h) + 6px); left: 12px; right: 12px; width: auto; }
 }

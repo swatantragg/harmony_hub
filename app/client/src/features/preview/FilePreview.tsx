@@ -336,7 +336,7 @@ function VideoPreview({ url, file }: { url: string; file: PreviewFile }) {
         <Film size={26} color="var(--spark-deep)" />
         <div className="t-small" style={{ maxWidth: '42ch' }}>
           The browser could not decode this file. Video streams from storage over HTTP Range
-          requests with no transcoding service in the path — a real upload plays here; the
+          requests with no transcoding service in the path — a real file plays here; the
           seeded demo files carry placeholder payloads.
         </div>
         <div className="t-mono t-small">

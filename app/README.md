@@ -33,7 +33,7 @@ vocabulary guard and the light/dark tokens, over a Google Drive.
 
 **A search layer over a Google Drive.** Drive holds the bytes. MongoDB holds everything
 that makes those bytes findable — the name people gave a file, its tags, its type, its
-folder, its language, who uploaded it and when. Neither is a copy of the other, and that
+folder, its language, who added it and when. Neither is a copy of the other, and that
 split is the whole design:
 
 | | Google Drive | MongoDB |
@@ -49,55 +49,73 @@ reconciled, not merged.
 
 ### How a file gets in
 
-**Through the app.** The browser asks the API to open an upload, and gets back a Google
-**resumable session URI** and a chunk size. It then sends the bytes *straight to Google*,
-8 MB at a time — the API never sees them. Above about 8 GB the chunk grows to keep a file
-near 1,000 round trips, up to 128 MB, so a 150 GB file is ~1,200 chunks rather than 19,200.
-Each chunk is answered with a `308` naming the byte Google now holds, so a dropped
-connection resumes from Google's own count rather than from zero. A 39 GB file costs this
-server a few hundred bytes of bookkeeping.
+**Through Google Drive, and only through Google Drive.** Since SK-V6.1.0 nothing is
+uploaded through the app. People put files and folders in the library in Drive — the
+website, the desktop client, a phone — and the app follows. The upload screen, the
+`/api/uploads/*` endpoints and "replace contents" (`/api/assets/:id/replace`) are gone; an
+old `#/upload` bookmark lands on **Review**. **Add in Drive** at the top of every screen, and
+**Add files in Drive** on every folder, open the right place in Drive.
 
-**Nothing heavy runs on the page.** The SHA-256 that warns "this file is already in the
-library" is worked out in a Web Worker (`client/src/features/upload/hash.worker.ts`):
-crypto.subtle for files up to 64 MB, an incremental hasher in 8 MB slices above that. It
-fills in while somebody chooses a type and tags, and pressing Upload stops it — the upload
-never waits for it, and Google's own SHA-256, computed on arrival, is what duplicate
-detection uses afterwards. Before SK-V5.3.0 that hash ran on the page itself — measured in
-Chrome, a 1 GB file held the tab for 51 seconds without a single repaint, so 10 GB was eight
-minutes — and restarted for every file still hashing whenever anything in the queue
-changed: the "page unresponsive" prompt. In the worker the same 1 GB takes ~13 s and the
-page never stalls for more than a frame. Upload progress is written to the screen at most
-every 400 ms, however many files are moving.
+Nothing tells the app when Drive changes, so the app asks: a **mirror**
+(`server/src/services/sync.js`) runs every `DRIVE_SYNC_INTERVAL_SEC` (120s), whenever a tab
+comes back to the front, on the sync button, and behind any library screen older than
+`DRIVE_SYNC_STALE_SEC`. It calls Drive's **Changes API** with a stored page token, which
+returns only what moved since last time — not the whole Drive. It follows:
 
-The session URI is a bearer credential, so the server records every one it opens
-(`uploadSessions`, with a TTL index) and refuses to resume or cancel one it did not.
+| In Drive | In the library |
+|---|---|
+| A file or folder added | Adopted, in the same folder, marked **New** |
+| Renamed, moved, contents replaced | Followed, and marked **Changed** if somebody had tagged it |
+| A folder moved in from elsewhere | Adopted **with everything inside it** — the feed reports only the folder, so the mirror lists its contents itself |
+| A folder moved into one created a moment earlier | Lands there on the same pass, whatever order the feed lists the two in |
+| A file moved into a folder the pass cannot place yet | Left where it was, with its recorded parent kept, so a later pass still sees the move and follows it |
+| Put in the bin | File flagged `TRASHED`; folder off the lists, tags kept |
+| Deleted for good, or moved out of the library | File flagged `MISSING`; folder (and everything the catalogue files under it) off the lists |
+| Taken back out of the bin, or moved back | Comes back by itself, with its tags — including things deleted *here*, which put them in the Drive bin |
+| A shortcut | Skipped — it has no bytes of its own |
 
-**Straight into Drive, bypassing the app entirely.** Somebody drags a folder into
-drive.google.com, or their desktop client syncs one. Nothing tells the app. So the app
-asks: a **mirror** runs every `DRIVE_SYNC_INTERVAL_SEC` (120s) and calls Drive's
-**Changes API** with a stored page token, which returns only what moved since last time —
-not the whole Drive. New files are adopted with a catalogue record, renames and moves are
-followed, a trashed file is flagged rather than dropped. The page token is saved after
-each successful pass, so a failure resumes from the last good page instead of rescanning
-1.4 TB. The whole tree is walked only as a backstop, once every
-`DRIVE_SYNC_FULL_EVERY_HOURS` (24) — remembered in MongoDB, so a restart does not cause
-one — and the nightly reconciliation's listing is reused as that walk.
+The page token is committed only once the pass that read up to it has been **written to
+MongoDB**: a pass that fails halfway, or a process that dies before its write, is replayed in
+full next time, and replaying is harmless because the mirror is idempotent. The whole tree is
+walked as a backstop every `DRIVE_SYNC_FULL_EVERY_HOURS` (6) — remembered in MongoDB, so a
+restart does not cause one — and the nightly reconciliation's listing is reused as that walk.
+A full walk also probes, with one `files.get` each, every known file and folder it did not
+see, to tell "deleted" from "moved out of the library" from "in the bin".
 
-Nothing in the mirror invents a tag or a category. An adopted file arrives with a name and
-a family inferred from its MIME type, and waits for a person.
+**Pressing sync.** The top bar, Storage health and Review share one run
+(`client/src/lib/sync.ts`): `POST /api/admin/storage/sync` with `wait: false` starts it — or
+joins the one already going — and answers at once with a `runId`; the client polls
+`GET /api/admin/storage/sync` until `lastFinishedRunId` reaches it, showing a popup in the
+bottom-right corner with the server's `progress` (phase, folders and files read, elapsed time)
+and then the result. Without `wait: false` the request still waits for the summary, and a
+failed run now answers 502 instead of leaving the request hanging. Syncs triggered by bringing
+the tab back to the front are silent; pressing a button during one joins it.
 
-It waits visibly. Every file and folder the mirror adopts is stamped `origin: 'DRIVE'`,
-`reviewedAt: null`, and carries a **New** badge everywhere it is listed until somebody edits
-its details (that counts as reviewing it) or presses **Looks right — mark reviewed**
-(`POST /api/assets/review`, `POST /api/folders/:id/review` with `files: true` for a folder and
-its contents). Home counts them; `?review=pending` narrows search and the folder list to them.
-Rows adopted before SK-V5.1.0 carry no stamp and are left alone, so the badge means *new*
-rather than *everything the sync ever touched*.
+**Sync history.** "Synced 3 minutes ago" in the top bar (`lastSyncedAt`, kept in MongoDB)
+opens the history: every run that changed something, and every run somebody asked for, with
+the files and folders it touched — added, renamed (from/to), moved (from/to), replaced, binned,
+gone, moved out, restored. Stored in the `syncRuns` collection, up to 500 items per run, pruned
+after 90 days by a TTL index; `GET /api/admin/storage/sync/history` and
+`GET /api/admin/storage/sync/history/:id`.
 
-The Folders page has a **New** button beside its heading: lit, with a count, while folders
-adopted from Drive wait for review; grey otherwise, with the explanation on hover or tap.
-Pressed, it opens the one new folder, or lists them all (`/folders?review=pending`). A folder
-row also says how many files inside it are still new from Drive (`newFileCount`).
+**Review.** Nothing in the mirror invents a tag or a category, and search runs on exactly
+those. So everything the mirror adopts is stamped `origin: 'DRIVE'`, `reviewedAt: null` and
+badged **New**; and every rename, move, replacement or restore it follows on a row somebody
+had already reviewed is recorded in `driveChanges` (`{ kind, from, to, at }`, folded per
+kind, dropped again if it is undone in Drive) and badged **Changed**. The **Review** page
+(`GET /api/review`, sidebar count from `GET /api/review/count`) lists both, newest first,
+with what changed; **Check tags** opens the details editor — type, **song**, folder, tags —
+and **Looks right** clears one or many (`POST /api/review/done` with `assetIds` and/or
+`folderIds`; the older `POST /api/assets/review` and `POST /api/folders/:id/review` still
+work). Saving a file's details counts as reviewing it. While anything is waiting a reminder
+sits under the top bar on every screen ("Later" quiets it until something else arrives), a
+sync that brings something in says so with a **Review now** button, and everybody gets one
+notification at most every ten minutes. Home counts both; `?review=pending` narrows search
+and the folder list to them.
+
+The Folders page has a **To review** button beside its heading: lit, with a count, while
+folders from Drive wait for review; grey otherwise, with the explanation on hover or tap. A
+folder row also says how many files inside it are waiting (`newFileCount`).
 
 **What the mirror will not do is delete.** A file that vanished from Drive is marked
 `MISSING` and handed to reconciliation, because silently dropping the row would take its
@@ -390,7 +408,7 @@ There are two roles, and the line between them is drawn at what cannot be undone
 | | User | Admin |
 |---|:-:|:-:|
 | Search, preview, download | ✅ | ✅ |
-| Upload, edit, rename, move, share | ✅ | ✅ |
+| Review, tag, edit, rename, move, share | ✅ | ✅ |
 | Delete — to the Drive bin, recoverable for 30 days | ✅ | ✅ |
 | Storage health and drift remediation | ✅ | ✅ |
 | Manage tags — rename or delete a tag across every file | ✅ | ✅ |
@@ -444,7 +462,7 @@ a loose reel, a BTS clip, an artist photo, a lyric sheet filed in a folder — a
 nowhere to put a language at all. They came out blank on every screen, and a language
 filter silently excluded them rather than saying so.
 
-So a file may now carry a language of its own. It is asked for at upload, beside the type
+So a file may now carry a language of its own. It is asked for when the file is reviewed, beside the type
 and the tags, and it is editable afterwards from **Edit details**. Both places offer the
 controlled list and still accept anything typed, because a library that refuses an unlisted
 language is a library somebody works around; a typed value is snapped to a list entry when
@@ -502,7 +520,7 @@ npm run dev:web   # UI on :8101, proxying /api
 | Folders | **Real folders**, mirrored by the catalogue, and they nest |
 | Rename | **One PATCH.** Renames the catalogue and the file together, no bytes moved |
 | Move between folders | **Re-parent.** No bytes read, at any size |
-| Upload | **Resumable session**, chunks in order, browser → Google directly |
+| Adding files | **In Google Drive itself**; the changes feed tells the app what arrived |
 | Download | **Streamed through the API** against a short-lived signed ticket |
 | Checksums | **Always** — Google computes sha256 and md5 on arrival |
 | Versions | **Revisions**, 100 or 30 days, pinnable to keep forever |
@@ -511,10 +529,9 @@ npm run dev:web   # UI on :8101, proxying /api
 
 ### The three that matter
 
-**Uploads never touch the API.** The browser is handed a Drive resumable session URI and
-sends the bytes straight to Google. Each chunk is answered with a 308 saying how much
-Google now holds, so a dropped connection resumes from Google's own byte count in a single
-round trip — no client-side bookkeeping that can drift out of step.
+**Files never pass through the app on the way in.** People put them in Drive with Google's
+own clients, which handle resumable transfer, huge files and flaky connections themselves.
+The app only reads what Drive says changed and catalogues it.
 
 **Downloads pass through this process, and that is a deliberate trade.** Drive offers no
 self-authorising expiring link for a file held under a server credential. The only
@@ -661,7 +678,7 @@ comes back to the front. A different revision there means a deploy has landed, a
 that appears names the version and lists what went into it before offering **Reload**.
 
 Nothing reloads underneath anybody. The new version installs in the background and waits;
-the button is what swaps it in, so an upload in progress is never interrupted. After the
+the button is what swaps it in, so whatever is in progress is never interrupted. After the
 reload the app says once what changed, keyed on the build tag, and does not mention it
 again.
 
@@ -723,7 +740,7 @@ The refresh token is dead. Three causes, in order of likelihood: the consent scr
 in **Testing** (7-day expiry — publish it), the account password changed, or the token went
 six months unused. `npm run drive:auth` mints a new one.
 
-**`storageQuotaExceeded` on upload**
+**`storageQuotaExceeded`, or Drive refuses new files**
 Either the Drive is full, or you are using a service account without a Shared Drive. Check
 `npm run drive:check` — it reports the quota and warns about the second case explicitly.
 Remember that trashed files still count; empty the bin from the Duplicates page.
@@ -736,20 +753,18 @@ Drive API → Enable.** It takes a minute to propagate.
 The redirect URI on the OAuth client must be exactly
 `http://localhost:8107/oauth2callback` — no trailing slash, no `127.0.0.1`, no `https`.
 
-**Uploads fail in the browser with a CORS error**
-The API passes the browser's `Origin` to Google when it opens the session, and Google mirrors
-it into that session's CORS policy. If `CORS_ORIGINS` does not include the origin the browser
-is actually using, the upload is refused before it starts.
-
 **Video will not scrub**
 Check that `/api/files/:token` returns `206` to a `Range` request — `npm run drive:check`
 tests this explicitly. If it returns `200`, something between the browser and this process is
 stripping the header.
 
-**Files uploaded outside the app do not appear**
-They have no catalogue record. Run the check on **Storage health**; they show as
-`UNTRACKED_IN_DRIVE` with an **Adopt** action. `GET /api/search/drive?q=...` searches the
-Drive directly and marks which results are catalogued.
+**A file put in Drive does not appear**
+Press the sync button at the top, or wait for the next pass (`DRIVE_SYNC_INTERVAL_SEC`).
+**Storage health** shows when the mirror last ran and its last error. A file outside the
+library folder, a shortcut, an executable or web-page type, and anything under Quarantine are
+never adopted. If the change token has expired the next pass walks the whole tree instead —
+slower, but nothing is missed. `GET /api/search/drive?q=...` searches the Drive directly and
+marks which results are catalogued.
 
 **Empty folders called “Harness folder 1790…” or “Harness tags one 1790…” in Drive**
 Left by `npm test` before SK-V5.1.0. The test harness started its server with the live

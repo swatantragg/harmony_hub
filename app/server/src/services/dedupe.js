@@ -95,6 +95,7 @@ const rowOf = (row) => ({
   tags: row.asset.tags ?? [],
   createdAt: row.asset.createdAt,
   uploadedByName: db.users.find((u) => u._id === row.asset.uploadedBy)?.name ?? 'Unknown',
+  origin: row.asset.origin ?? null,
   version: row.asset.version,
   isLinkedCopy: Boolean(row.asset.linkedTo),
 });

@@ -2,7 +2,7 @@ import express from 'express';
 import { db, persist, allAssets, assetsInFolder, assetsUnderFolder, assetContext } from '../db.js';
 import { authenticate, requires, problem } from '../middleware/auth.js';
 import { shape } from '../services/assets.js';
-import { awaitingReview, markReviewed } from '../services/review.js';
+import { awaitingReview, fileNeedsReview, markReviewed, reviewReason } from '../services/review.js';
 import { record } from '../services/audit.js';
 import * as storage from '../services/storage.js';
 import { syncToDrive } from '../services/tags.js';
@@ -13,6 +13,14 @@ import { LIMITS, fields, list, oneOf, str } from '../util/validate.js';
 
 export const foldersRouter = express.Router();
 foldersRouter.use(authenticate);
+
+/**
+ * A folder somebody trashed, deleted or moved out of the library in Google
+ * Drive. The row is kept — with its tags, for when it comes back — but it is
+ * off every list, because Drive is where the library is kept.
+ */
+const goneFromDrive = (folder) => ['TRASHED', 'MISSING', 'OUTSIDE'].includes(folder?.driveState);
+const listed = (folder) => !folder.deletedAt && !goneFromDrive(folder);
 
 /** Where a folder's tags go when it is edited — see tagFilesLikeFolder. */
 const TAG_SCOPES = ['folder', 'files', 'tree'];
@@ -41,7 +49,7 @@ function folderIndex() {
   for (const folder of db.folders) {
     // First match wins, as `db.folders.find` did.
     if (!byId.has(folder._id)) byId.set(folder._id, folder);
-    if (folder.deletedAt) continue;
+    if (!listed(folder)) continue;
     const key = folder.parentId ?? null;
     const siblings = children.get(key);
     if (siblings) siblings.push(folder);
@@ -82,7 +90,7 @@ const stats = (folder, index) => {
     bytes += asset.drive?.sizeBytes ?? 0;
     const s = asset.availability?.status ?? 'UNVERIFIED';
     statuses[s] = (statuses[s] || 0) + 1;
-    if (awaitingReview(asset)) newFiles += 1;
+    if (fileNeedsReview(asset)) newFiles += 1;
   }
   return {
     assetCount: rows.length,
@@ -95,7 +103,7 @@ const stats = (folder, index) => {
   };
 };
 
-const childrenOf = (folderId) => db.folders.filter((f) => !f.deletedAt && f.parentId === folderId);
+const childrenOf = (folderId) => db.folders.filter((f) => listed(f) && f.parentId === folderId);
 
 const deepStats = (folder, index) => {
   const rows = index.under(folder._id);
@@ -122,6 +130,9 @@ const decorate = (folder, index = folderIndex()) => {
     subfolderCount: index.childrenOf(folder._id).length,
     createdByName: db.users.find((u) => u._id === folder.createdBy)?.name ?? 'Unknown',
     awaitingReview: awaitingReview(folder),
+    reviewReason: reviewReason(folder),
+    driveChanges: folder.driveChanges ?? [],
+    goneFromDrive: goneFromDrive(folder),
     ...stats(folder, index),
     ...deepStats(folder, index),
   };
@@ -160,7 +171,7 @@ foldersRouter.get('/', (req, res) => {
   const index = folderIndex();
 
   const rows = db.folders
-    .filter((f) => !f.deletedAt)
+    .filter(listed)
     .filter((f) => !pendingOnly || awaitingReview(f))
     .filter((f) => (parentId === undefined ? true : (f.parentId ?? null) === (parentId ?? null)))
     .filter((f) => !q || `${f.name} ${f.description} ${f.tags.join(' ')}`.toLowerCase().includes(q))
@@ -441,6 +452,9 @@ foldersRouter.delete('/:id', requires('asset:delete'), async (req, res) => {
     : false;
 
   folder.deletedAt = new Date().toISOString();
+  // Lets the Drive sync tell "restored from the Drive bin" from "the trash call
+  // failed": only a folder the app really put in the bin comes back with it.
+  folder.driveTrashedByApp = trashedInDrive;
   persist();
   record(req, {
     action: 'FOLDER_DELETE', entity: 'folder', entityId: folder._id,
@@ -494,7 +508,7 @@ foldersRouter.get('/lookup/options', (_req, res) => {
   const index = folderIndex();
   res.json(
     db.folders
-      .filter((f) => !f.deletedAt)
+      .filter(listed)
       .map((f) => {
         const chain = ancestry(f._id, index.byId);
         return {

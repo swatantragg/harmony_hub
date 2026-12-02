@@ -65,7 +65,7 @@ export const STATUS_COPY: Record<Availability, { label: string; short: string; m
     label: 'Missing',
     short: 'Not in Google Drive',
     meaning: 'The catalogue has a record but Google Drive has no file behind it — permanently deleted, or moved somewhere the connected account cannot see. This is the one state that always needs a human.',
-    next: 'Recover a previous version, re-upload the file, or mark it permanently lost.',
+    next: 'Recover a previous version, put the file back in Google Drive, or mark it permanently lost.',
   },
   MISMATCH: {
     label: 'Mismatch',
@@ -86,7 +86,7 @@ export const FINDING_COPY: Record<string, { label: string; meaning: string }> = 
   },
   UNTRACKED_IN_DRIVE: {
     label: 'Untracked file',
-    meaning: 'A file sits in the GCloud Drive folder with no catalogue record — dropped in through Google Drive rather than uploaded here. It is invisible to search until it is adopted.',
+    meaning: 'A file sits in the library in Google Drive with no catalogue record yet. It is invisible to search until the sync adopts it — usually within a couple of minutes.',
   },
   UNTRACKED_FOLDER: {
     label: 'Untracked folder',
@@ -133,8 +133,9 @@ export const ACTION_COPY: Record<string, string> = {
   FOLDER_UPDATE: 'updated folder',
   FOLDER_DELETE: 'deleted folder',
   FOLDER_MOVE: 'moved files between folders',
-  FOLDER_REVIEW: 'reviewed a folder added in Drive',
-  ASSET_REVIEW: 'reviewed files added in Drive',
+  FOLDER_REVIEW: 'reviewed a folder from Drive',
+  ASSET_REVIEW: 'reviewed files from Drive',
+  REVIEW_DONE: 'reviewed what changed in Drive',
   TEST_LEFTOVERS_REMOVE: 'removed test-suite folders from Drive',
   SHARE_CREATE: 'shared',
   SHARE_REVOKE: 'revoked a link for',
