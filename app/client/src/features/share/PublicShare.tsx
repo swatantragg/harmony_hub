@@ -11,6 +11,7 @@ import { bytes, countdown, pluralise } from '../../lib/format';
 import { KIND_LABEL, previewKind } from '../../lib/previewKind';
 import { BUILD_TAG } from '../../lib/version';
 import type { ShareAudience } from '../../lib/types';
+import { ownDescription } from '../../lib/review';
 
 interface SharedFile {
   assetId: string;
@@ -300,7 +301,7 @@ function FolderShare({
               <div className="t-small" style={{ marginTop: 3 }}>
                 {pluralise(folder.fileCount, 'file')} · {bytes(folder.totalBytes)}
               </div>
-              {folder.description && <p className="t-body" style={{ marginTop: 8, maxWidth: '60ch' }}>{folder.description}</p>}
+              {ownDescription(folder.description) && <p className="t-body" style={{ marginTop: 8, maxWidth: '60ch' }}>{folder.description}</p>}
             </div>
             {data.share.canDownload && (
               <button className="btn btn-spark" onClick={onDownloadAll} disabled={busy === 'all' || data.share.downloadsRemaining === 0}>

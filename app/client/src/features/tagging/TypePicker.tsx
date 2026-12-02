@@ -7,6 +7,7 @@ import { useAssetTypes, groupTypes } from '../../lib/vocabulary';
 import { useToast } from '../../components/ui';
 import { Select } from '../../components/Select';
 import type { AssetTypeDef, Family } from '../../lib/types';
+import { InfoTip } from '../../components/InfoTip';
 
 const ADD = '__add__';
 const FAMILIES: Family[] = ['Audio', 'Video', 'Image', 'Document'];
@@ -29,7 +30,16 @@ export function TypePicker({
   return (
     <>
       <div className="field grow" style={{ minWidth: 190 }}>
-        <label className="label">{label}</label>
+        <div className="label-row">
+          <label className="label">{label}</label>
+          <InfoTip label="About file types" className="sm" size={12}>
+            <p>
+              {selected
+                ? `Filed under ${selected.family}. The type drives the icon, the filters it appears under, and its storage tier.`
+                : 'The type drives the icon and the filters it appears under. Nothing fits? Add your own — it joins the list for everyone.'}
+            </p>
+          </InfoTip>
+        </div>
         <Select
           value={value}
           placeholder={placeholder}
@@ -49,11 +59,6 @@ export function TypePicker({
             { value: ADD, label: '＋ Add a new type…' },
           ]}
         />
-        <div className="hint">
-          {selected
-            ? `Filed under ${selected.family}. Drives the icon, the filters it appears under, and its storage tier.`
-            : 'Nothing fits? Add your own — it joins the list for everyone.'}
-        </div>
       </div>
 
       {adding && (
@@ -125,11 +130,13 @@ function AddTypeDialog({
               onChange={(e) => { setType(e.target.value); setConflict(null); setSuggestions([]); }}
               onKeyDown={(e) => { if (e.key === 'Enter' && type.trim()) create.mutate(false); }}
             />
-            <div className="hint">Name it the way the team already says it out loud.</div>
           </div>
 
           <div className="field">
-            <label className="label">Which family does it belong to?</label>
+            <div className="label-row">
+              <label className="label">Which family does it belong to?</label>
+              <InfoTip label="About families" className="sm" size={12}><p>{FAMILY_HINT[family]}</p></InfoTip>
+            </div>
             <div className="wrap-gap">
               {FAMILIES.map((f) => (
                 <button key={f} type="button" className={`chip ${family === f ? 'on' : ''}`} onClick={() => setFamily(f)}>
@@ -137,7 +144,6 @@ function AddTypeDialog({
                 </button>
               ))}
             </div>
-            <div className="hint">{FAMILY_HINT[family]}</div>
           </div>
 
           {conflict && (

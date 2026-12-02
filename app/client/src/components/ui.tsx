@@ -5,10 +5,11 @@ import {
   X, Check, Copy, Info, AlertTriangle, CircleCheck, CircleAlert, Sun, Moon, Monitor, Eye, EyeOff,
 } from 'lucide-react';
 import type { Availability, DriveChange, Family, ReviewReason } from '../lib/types';
-import { reviewMeaning } from '../lib/review';
+import { changeLabel, reviewMeaning } from '../lib/review';
 import { STATUS_COPY } from '../lib/assetTypes';
 import { auth, stepUp } from '../lib/api';
 import { useTheme } from '../app/theme';
+import { InfoTip } from './InfoTip';
 
 export function Tile({ size = 'md', onIndigo = false }: { size?: 'sm' | 'md' | 'lg'; onIndigo?: boolean }) {
   return (
@@ -145,9 +146,11 @@ function useOverlay(onClose: () => void) {
   }, [onClose]);
 }
 export function Modal({
-  title, subtitle, onClose, children, footer, width = 'default',
+  title, subtitle, info, onClose, children, footer, width = 'default',
 }: {
   title: string; subtitle?: ReactNode; onClose: () => void; children: ReactNode;
+  /** What the dialog does, behind an "i" beside the title rather than printed under it. */
+  info?: ReactNode;
   footer?: ReactNode; width?: 'narrow' | 'default' | 'wide';
 }) {
   useOverlay(onClose);
@@ -155,8 +158,11 @@ export function Modal({
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`modal ${width === 'wide' ? 'wide' : width === 'narrow' ? 'narrow' : ''}`} role="dialog" aria-modal aria-label={title}>
         <div className="modal-head spread">
-          <div>
-            <h2 className="t-h2">{title}</h2>
+          <div style={{ minWidth: 0 }}>
+            <div className="title-row" style={{ gap: 8 }}>
+              <h2 className="t-h2">{title}</h2>
+              {info && <InfoTip label={`About “${title}”`} className="sm" size={12}>{info}</InfoTip>}
+            </div>
             {subtitle && <div className="t-small" style={{ marginTop: 3 }}>{subtitle}</div>}
           </div>
           <button className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><X size={17} /></button>
@@ -291,7 +297,7 @@ export function ReviewBadge({
   const changed = reason === 'CHANGED';
   return (
     <span className={`new-badge${changed ? ' changed' : ''}`} title={reviewMeaning(reason, changes)}>
-      {changed ? 'Changed' : 'New'}
+      {changed ? changeLabel(changes) : 'New'}
       {long ? (changed ? ' · in Drive' : ' · from Drive') : <span className="sr-only">{changed ? ' in Google Drive' : ' from Google Drive'}</span>}
       <span className="sr-only">, needs review</span>
     </span>
@@ -401,6 +407,8 @@ export function useClickOutside<T extends HTMLElement>(onOut: () => void) {
   const ref = useRef<T>(null);
   useEffect(() => {
     const handler = (e: MouseEvent) => {
+      // An "i" bubble is portalled to <body>, but it belongs to whatever it explains.
+      if ((e.target as Element | null)?.closest?.('.info-pop')) return;
       if (ref.current && !ref.current.contains(e.target as Node)) onOut();
     };
     document.addEventListener('mousedown', handler);

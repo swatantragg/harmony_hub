@@ -53,7 +53,16 @@ export function RenameDialog({ asset, onClose }: { asset: Asset; onClose: () => 
   return (
     <Modal
       title="Rename this file"
-      subtitle="Renames it here and in Google Drive. The file id never changes, so nothing breaks."
+      info={(
+        <>
+          <p>Renames it here and in Google Drive. The file id never changes, so nothing breaks.</p>
+          <p>
+            <b>Nothing moves.</b> A rename is a single metadata update: it finishes in milliseconds whether the
+            file is 2&nbsp;KB or 40&nbsp;GB, and every existing share link keeps working.
+          </p>
+          <p>Use letters, numbers, spaces, dots, dashes and underscores, and keep the {ext} extension so the file still opens.</p>
+        </>
+      )}
       onClose={onClose}
       footer={
         <>
@@ -87,11 +96,7 @@ export function RenameDialog({ asset, onClose }: { asset: Asset; onClose: () => 
                 </div>
               ))}
             </div>
-          ) : (
-            <div className="hint">
-              Letters, numbers, spaces, dots, dashes and underscores. Keep the <code className="keytext">{ext}</code> extension so the file still opens.
-            </div>
-          )}
+          ) : null}
         </div>
 
         <div className="panel" style={{ background: 'var(--surface-2)', boxShadow: 'none' }}>
@@ -118,7 +123,6 @@ export function RenameDialog({ asset, onClose }: { asset: Asset; onClose: () => 
                 <div className="t-mono truncate" style={{ color: 'var(--indigo-deep)', fontWeight: 600 }}>
                   {value || '—'}
                 </div>
-                <div className="hint">Renamed to match, so the Drive folder stays readable.</div>
               </div>
               <div className="grow" style={{ minWidth: 150 }}>
                 <div className="t-small">Drive file id — unchanged</div>
@@ -128,24 +132,12 @@ export function RenameDialog({ asset, onClose }: { asset: Asset; onClose: () => 
           </div>
         </div>
 
-        <div className="note indigo">
-          <Info size={15} />
-          <div>
-            <b>Nothing moves.</b> Google Drive addresses this file by its id, not its name, so a
-            rename is a single metadata update. It finishes in milliseconds whether the file is
-            2&nbsp;KB or 40&nbsp;GB, and every existing share link keeps working.
-          </div>
-        </div>
-
         {check && check.problems.some((p) => p.includes('extension')) && (
           <label className="check">
             <input type="checkbox" checked={allowExtensionChange} onChange={(e) => setAllowExt(e.target.checked)} />
             <span>
               <span className="label">Change the extension anyway</span>
-              <span className="hint">
-                The file’s contents do not change, so an extension that does not match the real format
-                will make it open incorrectly. Only do this to fix a wrong extension.
-              </span>
+              <span className="hint">Only to fix a wrong extension — a mismatched one makes the file open incorrectly.</span>
             </span>
           </label>
         )}

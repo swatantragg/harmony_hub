@@ -3,6 +3,7 @@ import { db, allAssets, persist } from '../db.js';
 import { authenticate, problem } from '../middleware/auth.js';
 import { shape, resolveLanguage } from '../services/assets.js';
 import { fileNeedsReview } from '../services/review.js';
+import { fileListed } from '../services/listing.js';
 import * as storage from '../services/storage.js';
 import { escapeQuery, listFiles, FOLDER_MIME } from '../storage/drive.js';
 import { ROOTS } from '../config.js';
@@ -74,6 +75,11 @@ export function runSearch(query) {
     review: asArray(query.review),
   };
 
+  // With no status asked for, a file in the Drive bin or gone from Drive is
+  // not a result, as it is not in My Drive. Asking for TRASHED or MISSING finds
+  // them, and the status facet still counts them so that can be asked.
+  const hideGone = filters.availability.length === 0;
+
   let rows = allAssets();
 
   if (terms.length) {
@@ -85,6 +91,7 @@ export function runSearch(query) {
   }
 
   const matches = (row, key) => {
+    if (key === 'availability' && hideGone) return fileListed(row.asset);
     const get = {
       family: () => row.asset.family,
       type: () => row.asset.type,
@@ -115,7 +122,7 @@ export function runSearch(query) {
   // all — the common case, a bare page load — there is nothing to filter and
   // `rows` is the answer to every one of them. Only a key somebody actually
   // filtered on earns its own pass.
-  const active = facetKeys.filter((k) => filters[k].length > 0);
+  const active = facetKeys.filter((k) => filters[k].length > 0 || (k === 'availability' && hideGone));
   const applyAll = (skip) =>
     rows.filter((row) => active.every((k) => k === skip || matches(row, k)));
 

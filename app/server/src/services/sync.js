@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { db, persist, flushNow, writeMeta, readMeta } from '../db.js';
 import * as storage from './storage.js';
 import { DRIVE_SYNC, HEAD_CONCURRENCY, ROOTS } from '../config.js';
@@ -59,6 +60,16 @@ const EMPTY_COUNTS = () => ({
   foldersRemoved: 0,
   foldersRestored: 0,
   leftoversRemoved: 0,
+  // Tidying the catalogue itself, not following anything done in Drive: two
+  // rows for one Drive item folded into one, a row that never was a Drive
+  // folder taken off the lists, a row filed under the wrong parent put back
+  // under the one Drive has it in, a deleted row whose folder is still in Drive.
+  foldersMerged: 0,
+  filesMerged: 0,
+  foldersNotInDrive: 0,
+  foldersRelinked: 0,
+  filesRelinked: 0,
+  foldersRevived: 0,
   skippedBlocked: 0,
   skippedQuarantined: 0,
   skippedShortcuts: 0,
@@ -76,6 +87,139 @@ function familyFromMime(mimeType = '') {
 function typeForFamily(family, types) {
   const preferred = types.find((t) => t.type === PREFERRED[family]);
   return (preferred || types.find((t) => t.family === family) || types[0]).type;
+}
+
+// ── Row ids ─────────────────────────────────────────────────────────────────
+// Two servers syncing one database — a laptop running the app and the deployed
+// one — each adopt what they find in Drive. Each process only sees the rows it
+// loaded at boot, so with random ids both wrote their own row for the same
+// Drive folder, and the library listed it twice; three times with a third.
+// Derived from the Drive id, both write the same row.
+
+const digest = (text) => createHash('sha1').update(String(text)).digest('hex');
+
+function folderRowId(driveId, taken) {
+  const id = `folder_${digest(`folder:${driveId}`).slice(0, 12)}`;
+  return taken.has(id) ? `folder_${uuid().slice(0, 8)}` : id;
+}
+
+function assetIdFor(file, taken) {
+  // A file uploaded by an older version carries its id in appProperties — but
+  // so does every copy somebody makes of it in Drive, so it is only used once.
+  const carried = file.appProperties?.assetId;
+  if (carried && !taken.has(carried)) return carried;
+  const h = digest(`file:${file.id}`);
+  const variant = ((Number.parseInt(h[16], 16) & 3) | 8).toString(16);
+  const id = `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+  return taken.has(id) ? uuid() : id;
+}
+
+// ── Duplicates ──────────────────────────────────────────────────────────────
+// The rows those random ids already produced. Every pass folds any two rows
+// that point at one Drive folder, or one Drive file, into one. The keeper is
+// chosen the same way by every process, so two servers agree on it.
+
+const PLACEHOLDER_TAGS = new Set(['imported', 'adopted']);
+const realTags = (row) => (row?.tags ?? []).filter((t) => !PLACEHOLDER_TAGS.has(String(t).toLowerCase()));
+const AUTO_DESCRIPTIONS = new Set([
+  'Found in Google Drive and added automatically.',
+  'Adopted from Google Drive during reconciliation.',
+]);
+const careOf = (row) => (row.reviewedAt ? 4 : 0)
+  + Math.min(realTags(row).length, 3)
+  + (row.description && !AUTO_DESCRIPTIONS.has(row.description) ? 1 : 0)
+  + (row.songId || row.artistId ? 2 : 0);
+const byAge = (a, b) => (Date.parse(a.createdAt ?? '') || 0) - (Date.parse(b.createdAt ?? '') || 0);
+
+/** Carries what people added to the row going away onto the one that stays. */
+function absorb(keep, lose) {
+  const tags = [...(keep.tags ?? [])];
+  for (const t of realTags(lose)) {
+    if (!tags.some((x) => String(x).toLowerCase() === String(t).toLowerCase())) tags.push(t);
+  }
+  keep.tags = realTags({ tags }).length ? tags.filter((t) => !PLACEHOLDER_TAGS.has(String(t).toLowerCase())) : tags;
+  if ((!keep.description || AUTO_DESCRIPTIONS.has(keep.description)) && lose.description && !AUTO_DESCRIPTIONS.has(lose.description)) {
+    keep.description = lose.description;
+  }
+  if (!keep.reviewedAt && lose.reviewedAt) {
+    keep.reviewedAt = lose.reviewedAt;
+    keep.reviewedBy = lose.reviewedBy ?? null;
+  }
+  for (const field of ['songId', 'artistId']) if (field in lose && !keep[field] && lose[field]) keep[field] = lose[field];
+}
+
+function repointShares(target, from, to) {
+  for (const share of db.shares ?? []) {
+    if (share.targetId === from && (share.target ?? 'ASSET') === target) share.targetId = to;
+    if (target === 'FOLDER' && share.folderId === from) share.folderId = to;
+    if (target === 'ASSET' && share.assetId === from) share.assetId = to;
+  }
+}
+
+function mergeDuplicates({ now, counts }) {
+  // Folders.
+  const groups = new Map();
+  for (const f of db.folders) {
+    if (f.deletedAt || !f.driveFolderId) continue;
+    const list = groups.get(f.driveFolderId);
+    if (list) list.push(f);
+    else groups.set(f.driveFolderId, [f]);
+  }
+  const folderMoves = new Map();
+  for (const rows of groups.values()) {
+    if (rows.length < 2) continue;
+    rows.sort((a, b) => (a.driveState ? 1 : 0) - (b.driveState ? 1 : 0)
+      || careOf(b) - careOf(a) || byAge(a, b) || String(a._id).localeCompare(String(b._id)));
+    const [keep, ...rest] = rows;
+    for (const lose of rest) {
+      absorb(keep, lose);
+      lose.deletedAt = now;
+      lose.updatedAt = now;
+      lose.mergedInto = keep._id;
+      folderMoves.set(lose._id, keep._id);
+      repointShares('FOLDER', lose._id, keep._id);
+      counts.foldersMerged += 1;
+      note('folder', 'MERGED', lose, { to: keep.name, detail: 'A second copy of the same Drive folder' });
+    }
+    keep.updatedAt = now;
+  }
+  if (folderMoves.size) {
+    for (const f of db.folders) if (f.parentId && folderMoves.has(f.parentId)) f.parentId = folderMoves.get(f.parentId);
+  }
+
+  // Files.
+  const files = new Map();
+  const each = [];
+  for (const song of db.songs) for (const asset of song.assets ?? []) each.push({ asset, song });
+  for (const asset of db.unfiled) each.push({ asset, song: null });
+  for (const entry of each) {
+    const { asset } = entry;
+    if (folderMoves.has(asset.folderId)) asset.folderId = folderMoves.get(asset.folderId);
+    if (asset.deletedAt || !asset.drive?.fileId) continue;
+    const list = files.get(asset.drive.fileId);
+    if (list) list.push(entry);
+    else files.set(asset.drive.fileId, [entry]);
+  }
+  const gone = (a) => ['TRASHED', 'MISSING'].includes(a.availability?.status);
+  for (const rows of files.values()) {
+    if (rows.length < 2) continue;
+    rows.sort((a, b) => (a.song ? 0 : 1) - (b.song ? 0 : 1)
+      || (gone(a.asset) ? 1 : 0) - (gone(b.asset) ? 1 : 0)
+      || careOf(b.asset) - careOf(a.asset) || byAge(a.asset, b.asset)
+      || String(a.asset.assetId).localeCompare(String(b.asset.assetId)));
+    const [{ asset: keep }, ...rest] = rows;
+    for (const { asset: lose } of rest) {
+      absorb(keep, lose);
+      lose.deletedAt = now;
+      lose.updatedAt = now;
+      lose.mergedInto = keep.assetId;
+      repointShares('ASSET', lose.assetId, keep.assetId);
+      for (const artist of db.artists ?? []) if (artist.imageAssetId === lose.assetId) artist.imageAssetId = keep.assetId;
+      counts.filesMerged += 1;
+      note('file', 'MERGED', lose, { to: keep.displayName, detail: 'A second copy of the same Drive file' });
+    }
+    keep.updatedAt = now;
+  }
 }
 
 // ── Run state ───────────────────────────────────────────────────────────────
@@ -143,6 +287,12 @@ let tokenLoaded = false;
 // the whole Drive.
 let lastFullAt = null;
 
+// Bumped when a full walk starts putting right something earlier ones left
+// wrong. The first automatic pass after an upgrade is then a full walk, so the
+// library is tidied straight away rather than at the next six-hourly one.
+const MIRROR_REVISION = 2;
+let revisionDue = false;
+
 export const lastSyncAt = () => state.lastFinishedAt;
 
 export const isSyncing = () => Boolean(inFlight);
@@ -169,7 +319,7 @@ const isStale = () =>
   !state.lastFinishedAt || Date.now() - Date.parse(state.lastFinishedAt) > DRIVE_SYNC.staleMs;
 
 const fullWalkDue = () =>
-  !lastFullAt || Date.now() - Date.parse(lastFullAt) > DRIVE_SYNC.fullEveryMs;
+  revisionDue || !lastFullAt || Date.now() - Date.parse(lastFullAt) > DRIVE_SYNC.fullEveryMs;
 
 /**
  * Runs a Drive → catalogue sync, or joins the one already running.
@@ -258,6 +408,10 @@ async function loadToken() {
   const meta = await readMeta().catch(() => null);
   changeToken = meta?.driveChangeToken ?? null;
   lastFullAt = meta?.driveFullSyncAt ?? null;
+  if ((meta?.driveMirrorRevision ?? 0) < MIRROR_REVISION) {
+    revisionDue = true;
+    lastFullAt = null;
+  }
 }
 
 // Called only once the pass that read up to `token` has been applied *and
@@ -497,7 +651,8 @@ async function run({ runId, userId, trigger, mode, inventory }) {
 
   if (!pass.partial && written) {
     lastFullAt = startedAt;
-    await writeMeta({ driveFullSyncAt: startedAt }).catch(() => null);
+    await writeMeta({ driveFullSyncAt: startedAt, driveMirrorRevision: MIRROR_REVISION }).catch(() => null);
+    revisionDue = false;
   }
 
   state.lastError = written ? null : 'The catalogue could not be written; the same changes will be applied again.';
@@ -538,6 +693,8 @@ async function mirror(pass, { userId, counts, review }) {
   const now = new Date().toISOString();
   const types = allTypes();
 
+  mergeDuplicates({ now, counts });
+
   // Folders the catalogue tracks, by Drive id. A row whose Drive folder has
   // left the library does not vouch for anything put inside it.
   const folderByDriveId = new Map();
@@ -562,6 +719,23 @@ async function mirror(pass, { userId, counts, review }) {
       restorable.set(f.driveFolderId, f);
     }
   }
+  // A full walk settles it either way: a folder standing in Drive is in the
+  // library. A row deleted here whose folder is still there — the bin call
+  // failed, or an older version dropped it — kept that folder off every list,
+  // with everything inside it filed at the top level instead. The row comes
+  // back, tags and all. Test-suite leftovers and folded duplicates stay gone.
+  const revivable = new Map();
+  if (!partial) {
+    for (const f of db.folders) {
+      if (!f.deletedAt || !f.driveFolderId || f.mergedInto || folderByDriveId.has(f.driveFolderId)) continue;
+      if (restorable.has(f.driveFolderId) || isTestLeftover(f)) continue;
+      const other = revivable.get(f.driveFolderId);
+      if (!other || careOf(f) > careOf(other) || (careOf(f) === careOf(other) && Date.parse(f.deletedAt) > Date.parse(other.deletedAt))) {
+        revivable.set(f.driveFolderId, f);
+      }
+    }
+  }
+  const takenFolderIds = new Set(db.folders.map((f) => f._id));
 
   // ── An incremental pass: what arrived with its contents ───────────────────
   // Moving a folder into the library — or taking one back out of the bin —
@@ -607,6 +781,20 @@ async function mirror(pass, { userId, counts, review }) {
     if (folderByDriveId.has(drive.id)) continue;
     if (!inScope(drive)) continue;
 
+    const again = revivable.get(drive.id);
+    if (again) {
+      again.deletedAt = null;
+      again.driveTrashedByApp = false;
+      again.driveState = null;
+      again.updatedAt = now;
+      folderByDriveId.set(drive.id, again);
+      anchors.add(drive.id);
+      revived.add(again._id);
+      counts.foldersRevived += 1;
+      note('folder', 'RESTORED', again, { detail: 'Back on the lists: the folder is still in Google Drive' });
+      continue;
+    }
+
     const back = restorable.get(drive.id);
     if (back) {
       back.deletedAt = null;
@@ -624,12 +812,13 @@ async function mirror(pass, { userId, counts, review }) {
     if (claimed.has(drive.id)) continue;
 
     const folder = {
-      _id: `folder_${uuid().slice(0, 8)}`,
+      _id: folderRowId(drive.id, takenFolderIds),
       name: drive.name,
       description: 'Found in Google Drive and added automatically.',
       tags: ['Imported'],
       parentId: null, // resolved in step 2, once every id exists
       driveFolderId: drive.id,
+      driveParentId: null,
       driveWebViewLink: drive.webViewLink ?? null,
       driveState: null,
       songId: null,
@@ -640,6 +829,7 @@ async function mirror(pass, { userId, counts, review }) {
       deletedAt: null,
       ...arrivedFromDrive(),
     };
+    takenFolderIds.add(folder._id);
     folderByDriveId.set(drive.id, folder);
     anchors.add(drive.id);
     adopted.add(folder._id);
@@ -739,19 +929,32 @@ async function mirror(pass, { userId, counts, review }) {
       counts.foldersRenamed += 1;
     }
 
+    // Drive's parent is where the folder belongs, always. Whether that is news
+    // — somebody moved it in Drive, and should be asked to look — or the
+    // catalogue putting right a row it had filed wrongly (under a duplicate, a
+    // folder that never was in Drive, or the top level) is told by the parent
+    // the row recorded last time. Only a real move asks for a review.
     const driveParent = drive.parents?.[0] ?? null;
     const mapped = mapParent(driveParent);
     if (mapped !== undefined && mapped !== row._id && (row.parentId ?? null) !== mapped) {
       if (fresh) {
         row.parentId = mapped;
-      } else if (driveParentOf(row.parentId) !== driveParent) {
-        if (noteDriveChange(row, { kind: 'MOVED', from: place(row.parentId), to: place(mapped) }, now)) review.folders += 1;
-        note('folder', 'MOVED', row, { from: place(row.parentId), to: place(mapped) });
+      } else {
+        const movedInDrive = row.driveParentId
+          ? row.driveParentId !== driveParent
+          : driveParentOf(row.parentId) !== driveParent;
+        if (movedInDrive) {
+          if (noteDriveChange(row, { kind: 'MOVED', from: place(row.parentId), to: place(mapped) }, now)) review.folders += 1;
+          note('folder', 'MOVED', row, { from: place(row.parentId), to: place(mapped) });
+          counts.foldersRefiled += 1;
+        } else {
+          counts.foldersRelinked += 1;
+        }
         row.parentId = mapped;
         row.updatedAt = now;
-        counts.foldersRefiled += 1;
       }
     }
+    if (mapped !== undefined && driveParent && row.driveParentId !== driveParent) row.driveParentId = driveParent;
 
     if (drive.webViewLink && drive.webViewLink !== row.driveWebViewLink) {
       row.driveWebViewLink = drive.webViewLink;
@@ -773,15 +976,21 @@ async function mirror(pass, { userId, counts, review }) {
 
   // ── Files ─────────────────────────────────────────────────────────────────
 
+  // One row per Drive file. A live row wins over a deleted one — a folded
+  // duplicate must not stand in for the row that kept the file.
   const tracked = new Map();
+  const track = (asset, song) => {
+    if (!asset.drive?.fileId) return;
+    const held = tracked.get(asset.drive.fileId);
+    if (held && !held.asset.deletedAt && asset.deletedAt) return;
+    if (held && asset.mergedInto) return;
+    tracked.set(asset.drive.fileId, { asset, song });
+  };
+  const takenAssetIds = new Set();
   for (const song of db.songs) {
-    for (const asset of song.assets || []) {
-      if (asset.drive?.fileId) tracked.set(asset.drive.fileId, { asset, song });
-    }
+    for (const asset of song.assets || []) { track(asset, song); takenAssetIds.add(asset.assetId); }
   }
-  for (const asset of db.unfiled) {
-    if (asset.drive?.fileId) tracked.set(asset.drive.fileId, { asset, song: null });
-  }
+  for (const asset of db.unfiled) { track(asset, null); takenAssetIds.add(asset.assetId); }
 
   const ctx = { now, counts, review, mapParent, driveParentOf, place, folderNameOf };
   const adoptedAssets = [];
@@ -813,7 +1022,8 @@ async function mirror(pass, { userId, counts, review }) {
     const folderId = mapped ?? null;
     const folderName = folderNameOf(folderId);
     const type = typeForFamily(familyFromMime(file.mimeType), types);
-    const assetId = file.appProperties?.assetId || uuid();
+    const assetId = assetIdFor(file, takenAssetIds);
+    takenAssetIds.add(assetId);
     const bound = storage.binding(file, { path: `${folderName ? `${folderName}/` : ''}${file.name}` });
 
     const asset = {
@@ -851,7 +1061,10 @@ async function mirror(pass, { userId, counts, review }) {
     // Parked where Drive put it only once that folder is known here. A file in
     // a folder this pass could not map waits at the root, and a later pass that
     // can map it moves it — because its recorded parent says it is not there.
-    if (mapped === undefined) asset.drive.parentId = ROOTS.assets;
+    if (mapped === undefined) {
+      asset.drive.parentId = ROOTS.assets;
+      asset.parked = true;
+    }
     adoptedAssets.push(asset);
     tracked.set(file.id, { asset, song: null });
     counts.filesAdopted += 1;
@@ -885,6 +1098,9 @@ async function mirror(pass, { userId, counts, review }) {
   let budget = DRIVE_SYNC.maxProbes;
   const probed = vanished.slice(0, budget);
   budget -= probed.length;
+  if (driveFolders.size + driveFiles.size > 0) {
+    for (const asset of vanished.slice(probed.length)) markMissing(asset, now, counts);
+  }
   if (probed.length) {
     step('checking', { checking: probed.length });
     await mapLimit(probed, HEAD_CONCURRENCY, (asset) => storage.verifyAsset(asset).catch(() => null));
@@ -911,6 +1127,20 @@ async function mirror(pass, { userId, counts, review }) {
     unseen.push(row);
   }
   const folderProbes = unseen.slice(0, Math.max(0, budget));
+  // A walk that came back with nothing at all is not evidence of anything.
+  const walkSawSomething = driveFolders.size + driveFiles.size > 0;
+  // Past the probe budget there is no asking Drive one by one, and no need:
+  // the walk listed every folder in the library, bin included, and this one
+  // was not among them. It leaves the lists now rather than a few hundred a
+  // pass — leaving them listed was how deleted folders stayed on screen.
+  if (walkSawSomething) {
+    for (const row of unseen.slice(folderProbes.length)) {
+      row.driveState = 'MISSING';
+      row.updatedAt = now;
+      counts.foldersRemoved += 1;
+      note('folder', 'DELETED', row, { detail: 'Not found anywhere in the library in Google Drive' });
+    }
+  }
   await mapLimit(folderProbes, HEAD_CONCURRENCY, async (row) => {
     let next;
     try {
@@ -928,6 +1158,21 @@ async function mirror(pass, { userId, counts, review }) {
     note('folder', next === 'TRASHED' ? 'TRASHED' : next === 'OUTSIDE' ? 'MOVED_OUT' : 'DELETED', row);
     if (next === 'OUTSIDE') leftLibrary.push(row);
   });
+
+  // A folder row with no Drive folder behind it was made by an older version
+  // of the app. Nothing in Drive matches it, so nothing in the library should
+  // either: it leaves the lists, tags kept. The files filed in it were put
+  // back under their real Drive folders above.
+  if (walkSawSomething) {
+    for (const row of db.folders) {
+      if (row.deletedAt || row.driveFolderId || row.driveState) continue;
+      row.driveState = 'MISSING';
+      row.notInDrive = true;
+      row.updatedAt = now;
+      counts.foldersNotInDrive += 1;
+      note('folder', 'REMOVED', row, { detail: 'Never was a Google Drive folder' });
+    }
+  }
   cascadeOutside(leftLibrary, { tracked, driveFolders, now, counts });
 }
 
@@ -1057,13 +1302,23 @@ function mirrorAsset(asset, file, { now, counts, review, mapParent, driveParentO
   let holdParent = false;
   if (mapped === undefined) {
     holdParent = Boolean(liveParent) && liveParent !== recordedParent;
-  } else if ((asset.folderId ?? null) !== mapped && driveParentOf(asset.folderId) !== liveParent) {
-    flag({ kind: 'MOVED', from: place(asset.folderId), to: place(mapped) });
-    note('file', 'MOVED', asset, { from: place(asset.folderId), to: place(mapped) });
+  } else if ((asset.folderId ?? null) !== mapped) {
+    // Moved in Drive since the last pass — the recorded parent says so — is
+    // worth a person's look. Anything else is the catalogue putting right where
+    // it had filed the file, and is done quietly.
+    const movedInDrive = !asset.parked && Boolean(recordedParent) && recordedParent !== liveParent
+      && driveParentOf(asset.folderId) !== liveParent;
+    if (movedInDrive) {
+      flag({ kind: 'MOVED', from: place(asset.folderId), to: place(mapped) });
+      note('file', 'MOVED', asset, { from: place(asset.folderId), to: place(mapped) });
+      counts.refiled += 1;
+    } else {
+      counts.filesRelinked += 1;
+    }
     asset.folderId = mapped;
     asset.updatedAt = now;
-    counts.refiled += 1;
   }
+  if (mapped !== undefined && asset.parked) delete asset.parked;
 
   const recordedSum = asset.drive?.sha256 || asset.drive?.md5;
   const liveSum = file.sha256Checksum || file.md5Checksum;
@@ -1095,6 +1350,10 @@ const countChanges = (counts) =>
     .filter(([key]) => !key.startsWith('skipped'))
     .reduce((n, [, v]) => n + v, 0);
 
+const TIDY_KEYS = ['foldersMerged', 'filesMerged', 'foldersNotInDrive', 'foldersRelinked', 'filesRelinked', 'foldersRevived'];
+/** The part of a pass that was the catalogue tidying itself, not following Drive. */
+const countTidy = (counts) => TIDY_KEYS.reduce((n, key) => n + (counts[key] ?? 0), 0);
+
 function summarise({ startedAt, t0, trigger, mode, counts, review, scanned, pages }) {
   const adopted = counts.foldersAdopted + counts.filesAdopted;
   const changed = countChanges(counts);
@@ -1119,6 +1378,7 @@ function summarise({ startedAt, t0, trigger, mode, counts, review, scanned, page
     // Kept for the callers that predate this module.
     dryRun: false,
     imported: { folders: counts.foldersAdopted, assets: counts.filesAdopted },
+    tidied: countTidy(counts),
     skipped: { blocked: counts.skippedBlocked, quarantined: counts.skippedQuarantined, shortcuts: counts.skippedShortcuts },
   };
 }
@@ -1143,6 +1403,8 @@ function announce(summary, { userId, trigger }) {
   const renames = c.renamed + c.foldersRenamed;
   const moves = c.refiled + c.foldersRefiled;
   const leftovers = c.leftoversRemoved;
+  const tidy = countTidy(c);
+  const followed = summary.changed - tidy;
 
   record(worker(userId), {
     action: 'DRIVE_SYNC',
@@ -1152,7 +1414,9 @@ function announce(summary, { userId, trigger }) {
       ? `Picked up ${parts.join(' and ')} added in Google Drive`
       : leftovers && !(renames + moves)
         ? `Took ${leftovers} test-suite folder${leftovers === 1 ? '' : 's'} in the Drive bin off the folder lists`
-        : `Followed ${plural(summary.changed, 'change')} made in Google Drive`,
+        : followed > 0
+          ? `Followed ${plural(followed, 'change')} made in Google Drive${tidy ? ` and tidied ${plural(tidy, 'library entry', 'library entries')}` : ''}`
+          : `Tidied ${plural(tidy, 'library entry', 'library entries')} to match Google Drive`,
     after: c,
     meta: { trigger, mode: summary.mode, durationMs: summary.durationMs, review: summary.review },
   });

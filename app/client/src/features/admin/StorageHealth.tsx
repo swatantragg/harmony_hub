@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ShieldCheck, RefreshCw, Loader2, AlertTriangle, CheckCircle2, Database,
-  HardDrive, FileWarning, Info, ExternalLink, Folder as FolderIcon, Trash2, FolderSync,
+  HardDrive, FileWarning, ExternalLink, Folder as FolderIcon, Trash2, FolderSync,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { AvailabilityBadge, ConfirmDialog, EmptyState, Modal, Skeleton, useToast } from '../../components/ui';
@@ -15,6 +15,7 @@ import { bytes, pluralise, relative } from '../../lib/format';
 import { FINDING_COPY, STATUS_COPY } from '../../lib/assetTypes';
 import { useDriveSync } from '../../lib/sync';
 import type { Availability, Finding, Quota, SongRow, StorageHealth as Health } from '../../lib/types';
+import { InfoTip } from '../../components/InfoTip';
 
 interface SyncStatus {
   enabled: boolean;
@@ -80,12 +81,18 @@ function TestLeftovers() {
         <Trash2 size={16} />
         <div className="grow">
           <b>{pluralise(data.total, 'folder')} left in Google Drive by the automated tests.</b>{' '}
-          Before SK-V5.1.0 every run of <span className="t-mono">npm test</span> made real, empty
-          folders called “Harness folder …” and “Harness tags …” in this Drive, and the sync then listed
-          them here as ordinary folders. The tests can no longer reach Drive.{' '}
-          {data.removable > 0
-            ? `${data.removable === data.total ? 'All' : data.removable} of them can go: they move to the Drive bin and off the lists here.`
-            : 'None can be removed right now — the reasons are below.'}
+          <InfoTip label="More about this" className="sm" size={12}>
+            <p>
+              Before SK-V5.1.0 every run of <span className="t-mono">npm test</span> made real, empty
+              folders called “Harness folder …” and “Harness tags …” in this Drive, and the sync then listed
+              them here as ordinary folders. The tests can no longer reach Drive.
+            </p>
+            <p>
+              {data.removable > 0
+                ? `${data.removable === data.total ? 'All' : data.removable} of them can go: they move to the Drive bin and off the lists here.`
+                : 'None can be removed right now — the reasons are below.'}
+            </p>
+          </InfoTip>
           <details style={{ marginTop: 8 }}>
             <summary style={{ cursor: 'pointer' }}>Show the folders</summary>
             <ul style={{ margin: '8px 0 0', paddingLeft: 18, lineHeight: 1.7 }}>
@@ -225,8 +232,10 @@ function QuotaPanel({ quota, trashDays }: { quota: Quota; trashDays: number }) {
           <div className="note ok">
             <CheckCircle2 size={15} />
             <div>
-              <b>No storage limit.</b> This is a Shared Drive on a pooled Workspace plan, so the
-              library is not competing with anybody&rsquo;s inbox for room.
+              <b>No storage limit.</b>{' '}
+              <InfoTip label="More about this" className="sm" size={12}>
+                <p>This is a Shared Drive on a pooled Workspace plan, so the library is not competing with anybody&rsquo;s inbox for room.</p>
+              </InfoTip>
             </div>
           </div>
         ) : (
@@ -285,10 +294,10 @@ function QuotaPanel({ quota, trashDays }: { quota: Quota; trashDays: number }) {
               <div className="note">
                 <Trash2 size={15} />
                 <div>
-                  <b>{bytes(quota.usageInTrash)} is sitting in the bin and still counts against the
-                  limit.</b> Google frees it {trashDays} days after each file was trashed, or
-                  immediately if the bin is emptied by hand — which is on the De-duplication page,
-                  because that is where it is usually wanted.
+                  <b>{bytes(quota.usageInTrash)} in the bin still counts against the limit.</b>{' '}
+                  <InfoTip label="More about this" className="sm" size={12}>
+                    <p>Google frees it {trashDays} days after each file was trashed, or immediately if the bin is emptied by hand — on the Duplicates page.</p>
+                  </InfoTip>
                 </div>
               </div>
             )}
@@ -297,23 +306,19 @@ function QuotaPanel({ quota, trashDays }: { quota: Quota; trashDays: number }) {
               <div className="note danger">
                 <AlertTriangle size={15} />
                 <div>
-                  <b>Nobody can add files in Drive when this reaches zero.</b> Free space by emptying the bin
-                  and removing duplicates, or move the library to a Shared Drive with a pooled
-                  Workspace allowance.
+                  <b>Nobody can add files in Drive when this reaches zero.</b>{' '}
+                  <InfoTip label="More about this" className="sm" size={12}>
+                    <p>Free space by emptying the bin and removing duplicates, or move the library to a Shared Drive with a pooled Workspace allowance.</p>
+                  </InfoTip>
                 </div>
               </div>
             )}
             {!critical && warn && (
-              <div className="hint">
-                Past three quarters full. Worth clearing duplicates before it becomes urgent.
-              </div>
+              <div className="hint">Past three quarters full.</div>
             )}
           </>
         )}
 
-        {quota.maxUploadSize && (
-          <div className="hint">Largest single file Google will accept: {bytes(quota.maxUploadSize)}.</div>
-        )}
       </div>
     </div>
   );
@@ -384,7 +389,31 @@ export function StorageHealth() {
   return (
     <div className="page stack-5">
       <div className="spread page-head" style={{ alignItems: 'flex-start', flexWrap: 'wrap', gap: 14 }}>
-        <h1 className="t-h1">Storage health</h1>
+        <div className="title-row">
+          <h1 className="t-h1">Storage health</h1>
+          <InfoTip label="About storage health">
+            <p><b>Anything added to Google Drive from outside the app is pulled in automatically.</b></p>
+            {syncStatus.data?.enabled === false
+              ? <p>Automatic syncing is switched off — use the sync button, or set DRIVE_SYNC_ENABLED=true.</p>
+              : (
+                <p>
+                  Checked every {syncStatus.data?.intervalSec ?? 120}s, and again whenever a library screen is
+                  more than {syncStatus.data?.staleAfterSec ?? 45}s out of date.
+                  {syncStatus.data?.lastFinishedAt && (
+                    <> Last synced {relative(syncStatus.data.lastFinishedAt)}
+                      {syncStatus.data.lastMode ? ` (${syncStatus.data.lastMode})` : ''}.</>
+                  )}
+                </p>
+              )}
+            <p><b>Run the check now</b> compares every catalogued file with what Drive actually holds.</p>
+            {run && (
+              <p>
+                Last compared {relative(run.finishedAt)} — {run.objectsScanned} Drive files across{' '}
+                {run.foldersScanned ?? 0} folders, took {(run.durationMs / 1000).toFixed(1)}s.
+              </p>
+            )}
+          </InfoTip>
+        </div>
         <div className="row" style={{ flexWrap: 'wrap' }}>
           <button className="btn" onClick={() => sync.mutate(true)} aria-live="polite">
             {sync.isPending ? <Loader2 size={16} className="spin" /> : <FolderSync size={16} />}
@@ -399,25 +428,18 @@ export function StorageHealth() {
         </div>
       </div>
 
-      <div className="note indigo">
-        <FolderSync size={16} />
-        <div>
-          <b>Anything added to the Drive folder from outside the app is pulled in automatically.</b>{' '}
-          {syncStatus.data?.enabled === false
-            ? 'Automatic syncing is switched off — use the button above, or set DRIVE_SYNC_ENABLED=true.'
-            : (
-              <>
-                Checked every {syncStatus.data?.intervalSec ?? 120}s, and again whenever a library screen is
-                more than {syncStatus.data?.staleAfterSec ?? 45}s out of date.
-                {syncStatus.data?.lastFinishedAt && (
-                  <> Last synced {relative(syncStatus.data.lastFinishedAt)}
-                    {syncStatus.data.lastMode ? ` (${syncStatus.data.lastMode})` : ''}.</>
-                )}
-                {syncStatus.data?.lastError && <> Last attempt failed: {syncStatus.data.lastError}</>}
-              </>
-            )}
+      {(syncStatus.data?.enabled === false || syncStatus.data?.lastError) && (
+        <div className="note warn">
+          <FolderSync size={16} />
+          <div>
+            <b>
+              {syncStatus.data?.lastError
+                ? `The last sync failed: ${syncStatus.data.lastError}`
+                : 'Automatic syncing is switched off.'}
+            </b>
+          </div>
         </div>
-      </div>
+      )}
 
       <TestLeftovers />
 
@@ -430,18 +452,15 @@ export function StorageHealth() {
         <div>
           {critical.length ? (
             <>
-              <b>{pluralise(critical.length, 'file is', 'files are')} catalogued but not in storage.</b> Nothing
-              can be downloaded or shared until each one is resolved below.
+              <b>{pluralise(critical.length, 'file is', 'files are')} catalogued but not in storage.</b>{' '}
+              <InfoTip label="More about this" className="sm" size={12}>
+                <p>Nothing can be downloaded or shared until each one is resolved below.</p>
+              </InfoTip>
             </>
           ) : (
             <>
               <b>Every catalogued file is present in storage.</b>{' '}
               {open.length > 0 && `${pluralise(open.length, 'lower-priority note')} below.`}
-            </>
-          )}
-          {run && (
-            <> Last compared {relative(run.finishedAt)} — {run.objectsScanned} Drive files across{' '}
-              {run.foldersScanned ?? 0} folders, took {(run.durationMs / 1000).toFixed(1)}s.
             </>
           )}
         </div>
@@ -483,7 +502,7 @@ export function StorageHealth() {
           <EmptyState
             icon={<ShieldCheck size={26} />}
             title="No disagreements"
-            body="The catalogue and Google Drive agree on every file — same files, same sizes, same checksums, same folders."
+            body="The library and Google Drive agree on every file."
           />
         ) : (
           <div className="stack-3">
@@ -499,14 +518,14 @@ export function StorageHealth() {
                           <span className="eyebrow" style={{ color: f.severity === 'critical' ? 'var(--danger-ink)' : 'var(--ink-3)' }}>
                             {copy.label}
                           </span>
+                          <InfoTip label={`About “${copy.label}”`} className="sm" size={12}>
+                            <p>{copy.meaning}</p>
+                            {f.detail && <p>{f.detail}</p>}
+                            <p className="t-mono" style={{ fontSize: 12.5, opacity: 0.8 }}>{f.fileId ?? f.key}</p>
+                          </InfoTip>
                         </div>
                         <div style={{ fontWeight: 700, fontSize: 16, wordBreak: 'break-word' }}>{f.displayName}</div>
                         {f.songTitle && <div className="t-small">{f.songTitle}</div>}
-                        <p className="t-body" style={{ fontSize: 15, margin: '7px 0 0', maxWidth: '64ch' }}>{copy.meaning}</p>
-                        <div className="keytext" style={{ display: 'inline-block', marginTop: 8, fontSize: 13.5 }}>
-                          {f.fileId ?? f.key}
-                        </div>
-                        <div className="t-small" style={{ marginTop: 6 }}>{f.detail}</div>
                       </div>
 
                       <div className="row-tight" style={{ flexWrap: 'wrap' }}>
@@ -534,22 +553,18 @@ export function StorageHealth() {
           <div className="spread" style={{ marginBottom: 13, flexWrap: 'wrap', gap: 10 }}>
             <h2 className="t-h2 row-tight">
               <FileWarning size={16} color="var(--ink-3)" /> Files needing review
+              <InfoTip label="About files needing review" className="sm" size={12}>
+                <p>
+                  Each of these is catalogued but its stored file is missing or does not match. Open one to
+                  see the full record, or use <b>What the comparison found</b> above to settle it — nothing
+                  else in the library is affected.
+                </p>
+              </InfoTip>
             </h2>
             <span className="t-small">
               {pluralise(needingDecision, 'file')} missing or mismatched
             </span>
           </div>
-          {focused && (
-            <div className="note" style={{ marginBottom: 13 }}>
-              <Info size={15} />
-              <div>
-                Each of these is catalogued but its stored object is missing or does not match.
-                Open one to see the full record, or use <b>What the comparison found</b> above to
-                settle it — nothing else in the library is affected.
-              </div>
-            </div>
-          )}
-
           <AssetList
             assets={reviewPage}
             selectedId={openAsset}
@@ -592,15 +607,21 @@ export function StorageHealth() {
                   <span className="t-small">{pluralise(v.count, 'file')} · {bytes(v.bytes)}</span>
                 </div>
               ))}
-            <div className="hint" style={{ marginTop: 6 }}>
-              These are real Google Drive folders, laid out exactly as they appear at
-              drive.google.com.
-            </div>
           </div>
         </div>
 
         <div className="panel">
-          <div className="panel-head"><span className="t-h3">The connected Drive</span></div>
+          <div className="panel-head">
+            <span className="t-h3 row-tight">
+              The connected Drive
+              <InfoTip label="About sharing from this Drive" className="sm" size={12}>
+                <p>
+                  Nothing here is shared publicly. Every download is a short-lived signed link that GCloud
+                  issues and can revoke, never a Google sharing permission.
+                </p>
+              </InfoTip>
+            </span>
+          </div>
           <div className="panel-body stack-2">
             <div>
               <div className="t-small">Account</div>
@@ -621,10 +642,6 @@ export function StorageHealth() {
             <div>
               <div className="t-small">Library root folder</div>
               <div className="keytext" style={{ fontSize: 13.5 }}>{data.storage?.rootFolderId ?? '—'}</div>
-            </div>
-            <div className="hint" style={{ marginTop: 6 }}>
-              Nothing in this folder is shared publicly. Every download here is a short-lived signed
-              link that GCloud issues and can revoke, never a Google sharing permission.
             </div>
           </div>
         </div>
@@ -668,6 +685,12 @@ function RemedyDialog({ finding, onClose }: { finding: Finding; onClose: () => v
     <Modal
       title="Decide what to do"
       subtitle={finding.displayName}
+      info={(
+        <>
+          <p>{FINDING_COPY[finding.kind]?.meaning}</p>
+          <p className="t-mono" style={{ fontSize: 12.5, opacity: 0.8 }}>{finding.fileId ?? finding.key}</p>
+        </>
+      )}
       onClose={onClose}
       footer={
         <>
@@ -683,20 +706,11 @@ function RemedyDialog({ finding, onClose }: { finding: Finding; onClose: () => v
       }
     >
       <div className="stack-3">
-        <div className="note neutral">
-          <Info size={15} />
-          <div>
-            {FINDING_COPY[finding.kind]?.meaning}
-            <br />
-            <span className="t-mono" style={{ fontSize: 14 }}>{finding.fileId ?? finding.key}</span>
-            {finding.webViewLink && (
-              <>
-                {' · '}
-                <a href={finding.webViewLink} target="_blank" rel="noreferrer">open it in Google Drive</a>
-              </>
-            )}
-          </div>
-        </div>
+        {finding.webViewLink && (
+          <a className="btn btn-ghost btn-sm" style={{ alignSelf: 'flex-start', paddingLeft: 0 }} href={finding.webViewLink} target="_blank" rel="noreferrer">
+            Open it in Google Drive
+          </a>
+        )}
 
         {options.map((o) => (
           <label

@@ -14,6 +14,7 @@ import {
   AvailabilityBadge, EmptyState, ReviewBadge, RowSkeletons, TagChip, useDebounced, useToast,
 } from '../../components/ui';
 import { Pagination } from '../../components/Pagination';
+import { PageTitle } from '../../components/InfoTip';
 import { FAMILY_ICON } from '../assets/AssetCard';
 import { AssetDrawer } from '../assets/AssetDrawer';
 import { EditMetadataDialog } from '../assets/EditMetadataDialog';
@@ -100,10 +101,29 @@ export function Review() {
     <div className="page stack-5">
       <section className="stack-3">
         <div className="spread" style={{ alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
-          <div>
-            <div className="eyebrow" style={{ marginBottom: 8 }}>From Google Drive</div>
-            <h1 className="t-display" style={{ fontSize: 'clamp(28px, 3.4vw, 40px)', margin: 0 }}>Review</h1>
-          </div>
+          <PageTitle
+            title="Review"
+            className="t-display"
+            style={{ fontSize: 'clamp(28px, 3.4vw, 40px)' }}
+            info={(
+              <>
+                <p>
+                  Files are added, renamed and moved in Google Drive, and the library follows by itself. What
+                  it cannot do is choose a file&rsquo;s type and tags — and those are what search finds things by.
+                </p>
+                <p>
+                  Everything here was added or changed in Drive since anybody looked. Check each one, fix its
+                  type and tags, and mark it reviewed.
+                </p>
+                {data?.sync.lastFinishedAt && (
+                  <p>
+                    Last checked Google Drive {relative(data.sync.lastFinishedAt)}
+                    {data.sync.running ? ' · checking again now' : ''}.
+                  </p>
+                )}
+              </>
+            )}
+          />
           <div className="row-tight" style={{ flexWrap: 'wrap' }}>
             <button
               className="btn btn-secondary"
@@ -120,18 +140,8 @@ export function Review() {
             )}
           </div>
         </div>
-        <p className="t-body" style={{ margin: 0, maxWidth: 760 }}>
-          Files are added, renamed and moved in Google Drive, and the library follows by itself. What
-          it cannot do is choose a file&rsquo;s type and tags — and those are what search finds things by.
-          Everything below was added or changed in Drive since anybody looked. Check each one, fix its
-          type and tags, and mark it reviewed.
-        </p>
-        {data?.sync.lastFinishedAt && (
-          <div className="t-small">
-            Last checked Google Drive {relative(data.sync.lastFinishedAt)}
-            {data.sync.running ? ' · checking again now' : ''}
-            {!data.sync.driveReady ? ' · Google Drive is not answering right now' : ''}
-          </div>
+        {data && !data.sync.driveReady && (
+          <div className="t-small" style={{ color: 'var(--danger)' }}>Google Drive is not answering right now.</div>
         )}
       </section>
 
@@ -171,7 +181,7 @@ export function Review() {
         <EmptyState
           icon={<Inbox size={26} />}
           title="Nothing to review"
-          body="Everything added or changed in Google Drive has been looked at. New files appear here within a couple of minutes of landing in Drive."
+          body="Everything from Google Drive has been looked at."
           action={data?.driveUrl
             ? <a className="btn btn-primary" href={data.driveUrl} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Open Google Drive</a>
             : undefined}

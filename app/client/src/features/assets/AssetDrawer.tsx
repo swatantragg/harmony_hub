@@ -11,7 +11,7 @@ import {
 import { api } from '../../lib/api';
 import { bytes, date, duration, relative } from '../../lib/format';
 import { ACTION_COPY, STATUS_COPY } from '../../lib/assetTypes';
-import { describeChange } from '../../lib/review';
+import { describeChange, ownDescription } from '../../lib/review';
 import type { Asset } from '../../lib/types';
 import { useSession } from '../../app/session';
 
@@ -26,6 +26,7 @@ import { AssetPreview } from './AssetPreview';
 import { ShareDialog } from '../shares/ShareDialog';
 import { MoveDialog } from '../folders/MoveDialog';
 import { EditMetadataDialog } from './EditMetadataDialog';
+import { InfoTip } from '../../components/InfoTip';
 
 type Tab = 'overview' | 'storage' | 'versions' | 'activity';
 
@@ -237,7 +238,7 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
 
               <AssetPreview asset={asset} />
 
-              {asset.description && <p className="t-body" style={{ margin: 0 }}>{asset.description}</p>}
+              {ownDescription(asset.description) && <p className="t-body" style={{ margin: 0 }}>{asset.description}</p>}
 
               {asset.tags.length > 0 && (
                 <div>
@@ -254,16 +255,13 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
                 {asset.format && <div className="def"><dt>Format</dt><dd>{asset.format}</dd></div>}
                 <div className="def">
                   <dt>Folder</dt>
-                  <dd>
+                  <dd className="row-tight">
                     {asset.folderName ? (
                       <Link to={`/folders/${asset.folderId}`} onClick={onClose}>{asset.folderName}</Link>
                     ) : (
                       <span className="muted">Not in a folder</span>
                     )}
-                    <div className="hint">
-                      A real Google Drive folder. Moving the file between folders re-parents it in
-                      Drive without copying a byte, however large it is.
-                    </div>
+                    <InfoTip label="About folders" className="sm" size={12}><p>A real Google Drive folder. Moving the file between folders re-parents it in Drive without copying a byte, however large it is.</p></InfoTip>
                   </dd>
                 </div>
                 {asset.origin === 'DRIVE' ? (
@@ -274,8 +272,8 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
                 {asset.renamedAt && <div className="def"><dt>Last renamed</dt><dd>{relative(asset.renamedAt)}</dd></div>}
                 <div className="def">
                   <dt>Original filename</dt>
-                  <dd><span className="t-mono">{asset.originalName}</span>
-                    <div className="hint">Recorded once when it first arrived and never changed — a forensic record of what arrived.</div>
+                  <dd className="row-tight"><span className="t-mono">{asset.originalName}</span>
+                    <InfoTip label="About the original filename" className="sm" size={12}><p>Recorded once when it first arrived and never changed — a record of what arrived.</p></InfoTip>
                   </dd>
                 </div>
               </dl>
@@ -284,22 +282,17 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
 
           {tab === 'storage' && (
             <>
-              <div className="note indigo">
-                <Info size={15} />
-                <div>
-                  <b>Where the bytes actually live.</b> Google Drive addresses a file by an immutable
-                  id, and its name is ordinary metadata — which is why renaming here renames it in
-                  Drive too, instantly, without copying anything or breaking a single share link.
-                </div>
+              <div className="row-tight t-small">
+                <b>Where the bytes actually live</b>
+                <InfoTip label="About storage" className="sm" size={12}><p>Google Drive addresses a file by an id that never changes, and its name is ordinary metadata — which is why renaming here renames it in Drive too, instantly, without copying anything or breaking a single share link.</p></InfoTip>
               </div>
 
               {asset.isLinkedCopy && (
                 <div className="note neutral">
                   <Info size={15} />
                   <div>
-                    <b>This entry shares its file with another.</b> De-duplication pointed both at one
-                    Drive file, so it appears in two places and occupies space once. Deleting this
-                    entry will not remove the bytes while the other still points at them.
+                    <b>This entry shares its file with another.</b>{' '}
+                    <InfoTip label="About shared files" className="sm" size={12}><p>De-duplication pointed both at one Drive file, so it appears in two places and occupies space once. Deleting this entry will not remove the bytes while the other still points at them.</p></InfoTip>
                   </div>
                 </div>
               )}
@@ -338,11 +331,8 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
                   <div className="def">
                     <dt>SHA-256</dt>
                     <dd>
-                      <span className="t-mono" style={{ wordBreak: 'break-all' }}>{asset.drive.sha256}</span>
-                      <div className="hint">
-                        Computed by Google on arrival, not by us. It is what makes duplicate detection
-                        exact rather than a guess.
-                      </div>
+                      <span className="t-mono" style={{ wordBreak: 'break-all' }}>{asset.drive.sha256}</span>{' '}
+                      <InfoTip label="About the checksum" className="sm" size={12}><p>Computed by Google on arrival, not by us. It is what makes duplicate detection exact rather than a guess.</p></InfoTip>
                     </dd>
                   </div>
                 )}
@@ -388,12 +378,9 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
 
           {tab === 'versions' && (
             <>
-              <div className="note neutral">
-                <History size={15} />
-                <div>
-                  Each version is its own file with its own history — nothing is overwritten. Google Drive
-                  keeps the earlier contents of a file that was replaced there; see Storage for its revisions.
-                </div>
+              <div className="row-tight t-small">
+                <b>Versions</b>
+                <InfoTip label="About versions" className="sm" size={12}><p>Each version is its own file with its own history — nothing is overwritten. Google Drive keeps the earlier contents of a file that was replaced there; see Storage for its revisions.</p></InfoTip>
               </div>
               <div className="timeline">
                 {(asset.versions ?? []).map((v) => (

@@ -18,6 +18,7 @@ import { pluralise } from '../lib/format';
 import { SyncDock } from './SyncDock';
 import { SyncHistoryPanel } from './SyncHistory';
 import type { ReviewCounts } from '../lib/types';
+import { InfoTip } from './InfoTip';
 
 interface NavEntry { to: string; label: string; icon: typeof Home; perm?: string; end?: boolean }
 
@@ -303,7 +304,9 @@ function ReviewPrompt({
       <Inbox size={15} />
       <div className="grow">
         <b>Google Drive: {said}.</b>{' '}
-        Check their type and tags so search keeps finding them.
+        <InfoTip label="Why review these" className="sm" size={12}>
+          <p>Check their type and tags so search keeps finding them.</p>
+        </InfoTip>
       </div>
       <div className="row-tight" style={{ flexWrap: 'wrap' }}>
         <button className="btn btn-primary btn-sm" onClick={onOpen}>Review now</button>

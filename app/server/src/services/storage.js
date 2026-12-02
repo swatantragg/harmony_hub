@@ -532,8 +532,12 @@ function markDrive(ok, err = null) {
   return changed;
 }
 
-// Whole-drive mode: the library IS the Drive. Nothing is created except Quarantine,
-// which the upload scanner needs somewhere to park a file it refuses to serve.
+// Whole-drive mode: the library IS the Drive, and nothing is created in it.
+//
+// This used to make a "Quarantine" folder at the top of My Drive on every boot,
+// for the upload scanner to park refused files in. Nothing uploads through the
+// app any more, so nothing needs parking — and a folder the app made, in a
+// Drive people arrange by hand, came back each time somebody binned it.
 async function ensureWholeDriveRoots() {
   const report = {};
   const root = await getFile(DRIVE_ID || 'root', 'id,name,mimeType,trashed,webViewLink');
@@ -547,9 +551,7 @@ async function ensureWholeDriveRoots() {
   report.root = entry;
   report.assets = entry;
 
-  const quarantine = await ensureFolder({ name: FOLDER_ROLES.quarantine, parentId: root.id });
-  ROOTS.quarantine = quarantine.id;
-  report.quarantine = { id: quarantine.id, name: quarantine.name, webViewLink: quarantine.webViewLink ?? null };
+  ROOTS.quarantine = null;
 
   markDrive(true);
   return report;

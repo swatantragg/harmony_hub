@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Check } from 'lucide-react';
 import { useLanguages } from '../lib/vocabulary';
 import { useAnchored } from './Select';
+import { InfoTip } from './InfoTip';
 
 export function LanguagePicker({
   value, onChange, label = 'Language', hint, placeholder = 'Hindi, Punjabi, English…',
@@ -55,7 +56,12 @@ export function LanguagePicker({
 
   return (
     <div className="field" style={{ flex: '1 1 170px', minWidth: 150 }} ref={field}>
-      {label && <label className="label">{label}</label>}
+      {label && (
+        <div className="label-row">
+          <label className="label">{label}</label>
+          {hint && <InfoTip label={`About ${label.toLowerCase()}`} className="sm" size={12}><p>{hint}</p></InfoTip>}
+        </div>
+      )}
       <input
         className="input"
         value={value}
@@ -69,7 +75,7 @@ export function LanguagePicker({
         onKeyDown={onKeyDown}
         aria-label={label ?? 'Language'}
       />
-      {hint && <div className="hint">{hint}</div>}
+      {hint && !label && <div className="hint">{hint}</div>}
 
       {open && matches.length > 0 && createPortal(
         <div

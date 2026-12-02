@@ -10,6 +10,7 @@ import type { RowAction } from '../../components/RowMenu';
 import { date, initials, pluralise } from '../../lib/format';
 import { useSession } from '../../app/session';
 import type { Role } from '../../lib/types';
+import { InfoTip } from '../../components/InfoTip';
 
 interface UserRow {
   _id: string; name: string; email: string; role: Role;
@@ -421,10 +422,18 @@ function AddUserDialog({
         <div className="field">
           <label className="label">Work email</label>
           <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
-          <div className="hint">This is what they sign in with.</div>
         </div>
         <div className="field">
-          <label className="label" htmlFor="starting-password">Starting password</label>
+          <div className="label-row">
+            <label className="label" htmlFor="starting-password">Starting password</label>
+            <InfoTip label="About the starting password" className="sm" size={12}>
+              <p>
+                Hashed before it is stored, and never emailed from here — hand it over in person or over a
+                private channel.
+              </p>
+              <p>It is good for one sign-in: they must set a password of their own before anything else opens.</p>
+            </InfoTip>
+          </div>
           {/* A password being handed to somebody else is the one case where it
               genuinely has to be read back — typing it blind and then reading it
               out is how people mistype and lock the new account out. */}
@@ -435,21 +444,20 @@ function AddUserDialog({
             autoComplete="new-password"
             placeholder={`At least ${minLength} characters`}
           />
-          <div className="hint">
-            Hashed with bcrypt before it is stored, and never emailed from here — hand it over in
-            person or over a private channel. It is good for one sign-in: they are required to set
-            a password of their own before anything else opens.
-          </div>
         </div>
         <div className="field">
-          <label className="label">Role</label>
+          <div className="label-row">
+            <label className="label">Role</label>
+            {ROLE_HINT[role] && (
+              <InfoTip label={`What ${role} can do`} className="sm" size={12}><p>{ROLE_HINT[role]}</p></InfoTip>
+            )}
+          </div>
           <Select
             value={role}
             onChange={(r) => setRole(r as Role)}
             options={roles.map((r) => ({ value: r, label: r }))}
             ariaLabel="Role"
           />
-          <div className="hint">{ROLE_HINT[role] ?? ''}</div>
         </div>
       </div>
     </Modal>

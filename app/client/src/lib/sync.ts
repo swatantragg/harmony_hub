@@ -39,6 +39,13 @@ export interface SyncCounts {
   foldersTrashed?: number;
   foldersRemoved?: number;
   foldersRestored?: number;
+  /** The catalogue tidying itself to match Drive — not changes anybody made there. */
+  foldersMerged?: number;
+  filesMerged?: number;
+  foldersNotInDrive?: number;
+  foldersRelinked?: number;
+  filesRelinked?: number;
+  foldersRevived?: number;
 }
 
 /** What the server is doing in the run in flight. */
@@ -78,7 +85,7 @@ export interface SyncStatus {
 /** One entry in GET /admin/storage/sync/history. */
 export interface SyncHistoryItem {
   entity: 'file' | 'folder';
-  kind: 'ADDED' | 'RENAMED' | 'MOVED' | 'CONTENT' | 'TRASHED' | 'MISSING' | 'MOVED_OUT' | 'RESTORED' | 'DELETED' | 'REMOVED';
+  kind: 'ADDED' | 'RENAMED' | 'MOVED' | 'CONTENT' | 'TRASHED' | 'MISSING' | 'MOVED_OUT' | 'RESTORED' | 'DELETED' | 'REMOVED' | 'MERGED';
   id: string | null;
   name: string | null;
   from?: string | number | null;
@@ -125,6 +132,13 @@ export function describeSync(s: Pick<SyncSummary, 'counts'>): string {
   if (c.movedOut) bits.push(`${plural(c.movedOut, 'file')} moved out of the library`);
   if (c.foldersRemoved) bits.push(`${plural(c.foldersRemoved, 'folder')} deleted or moved out of the library`);
   if (c.contentChanged) bits.push(`${plural(c.contentChanged, 'file')} replaced in Drive`);
+  // Tidying: the library putting itself right, said after what changed in Drive.
+  const merged = (c.foldersMerged ?? 0) + (c.filesMerged ?? 0);
+  if (merged) bits.push(`${plural(merged, 'duplicate entry', 'duplicate entries')} removed`);
+  if (c.foldersNotInDrive) bits.push(`${plural(c.foldersNotInDrive, 'folder')} that ${c.foldersNotInDrive === 1 ? 'was' : 'were'} never in Drive removed`);
+  const relinked = (c.foldersRelinked ?? 0) + (c.filesRelinked ?? 0);
+  if (relinked) bits.push(`${plural(relinked, 'item')} put back where Drive has ${relinked === 1 ? 'it' : 'them'}`);
+  if (c.foldersRevived) bits.push(`${plural(c.foldersRevived, 'folder')} still in Drive put back on the lists`);
   return bits.length ? `${bits.join(', ')}.` : 'Everything here already matches Google Drive.';
 }
 

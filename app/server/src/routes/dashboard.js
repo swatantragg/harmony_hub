@@ -8,6 +8,7 @@ import { scan } from '../services/dedupe.js';
 import * as storage from '../services/storage.js';
 import { can } from '../catalogue.js';
 import { isLiveShare } from '../util/shares.js';
+import { fileListed } from '../services/listing.js';
 
 export const dashboardRouter = express.Router();
 dashboardRouter.use(authenticate);
@@ -15,7 +16,10 @@ dashboardRouter.use(authenticate);
 const RECENT_ON_HOME = 5;
 
 dashboardRouter.get('/', async (req, res) => {
-  const rows = allAssets();
+  const everything = allAssets();
+  // What the library lists: files in Drive. The health figures below still
+  // count every row, gone ones included — those are what they are about.
+  const rows = everything.filter(({ asset }) => fileListed(asset));
   const health = healthSummary();
 
   const quota = await storage.quota().catch(() => null);
@@ -27,7 +31,7 @@ dashboardRouter.get('/', async (req, res) => {
     .slice(0, RECENT_ON_HOME)
     .map(shape);
 
-  const needsReview = rows.filter(
+  const needsReview = everything.filter(
     ({ asset }) => ['MISSING', 'MISMATCH'].includes(asset.availability?.status),
   ).length;
 
@@ -75,7 +79,7 @@ dashboardRouter.get('/', async (req, res) => {
       staleVerification: stale,
       activeShares,
       folders: db.folders.filter((f) => !f.deletedAt && !['TRASHED', 'MISSING', 'OUTSIDE'].includes(f.driveState)).length,
-      unfiled: db.unfiled.filter((a) => !a.deletedAt).length,
+      unfiled: db.unfiled.filter(fileListed).length,
       openFindings: health.openFindings,
       duplicateGroups: duplicates.totals.groups,
       needsReview,

@@ -211,13 +211,13 @@ export function ShareManager() {
         <EmptyState
           icon={<Share2 size={26} />}
           title="No links yet"
-          body="Open any file and press Share to create a link a partner can open without an account. You stay in control of how long it lasts and how many times it can be used."
+          body="Open any file and press Share."
         />
       ) : rows.length === 0 ? (
         <EmptyState
           icon={<Share2 size={26} />}
           title="Nothing in this view"
-          body="No link matches the current tab, search and state filter together. Try the All tab, or clear the search box."
+          body="Try the All tab, or clear the search."
         />
       ) : (
         <div className="panel" style={{ overflow: 'hidden' }}>

@@ -83,7 +83,7 @@ export function MoveDialog({ target, onClose }: { target: MoveTarget; onClose: (
     <>
       <Modal
         title={`Move “${target.name}”`}
-        subtitle="Pick where it should live. Moving re-parents it in Google Drive — nothing is copied."
+        info={<p>Pick where it should live. Moving re-parents it in Google Drive — nothing is copied.</p>}
         onClose={onClose}
         width="narrow"
         footer={

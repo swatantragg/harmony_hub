@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Folder as FolderIcon, FolderPlus, ArrowLeft, AlertTriangle, FolderInput,
-  Pencil, Trash2, Info, Search, Music2, Film, Image as ImageIcon, FileText, Share2, ExternalLink,
+  Pencil, Trash2, Search, Music2, Film, Image as ImageIcon, FileText, Share2, ExternalLink,
   Inbox, Loader2, X, Files, FolderTree, Tag as TagIcon,
 } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -11,7 +11,6 @@ import {
   ConfirmDialog, EmptyState, Modal, ReviewBadge, RowSkeletons, Skeleton, TagChip, useDebounced, useToast,
 } from '../../components/ui';
 import { RowMenu } from '../../components/RowMenu';
-import { Select, pairs } from '../../components/Select';
 import { LIST_PAGE_SIZES, Pagination, usePaged } from '../../components/Pagination';
 import type { RowAction } from '../../components/RowMenu';
 import { AssetList } from '../assets/AssetCard';
@@ -22,9 +21,13 @@ import { ShareDialog } from '../shares/ShareDialog';
 import { TagPicker } from '../tagging/TagPicker';
 import { bytes, date, pluralise, relative } from '../../lib/format';
 import { isSameTag } from '../../lib/vocabulary';
-import { describeChanges } from '../../lib/review';
+import { describeChanges, ownDescription } from '../../lib/review';
 import { useSession } from '../../app/session';
-import type { Folder, Family } from '../../lib/types';
+import { InfoTip } from '../../components/InfoTip';
+import type { Asset, Folder, Family } from '../../lib/types';
+import {
+  ArrangeSelect, arrangeFiles, arrangeFolders, folderBytes, folderFiles, useFileSort, useFolderSort,
+} from './arrange';
 
 const FAMILY_ICON: Record<string, typeof Music2> = { Audio: Music2, Video: Film, Image: ImageIcon, Document: FileText };
 
@@ -35,16 +38,26 @@ const FAMILY_LABEL: Record<Family, string> = {
   Audio: 'Audio', Video: 'Videos', Image: 'Images', Document: 'Documents',
 };
 
-const FOLDER_SORTS = [
-  ['name', 'Name — A to Z'],
-  ['nameDesc', 'Name — Z to A'],
-  ['files', 'Most files first'],
-  ['filesAsc', 'Fewest files first'],
-  ['largest', 'Largest first'],
-  ['newest', 'Recently updated'],
-  ['oldest', 'Least recently updated'],
-] as const;
-type FolderSort = typeof FOLDER_SORTS[number][0];
+/** What the top of the library holds: its folders, and the files beside them. */
+interface LibraryRoot {
+  subfolders: Folder[];
+  assets: Asset[];
+  assetCount: number;
+  totalBytes: number;
+  driveWebViewLink: string | null;
+}
+
+/** A heading over one list, with the dropdown that arranges it. */
+function SectionHead({ title, count, children }: { title: string; count: number; children?: ReactNode }) {
+  return (
+    <div className="section-head">
+      <h2 className="t-h3">
+        {title} <span className="section-count">{count.toLocaleString()}</span>
+      </h2>
+      {children}
+    </div>
+  );
+}
 
 function useFolderActions(folder: Folder | null, opts: { onDeleted?: () => void } = {}) {
   const [editing, setEditing] = useState<TagScope | null>(null);
@@ -169,7 +182,7 @@ function FolderRow({ folder, onOpen }: { folder: Folder; onOpen: () => void }) {
             {folder.awaitingReview && <ReviewBadge reason={folder.reviewReason} changes={folder.driveChanges} />}
           </span>
           {folder.parentName && <span className="row-sub">in {folder.parentName}</span>}
-          {folder.description && <span className="row-sub">{folder.description}</span>}
+          {ownDescription(folder.description) && <span className="row-sub">{folder.description}</span>}
           {(folder.tags.length > 0 || folder.needsAttention > 0 || folder.subfolderCount > 0 || (folder.newFileCount ?? 0) > 0) && (
             <span className="wrap-gap" style={{ marginTop: 5 }}>
               {(folder.newFileCount ?? 0) > 0 && (
@@ -189,9 +202,9 @@ function FolderRow({ folder, onOpen }: { folder: Folder; onOpen: () => void }) {
             </span>
           )}
         </span>
-        <span className="row-meta">
-          <span>{pluralise(folder.assetCount, 'file')}</span>
-          <b>{bytes(folder.totalBytes)}</b>
+        <span className="row-meta" title="Everything inside, its subfolders included">
+          <span>{pluralise(folderFiles(folder), 'file')}</span>
+          <b>{bytes(folderBytes(folder))}</b>
         </span>
         <RowMenu actions={actions} label={`Actions for ${folder.name}`} />
       </div>
@@ -261,8 +274,10 @@ function NewFromDriveButton({ listing, onList }: { listing: boolean; onList: (on
 
 export function FolderList() {
   const [q, setQ] = useState('');
-  const [sort, setSort] = useState<FolderSort>('name');
+  const [folderSort, setFolderSort] = useFolderSort();
+  const [fileSort, setFileSort] = useFileSort();
   const [creating, setCreating] = useState(false);
+  const [openAsset, setOpenAsset] = useState<string | null>(null);
   const [params, setParams] = useSearchParams();
   const debounced = useDebounced(q);
   const navigate = useNavigate();
@@ -278,35 +293,42 @@ export function FolderList() {
     setParams(next, { replace: true });
   };
 
-  const { data, isLoading } = useQuery({
+  // Unfiltered, this page is the top of the library as Drive shows it: the
+  // folders there, and the files beside them. Filtering searches every level.
+  const browsing = !pendingOnly && !debounced;
+  const root = useQuery({
+    queryKey: ['folders', 'root'],
+    queryFn: () => api<LibraryRoot>('/folders/root'),
+    enabled: browsing,
+  });
+  const filtered = useQuery({
     queryKey: ['folders', debounced, pendingOnly],
     queryFn: () => api<{ data: Folder[] }>(
       pendingOnly
         ? `/folders?review=pending${debounced ? `&q=${encodeURIComponent(debounced)}` : ''}`
-        : debounced ? `/folders?q=${encodeURIComponent(debounced)}` : '/folders?parentId=root',
+        : `/folders?q=${encodeURIComponent(debounced)}`,
     ),
+    enabled: !browsing,
   });
+  const isLoading = browsing ? root.isLoading : filtered.isLoading;
+  const rawFolders = browsing ? root.data?.subfolders : filtered.data?.data;
 
-  const folders = useMemo(() => {
-    const by: Record<FolderSort, (a: Folder, b: Folder) => number> = {
-      name: (a, b) => a.name.localeCompare(b.name),
-      nameDesc: (a, b) => b.name.localeCompare(a.name),
-      files: (a, b) => b.assetCount - a.assetCount || a.name.localeCompare(b.name),
-      filesAsc: (a, b) => a.assetCount - b.assetCount || a.name.localeCompare(b.name),
-      largest: (a, b) => b.totalBytes - a.totalBytes,
-      newest: (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
-      oldest: (a, b) => Date.parse(a.updatedAt) - Date.parse(b.updatedAt),
-    };
-    return [...(data?.data ?? [])].sort(by[sort] ?? by.name);
-  }, [data, sort]);
+  const folders = useMemo(() => arrangeFolders(rawFolders ?? [], folderSort), [rawFolders, folderSort]);
+  const files = useMemo(() => (browsing ? arrangeFiles(root.data?.assets ?? [], fileSort) : []), [browsing, root.data, fileSort]);
 
-  const paged = usePaged(folders, { initialSize: 24, resetKey: `${sort}|${debounced}|${pendingOnly}` });
+  const paged = usePaged(folders, { initialSize: 24, resetKey: `${folderSort}|${debounced}|${pendingOnly}` });
+  const pagedFiles = usePaged(files, { initialSize: 24, resetKey: fileSort });
+  const nothing = !isLoading && folders.length === 0 && files.length === 0;
 
   return (
     <div className="page stack-4">
       <div className="spread page-head" style={{ alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
         <div className="row tip-host" style={{ gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
           <h1 className="t-h1">Folders</h1>
+          <InfoTip label="About folders">
+            <p>Every folder here is a real Google Drive folder, laid out as Drive has it: the top level first, then whatever is inside.</p>
+            <p>Make or rearrange folders in Drive and the library follows within a couple of minutes. A folder&rsquo;s size and file count include everything in its subfolders.</p>
+          </InfoTip>
           <NewFromDriveButton listing={pendingOnly} onList={setPending} />
         </div>
         {can('asset:upload') && (
@@ -321,22 +343,22 @@ export function FolderList() {
           <Search size={17} color="var(--ink-3)" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by name, description or tag" aria-label="Filter folders" />
         </div>
-        <Select
-          style={{ width: 'auto' }}
-          value={sort}
-          onChange={(v) => setSort(v as FolderSort)}
-          options={pairs(FOLDER_SORTS)}
-          ariaLabel="Sort folders"
-        />
-        {!isLoading && <span className="t-small">{pluralise(folders.length, 'folder')}</span>}
+        {!isLoading && (
+          <span className="t-small">
+            {pluralise(folders.length, 'folder')}
+            {browsing && files.length > 0 ? ` and ${pluralise(files.length, 'file')} at the top level` : ''}
+          </span>
+        )}
       </div>
 
       {pendingOnly && (
         <div className="note">
           <Inbox size={15} />
           <div className="grow">
-            <b>Only folders added or changed in Google Drive</b> that nobody has reviewed yet, at every
-            level. Open one to tag it — and its files, in one go.
+            <b>Only folders waiting for review</b>{' '}
+            <InfoTip label="About this list" className="sm" size={12}>
+              <p>Folders added or changed in Google Drive that nobody has reviewed yet, at every level. Open one to tag it — and its files, in one go.</p>
+            </InfoTip>
           </div>
           <button className="btn btn-ghost btn-sm" onClick={() => setPending(false)}>Show every folder</button>
         </div>
@@ -344,7 +366,7 @@ export function FolderList() {
 
       {isLoading ? (
         <RowSkeletons n={4} />
-      ) : (data?.data.length ?? 0) === 0 ? (
+      ) : nothing ? (
         <EmptyState
           icon={<FolderIcon size={26} />}
           title={q ? 'No folder matches that' : pendingOnly ? 'Nothing new from Drive' : 'No folders yet'}
@@ -359,15 +381,32 @@ export function FolderList() {
         />
       ) : (
         <>
-          <div className="panel rows">
-            {paged.rows.map((f) => (
-              <FolderRow key={f._id} folder={f} onOpen={() => navigate(`/folders/${f._id}`)} />
-            ))}
-          </div>
-          <Pagination {...paged.bind} noun="folder" sizes={LIST_PAGE_SIZES} />
+          {folders.length > 0 && (
+            <section className="stack-3">
+              <SectionHead title={browsing ? 'Folders' : 'Matching folders'} count={folders.length}>
+                <ArrangeSelect kind="folders" value={folderSort} onChange={setFolderSort} />
+              </SectionHead>
+              <div className="panel rows">
+                {paged.rows.map((f) => (
+                  <FolderRow key={f._id} folder={f} onOpen={() => navigate(`/folders/${f._id}`)} />
+                ))}
+              </div>
+              <Pagination {...paged.bind} noun="folder" sizes={LIST_PAGE_SIZES} />
+            </section>
+          )}
+          {files.length > 0 && (
+            <section className="stack-3">
+              <SectionHead title="Files at the top level" count={files.length}>
+                <ArrangeSelect kind="files" value={fileSort} onChange={setFileSort} />
+              </SectionHead>
+              <AssetList assets={pagedFiles.rows} selectedId={openAsset} onOpen={(a) => setOpenAsset(a.assetId)} />
+              <Pagination {...pagedFiles.bind} noun="file" sizes={LIST_PAGE_SIZES} />
+            </section>
+          )}
         </>
       )}
 
+      {openAsset && <AssetDrawer assetId={openAsset} onClose={() => setOpenAsset(null)} />}
       {creating && <NewFolderDialog onClose={() => setCreating(false)} onCreated={(f) => navigate(`/folders/${f._id}`)} />}
     </div>
   );
@@ -379,6 +418,8 @@ export function FolderDetail() {
   const { id } = useParams();
   const [openAsset, setOpenAsset] = useState<string | null>(null);
   const [tab, setTab] = useState<FolderTab>('all');
+  const [folderSort, setFolderSort] = useFolderSort();
+  const [fileSort, setFileSort] = useFileSort();
   const navigate = useNavigate();
   const can = useSession((s) => s.can);
 
@@ -413,16 +454,18 @@ export function FolderDetail() {
 
   const visibleAssets = useMemo(() => {
     if (!data || tab === 'folders') return [];
-    if (tab !== 'all') return data.assetsByFamily?.[tab] ?? [];
-    return FAMILY_ORDER.flatMap((f) => data.assetsByFamily?.[f] ?? []);
-  }, [data, tab]);
+    const rows = tab !== 'all'
+      ? data.assetsByFamily?.[tab] ?? []
+      : data.assets?.length ? data.assets : FAMILY_ORDER.flatMap((f) => data.assetsByFamily?.[f] ?? []);
+    return arrangeFiles(rows, fileSort);
+  }, [data, tab, fileSort]);
 
-  const subfolderRows = useMemo(() => data?.subfolders ?? [], [data]);
+  const subfolderRows = useMemo(() => arrangeFolders(data?.subfolders ?? [], folderSort), [data, folderSort]);
 
   // One page position per tab, reset on every switch: page four of the images
   // tab means nothing once you are looking at documents.
-  const pagedAssets = usePaged(visibleAssets, { initialSize: 24, resetKey: `${id}|${tab}` });
-  const pagedSubfolders = usePaged(subfolderRows, { initialSize: 24, resetKey: String(id) });
+  const pagedAssets = usePaged(visibleAssets, { initialSize: 24, resetKey: `${id}|${tab}|${fileSort}` });
+  const pagedSubfolders = usePaged(subfolderRows, { initialSize: 24, resetKey: `${id}|${folderSort}` });
 
   if (isLoading || !data) {
     return <div className="page stack-3"><Skeleton h={32} w="34%" /><Skeleton h={96} /><RowSkeletons n={4} /></div>;
@@ -431,8 +474,9 @@ export function FolderDetail() {
   const subfolders = data.subfolders ?? [];
   const newFiles = (data.assets ?? []).filter((a) => a.awaitingReview).length;
 
+  // All is the folder as Drive shows it: its folders first, then its files.
   const tabs: { id: FolderTab; label: string; count: number }[] = [
-    ...(data.assetCount > 0 ? [{ id: 'all' as FolderTab, label: 'All', count: data.assetCount }] : []),
+    ...(data.assetCount > 0 ? [{ id: 'all' as FolderTab, label: 'All', count: data.assetCount + subfolders.length }] : []),
     ...(subfolders.length > 0 ? [{ id: 'folders' as FolderTab, label: 'Folders', count: subfolders.length }] : []),
     ...FAMILY_ORDER
       .filter((f) => data.assetsByFamily?.[f]?.length)
@@ -458,8 +502,19 @@ export function FolderDetail() {
                 <span className="t-small">· <Link to={`/songs/${data.songId}`}>{data.songTitle}</Link></span>
               )}
             </div>
-            <h1 className="t-h1">{data.name}</h1>
-            {data.description && <p className="t-body" style={{ marginTop: 8, maxWidth: '62ch' }}>{data.description}</p>}
+            <div className="title-row">
+              <h1 className="t-h1">{data.name}</h1>
+              <InfoTip label="About this folder">
+                {ownDescription(data.description) && <p>{data.description}</p>}
+                <p>
+                  <b>A real Google Drive folder.</b> Every file listed here sits inside it in Drive as well.
+                  Add files to it in Drive and they show up here within a couple of minutes; move, rename or
+                  delete them there and the library follows.
+                </p>
+                <p>Moving files from here re-parents them in Drive — no bytes are copied.</p>
+                <p>Created {date(data.createdAt)} by {data.createdByName}.</p>
+              </InfoTip>
+            </div>
 
             {data.breadcrumb && data.breadcrumb.length > 1 && (
               <div className="t-small" style={{ marginTop: 6 }}>
@@ -478,7 +533,6 @@ export function FolderDetail() {
               <span className="pill"><b>Files</b> · {data.assetCount}</span>
               {data.subfolderCount > 0 && <span className="pill"><b>Subfolders</b> · {data.subfolderCount}</span>}
               <span className="pill"><b>Size</b> · {bytes(data.totalBytes)}</span>
-              <span className="pill"><b>Created</b> · {date(data.createdAt)} by {data.createdByName}</span>
               <span className="pill"><b>Updated</b> · {relative(data.updatedAt)}</span>
             </div>
 
@@ -526,25 +580,19 @@ export function FolderDetail() {
                   ? 'This folder was moved out of the library in Google Drive.'
                   : 'This folder was deleted from Google Drive.'}
             </b>{' '}
-            It is off the folder lists, and its tags are kept.{' '}
-            {data.driveState === 'MISSING'
-              ? 'If it is restored in Drive it comes back here by itself.'
-              : data.driveState === 'TRASHED'
-                ? 'Restore it from the bin in Drive and it comes back here by itself, with everything in it.'
-                : 'Move it back into the library in Drive and it comes back here by itself, with everything in it.'}
+            <InfoTip label="What happens now" className="sm" size={12}>
+              <p>
+                It is off the folder lists, and its tags are kept.{' '}
+                {data.driveState === 'MISSING'
+                  ? 'If it is restored in Drive it comes back here by itself.'
+                  : data.driveState === 'TRASHED'
+                    ? 'Restore it from the bin in Drive and it comes back here by itself, with everything in it.'
+                    : 'Move it back into the library in Drive and it comes back here by itself, with everything in it.'}
+              </p>
+            </InfoTip>
           </div>
         </div>
       )}
-
-      <div className="note indigo">
-        <Info size={15} />
-        <div>
-          <b>This is a real Google Drive folder.</b> Every file listed here sits inside it in the
-          Drive as well, so the two never disagree. Add files to it in Drive and they show up here
-          within a couple of minutes; move, rename or delete them there and the library follows.
-          Moving files from here re-parents them in Drive — no bytes are copied.
-        </div>
-      </div>
 
       {(data.awaitingReview || newFiles > 0) && (
         <div className="note">
@@ -557,12 +605,16 @@ export function FolderDetail() {
                   : 'New — this folder was added in Google Drive.'
                 : `${pluralise(newFiles, 'file in here was', 'files in here were')} added or changed in Google Drive.`}
             </b>{' '}
-            {data.awaitingReview && newFiles > 0 && `So ${newFiles === 1 ? 'was 1 file' : `were ${newFiles} files`} inside it. `}
-            {data.awaitingReview && !newFiles
-              ? data.reviewReason === 'CHANGED'
-                ? 'Check its tags still fit, or mark it reviewed if they do.'
-                : 'Nobody has reviewed it yet and it has no real tags. Tag it, or mark it reviewed if it is right as it is.'
-              : 'Nobody has reviewed them since — check their type and tags. Open anything marked New or Changed to tag it, or mark them reviewed if they are right as they are.'}
+            <InfoTip label="What to do" className="sm" size={12}>
+              <p>
+                {data.awaitingReview && newFiles > 0 && `So ${newFiles === 1 ? 'was 1 file' : `were ${newFiles} files`} inside it. `}
+                {data.awaitingReview && !newFiles
+                  ? data.reviewReason === 'CHANGED'
+                    ? 'Check its tags still fit, or mark it reviewed if they do.'
+                    : 'Nobody has reviewed it yet and it has no real tags. Tag it, or mark it reviewed if it is right as it is.'
+                  : 'Nobody has reviewed them since — check their type and tags. Open anything marked New or Changed to tag it, or mark them reviewed if they are right as they are.'}
+              </p>
+            </InfoTip>
             {can('asset:edit') && (
               <div className="row-tight" style={{ marginTop: 10, flexWrap: 'wrap' }}>
                 {data.awaitingReview && (
@@ -591,7 +643,9 @@ export function FolderDetail() {
           <AlertTriangle size={15} />
           <div>
             <b>{pluralise(data.needsAttention, 'file in here needs', 'files in here need')} attention.</b>{' '}
-            Their stored object is missing or does not match the catalogue record.
+            <InfoTip label="Why" className="sm" size={12}>
+              <p>Their stored file does not match the catalogue record. Storage health has the details.</p>
+            </InfoTip>
           </div>
         </div>
       )}
@@ -600,7 +654,7 @@ export function FolderDetail() {
         <EmptyState
           icon={<FolderIcon size={26} />}
           title="This folder is empty"
-          body="Put files in this folder in Google Drive and they show up here within a couple of minutes. You can also open any file here and move it in from its details panel."
+          body="Put files in it in Google Drive."
           action={data.driveWebViewLink
             ? <a className="btn btn-spark" href={data.driveWebViewLink} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Open it in Google Drive</a>
             : undefined}
@@ -620,20 +674,27 @@ export function FolderDetail() {
             ))}
           </div>
 
-          {active === 'folders' ? (
-            <>
+          {(active === 'folders' || active === 'all') && subfolderRows.length > 0 && (
+            <div className="stack-3">
+              <SectionHead title="Folders" count={subfolderRows.length}>
+                <ArrangeSelect kind="folders" value={folderSort} onChange={setFolderSort} />
+              </SectionHead>
               <div className="panel rows">
                 {pagedSubfolders.rows.map((sub) => (
                   <FolderRow key={sub._id} folder={sub} onOpen={() => navigate(`/folders/${sub._id}`)} />
                 ))}
               </div>
               <Pagination {...pagedSubfolders.bind} noun="folder" sizes={LIST_PAGE_SIZES} />
-            </>
-          ) : (
-            <>
+            </div>
+          )}
+          {active !== 'folders' && (
+            <div className="stack-3">
+              <SectionHead title={active === 'all' ? 'Files' : FAMILY_LABEL[active as Family] ?? 'Files'} count={visibleAssets.length}>
+                <ArrangeSelect kind="files" value={fileSort} onChange={setFileSort} />
+              </SectionHead>
               <AssetList assets={pagedAssets.rows} selectedId={openAsset} onOpen={(a) => setOpenAsset(a.assetId)} />
               <Pagination {...pagedAssets.bind} noun="file" sizes={LIST_PAGE_SIZES} />
-            </>
+            </div>
           )}
         </section>
       )}
@@ -706,7 +767,7 @@ function EditFolderDialog({
   return (
     <Modal
       title="Edit folder"
-      subtitle="Name, description and tags. Tags can be added at any time, including now."
+      info={<p>Name, description and tags. Tags can be added at any time, including now.</p>}
       onClose={onClose}
       footer={
         <>
@@ -719,9 +780,13 @@ function EditFolderDialog({
     >
       <div className="stack-4">
         <div className="field">
-          <label className="label">Folder name</label>
+          <div className="label-row">
+            <label className="label">Folder name</label>
+            <InfoTip label="About renaming" className="sm" size={12}>
+              <p>Renames the Google Drive folder too. Every file inside keeps its own name and its own Drive file id, so nothing breaks.</p>
+            </InfoTip>
+          </div>
           <input className="input" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
-          <div className="hint">Renames the Google Drive folder too. Every file inside keeps its own name and its own Drive file id, so nothing breaks.</div>
         </div>
         <div className="field">
           <label className="label">Description</label>

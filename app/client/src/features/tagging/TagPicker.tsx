@@ -9,6 +9,7 @@ import {
 import { Select } from '../../components/Select';
 import { useDebounced } from '../../components/ui';
 import type { TagMatch, TagSection } from '../../lib/vocabulary';
+import { InfoTip } from '../../components/InfoTip';
 
 /** Above this many names a section is searched rather than read. Matches the server. */
 const SEARCHABLE_AT = 14;
@@ -251,15 +252,10 @@ export function TagPicker({
         <div className="row-tight">
           <TagIcon size={13} color="var(--ink-3)" />
           <span className="label">{label}{required && <span style={{ color: 'var(--danger)' }}> *</span>}</span>
-        </div>
-        <div className="hint">
-          {hint ?? (
-            <>
-              {required ? 'Pick at least one. ' : 'Optional, but worth it. '}
-              Tags are how everyone else will find this later —
-              {' '}{value.length === 0 ? 'nothing selected yet' : `${value.length} selected`}.
-            </>
-          )}
+          <InfoTip label="About tags" className="sm" size={12}>
+            <p>{hint ?? `${required ? 'Pick at least one. ' : 'Optional, but worth it. '}Tags are how everyone else will find this later.`}</p>
+          </InfoTip>
+          <span className="hint">{value.length === 0 ? 'None yet' : `${value.length} selected`}</span>
         </div>
         {summary}
       </div>
@@ -310,18 +306,22 @@ export function TagPicker({
             <Plus size={13} /> Add
           </button>
         </div>
-        <div className="hint" style={{ marginTop: 6 }}>
-          {section
-            ? `Optional. “${term || 'It'}” joins the ${section} list above, for everyone, not just this file.`
-            : 'Optional. Pick a section and the tag joins that list for everyone — leave it blank and it stays a one-off.'}
+        <div className="hint row-tight" style={{ marginTop: 6 }}>
+          Section is optional
+          <InfoTip label="About sections" className="sm" size={12}>
+            <p>
+              {section
+                ? `“${term || 'It'}” joins the ${section} list above, for everyone, not just this file.`
+                : 'Pick a section and the tag joins that list for everyone — leave it blank and it stays a one-off.'}
+            </p>
+          </InfoTip>
         </div>
 
         {exact && exactApplied && (
           <div className="note ok" id="tag-suggestions" style={{ marginTop: 10 }}>
             <Check size={15} />
             <div className="grow">
-              <b>“{exact}” is already on this file.</b> Nothing more to do — a second spelling
-              of it would split every future search for this tag in two.
+              <b>“{exact}” is already on this file.</b>
             </div>
           </div>
         )}
@@ -330,8 +330,10 @@ export function TagPicker({
           <div className="note indigo" id="tag-suggestions" style={{ marginTop: 10 }}>
             <Check size={15} />
             <div className="grow">
-              <b>“{exact}” already exists.</b> Adding it as written would create a second tag
-              meaning the same thing, so GCloud will use the existing one.
+              <b>“{exact}” already exists.</b>{' '}
+              <InfoTip label="Why use it" className="sm" size={12}>
+                <p>Adding it as written would create a second tag meaning the same thing, so GCloud uses the existing one.</p>
+              </InfoTip>
             </div>
             <button type="button" className="btn btn-primary btn-sm" onClick={() => use(exact)}>
               Use “{exact}”
@@ -343,8 +345,7 @@ export function TagPicker({
           <div className="note" id="tag-suggestions" style={{ marginTop: 10 }}>
             <Lightbulb size={15} />
             <div className="grow">
-              <b>Did you mean one of these?</b> Reusing an existing tag keeps searches
-              consistent for everyone.
+              <b>Did you mean one of these?</b>
               <div className="wrap-gap" style={{ marginTop: 9 }}>
                 {suggestions.map((s) => (
                   <button

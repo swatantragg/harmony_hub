@@ -10,6 +10,7 @@ import {
   describeSync, elapsedLabel, useDriveSync, useSyncStore,
 } from '../lib/sync';
 import type { SyncHistoryItem, SyncRun, SyncStatus } from '../lib/sync';
+import { InfoTip } from './InfoTip';
 
 const KIND: Record<SyncHistoryItem['kind'], { label: string; tone: string }> = {
   ADDED: { label: 'Added', tone: 'ok' },
@@ -22,6 +23,7 @@ const KIND: Record<SyncHistoryItem['kind'], { label: string; tone: string }> = {
   DELETED: { label: 'Deleted in Drive', tone: 'danger' },
   MOVED_OUT: { label: 'Moved out', tone: 'warn' },
   REMOVED: { label: 'Removed', tone: 'warn' },
+  MERGED: { label: 'Duplicate removed', tone: 'info' },
 };
 
 const TRIGGER: Record<string, string> = {
@@ -37,6 +39,7 @@ function itemDetail(item: SyncHistoryItem): string | null {
   const q = (v: string | number | null | undefined) => `“${v ?? '—'}”`;
   if (item.kind === 'RENAMED') return `from ${q(item.from)}`;
   if (item.kind === 'MOVED') return `${q(item.from)} → ${q(item.to)}`;
+  if (item.kind === 'MERGED') return `kept as ${q(item.to)}`;
   if (item.kind === 'ADDED' && item.to) return `in ${q(item.to)}${item.sizeBytes ? ` · ${bytes(item.sizeBytes)}` : ''}`;
   if (item.kind === 'CONTENT' && typeof item.from === 'number' && typeof item.to === 'number') {
     return `${bytes(item.from)} → ${bytes(item.to)}`;
@@ -134,7 +137,13 @@ export function SyncHistoryPanel({ status }: { status: SyncStatus | undefined })
   return (
     <div className="panel sync-history" role="dialog" aria-label="Sync history">
       <div className="panel-head spread">
-        <span className="t-h3">Sync with Google Drive</span>
+        <span className="t-h3 row-tight">
+          Sync with Google Drive
+          <InfoTip label="About syncing" className="sm" size={12}>
+            <p>Checked automatically every {Math.round((status?.intervalSec ?? 120) / 60) || 1} min.</p>
+            <p>Listed here: every sync that brought something in, and every one somebody asked for, with the files and folders it touched.</p>
+          </InfoTip>
+        </span>
         <button className="btn btn-ghost btn-icon" onClick={close} aria-label="Close"><X size={15} /></button>
       </div>
       <div className="sync-history-status">
@@ -142,7 +151,6 @@ export function SyncHistoryPanel({ status }: { status: SyncStatus | undefined })
           {status?.lastSyncedAt
             ? <>Last synced <b title={date(status.lastSyncedAt, true)}>{relative(status.lastSyncedAt)}</b>{status.lastMode ? ` (${status.lastMode === 'full' ? 'whole Drive' : 'changes only'})` : ''}.</>
             : 'Not synced since the server started.'}
-          {' '}Checked automatically every {Math.round((status?.intervalSec ?? 120) / 60) || 1} min.
           {status?.lastError && <div style={{ color: 'var(--danger)', marginTop: 4 }}>Last attempt failed: {status.lastError}</div>}
         </div>
         <button className="btn btn-secondary btn-sm" onClick={() => sync.mutate(false)} disabled={sync.isPending}>
@@ -155,8 +163,7 @@ export function SyncHistoryPanel({ status }: { status: SyncStatus | undefined })
         {runs.error && <div className="t-small" style={{ padding: 16, color: 'var(--danger)' }}>{(runs.error as Error).message}</div>}
         {runs.data && runs.data.data.length === 0 && (
           <div className="t-small" style={{ padding: 16 }}>
-            No sync has changed anything yet. Syncs that bring something in — and every one somebody asks
-            for — are listed here, with the files they touched.
+            No sync has changed anything yet.
           </div>
         )}
         {runs.data && runs.data.data.length > 0 && (

@@ -4,6 +4,7 @@ import { PasswordInput, useToast } from '../../components/ui';
 import { api } from '../../lib/api';
 import { useSession } from '../../app/session';
 import { date, initials, relative } from '../../lib/format';
+import { InfoTip } from '../../components/InfoTip';
 
 
 export function Profile() {
@@ -206,7 +207,15 @@ function SessionsPanel() {
 
   return (
     <section className="panel">
-      <div className="panel-head"><span className="t-h3">Where you are signed in</span></div>
+      <div className="panel-head">
+        <span className="t-h3 row-tight">
+          Where you are signed in
+          <InfoTip label="About signing out" className="sm" size={12}>
+            <p>Ending one session leaves the others alone — use it for a device you no longer have.</p>
+            <p>Signing out everywhere ends every session on every device, and invalidates every download and preview link already handed out.</p>
+          </InfoTip>
+        </span>
+      </div>
       <div className="panel-body stack-3">
         {rows === null && <span className="muted">Loading…</span>}
         {rows?.length === 0 && <span className="muted">No other sessions.</span>}
@@ -254,11 +263,6 @@ function SessionsPanel() {
 
         {error && <div className="note danger" role="alert"><span>{error}</span></div>}
 
-        <p className="t-small" style={{ margin: 0, maxWidth: '70ch' }}>
-          Ending one session leaves the others alone — use it for a device you no longer have.
-          Signing out everywhere ends every session on every device, and invalidates every
-          download and preview link already handed out.
-        </p>
         <div>
           <button className="btn btn-secondary" onClick={() => logoutEverywhere()}>Sign out everywhere</button>
         </div>

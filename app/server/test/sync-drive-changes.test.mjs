@@ -146,6 +146,7 @@ mock.module('../src/services/vocabulary.js', {
 
 let syncDrive;
 let markReviewed;
+let reviewReason;
 let syncState;
 let setHistoryRecorder;
 const history = [];
@@ -156,7 +157,7 @@ before(async () => {
   cfg.ROOTS.quarantine = null;
   ({ syncDrive, syncState, setHistoryRecorder } = await import('../src/services/sync.js'));
   setHistoryRecorder((run) => { history.push(run); });
-  ({ markReviewed } = await import('../src/services/review.js'));
+  ({ markReviewed, reviewReason } = await import('../src/services/review.js'));
 });
 
 beforeEach(() => {
@@ -492,4 +493,179 @@ test('a quiet automatic run is not written down; one somebody asked for is', asy
   assert.equal(history.length, 1, '"I pressed sync and nothing happened" is worth a record');
   assert.equal(history[0].changed, 0);
   assert.equal(history[0].userId, 'u-1');
+});
+
+// ── Moves people made, against the catalogue tidying itself ─────────────────
+
+test('a file nobody has reviewed yet, moved in Drive, says where it went', async () => {
+  folder('d-from', 'From', ROOT);
+  folder('d-to', 'To', ROOT);
+  file('f-new', 'fresh.wav', 'd-from');
+  await incremental();
+  const fresh = assetFor('f-new');
+  assert.equal(reviewReason(fresh), 'NEW');
+
+  move('f-new', 'd-to');
+  const out = await incremental();
+  assert.equal(fresh.folderId, rowFor('d-to')._id);
+  assert.equal(out.counts.refiled, 1);
+  assert.equal(reviewReason(fresh), 'CHANGED', 'the badge says it moved, not just that it is new');
+  assert.deepEqual(fresh.driveChanges.map((c) => [c.kind, c.from, c.to]), [['MOVED', 'From', 'To']]);
+  reviewAll();
+});
+
+test('a folder and a file adopted from Drive get ids derived from Drive, so two servers write one row', async () => {
+  const { createHash } = await import('node:crypto');
+  folder('d-same', 'Same', ROOT);
+  file('f-same', 'same.wav', 'd-same');
+  file('f-carried', 'carried.wav', ROOT, { appProperties: { assetId: 'carried-1' } });
+  file('f-carried-copy', 'carried copy.wav', ROOT, { appProperties: { assetId: 'carried-1' } });
+  await incremental();
+  const row = rowFor('d-same');
+  assert.equal(row._id, `folder_${createHash('sha1').update('folder:d-same').digest('hex').slice(0, 12)}`);
+  assert.match(assetFor('f-same').assetId, /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  const ids = [assetFor('f-carried').assetId, assetFor('f-carried-copy').assetId];
+  assert.ok(ids.includes('carried-1'), 'an id an older version stamped on the file is kept');
+  assert.notEqual(ids[0], ids[1], 'but a copy of that file made in Drive gets its own');
+  reviewAll();
+});
+
+test('two rows for one Drive folder fold into one; what was filed under either ends up under the one kept', async () => {
+  folder('d-twice', 'Twice', ROOT);
+  folder('d-twice-in', 'Inside', 'd-twice');
+  file('f-twice', 'twice.wav', 'd-twice');
+  await incremental();
+  reviewAll();
+  const keep = rowFor('d-twice');
+  keep.tags = ['Launch'];
+  // What a second server wrote for the same Drive folder, under its own id.
+  const later = new Date(Date.parse(keep.createdAt) + 60_000).toISOString();
+  db.folders.push({ ...clone(keep), _id: 'folder_second_copy', tags: ['Imported', 'Promo'], reviewedAt: null, createdAt: later });
+  rowFor('d-twice-in').parentId = 'folder_second_copy';
+  assetFor('f-twice').folderId = 'folder_second_copy';
+  db.shares = [{ _id: 'share-1', target: 'FOLDER', targetId: 'folder_second_copy' }];
+  history.length = 0;
+
+  const out = await incremental();
+  assert.equal(out.counts.foldersMerged, 1);
+  const copy = db.folders.find((f) => f._id === 'folder_second_copy');
+  assert.ok(copy.deletedAt, 'the copy is off the lists');
+  assert.equal(copy.mergedInto, keep._id);
+  assert.deepEqual(keep.tags, ['Launch', 'Promo'], 'tags put on either copy are kept');
+  assert.equal(rowFor('d-twice-in').parentId, keep._id);
+  assert.equal(assetFor('f-twice').folderId, keep._id);
+  assert.equal(db.shares[0].targetId, keep._id, 'a link shared from the copy still opens');
+  assert.equal(out.review.changedFolders + out.review.changedFiles, 0, 'tidying is not a change anybody made');
+  assert.ok(history.at(-1).items.some((i) => i.kind === 'MERGED' && i.entity === 'folder'));
+  delete db.shares;
+
+  const again = await full();
+  assert.equal(again.counts.foldersMerged, 0, 'and it stays folded');
+  assert.ok(copy.deletedAt, 'a full walk does not bring the copy back');
+});
+
+test('two rows for one Drive file fold into the one somebody tagged, and that one keeps following Drive', async () => {
+  const keep = assetFor('f-twice');
+  keep.tags = ['Hook'];
+  db.unfiled.push({ ...clone(keep), assetId: 'asset-second-copy', tags: ['Imported'], reviewedAt: null });
+  const out = await incremental();
+  assert.equal(out.counts.filesMerged, 1);
+  const copy = db.unfiled.find((a) => a.assetId === 'asset-second-copy');
+  assert.ok(copy.deletedAt);
+  assert.equal(copy.mergedInto, keep.assetId);
+  assert.equal(keep.deletedAt, null);
+
+  rename('f-twice', 'twice v2.wav');
+  await incremental();
+  assert.equal(keep.displayName, 'twice v2.wav');
+  assert.equal(copy.displayName, 'twice.wav', 'the folded copy is left alone');
+  reviewAll();
+});
+
+test('a folder row that never was a Drive folder leaves the lists; its files go back where Drive has them, quietly', async () => {
+  file('f-legacy', 'legacy.wav', ROOT);
+  await incremental();
+  reviewAll();
+  const now = new Date().toISOString();
+  db.folders.push({
+    _id: 'folder_app_only', name: 'Made in an old version', description: '', tags: ['Legacy'], parentId: null,
+    driveFolderId: null, driveState: null, createdAt: now, updatedAt: now, deletedAt: null,
+  });
+  const legacy = assetFor('f-legacy');
+  legacy.folderId = 'folder_app_only';
+
+  let out = await incremental();
+  assert.equal(db.folders.find((f) => f._id === 'folder_app_only').driveState, null, 'only a full walk can say what is not in Drive');
+
+  out = await full();
+  const row = db.folders.find((f) => f._id === 'folder_app_only');
+  assert.equal(row.driveState, 'MISSING');
+  assert.equal(row.notInDrive, true);
+  assert.deepEqual(row.tags, ['Legacy'], 'kept, in case');
+  assert.equal(out.counts.foldersNotInDrive, 1);
+  assert.equal(legacy.folderId, null, 'back at the top, where Drive has it');
+  assert.ok(out.counts.filesRelinked >= 1);
+  assert.equal(legacy.driveChanges?.length ?? 0, 0, 'not a move anybody made, so nothing to review');
+});
+
+test('a folder row deleted here whose folder is still in Drive comes back on a full walk, tags and all', async () => {
+  folder('d-revive', 'Still here', ROOT);
+  file('f-revive', 'kept.wav', 'd-revive');
+  await incremental();
+  reviewAll();
+  const row = rowFor('d-revive');
+  row.tags = ['Keep me'];
+  row.deletedAt = new Date().toISOString();
+  row.driveTrashedByApp = false;
+
+  let out = await incremental();
+  assert.ok(row.deletedAt, 'an incremental pass cannot tell, and leaves it');
+  out = await full();
+  assert.equal(row.deletedAt, null);
+  assert.deepEqual(row.tags, ['Keep me']);
+  assert.ok(out.counts.foldersRevived >= 1);
+  assert.equal(out.counts.foldersAdopted, 0, 'the old row, not a new one');
+  assert.equal(assetFor('f-revive').folderId, row._id);
+});
+
+test('a file parked at the top because its folder could not be placed is filed quietly once it can', async () => {
+  folder('d-held', 'Held', ROOT);
+  await incremental();
+  const held = rowFor('d-held');
+  held.deletedAt = new Date().toISOString();
+  held.driveTrashedByApp = false;
+  rename('d-held', 'Held still');
+  file('f-held', 'held.wav', 'd-held');
+  await incremental();
+  const parked = assetFor('f-held');
+  assert.equal(parked.folderId, null);
+  assert.equal(parked.parked, true);
+  reviewAll();
+
+  await full();
+  assert.equal(held.deletedAt, null);
+  assert.equal(parked.folderId, held._id);
+  assert.equal(parked.parked, undefined);
+  assert.equal(parked.driveChanges?.length ?? 0, 0, 'being parked was not a move');
+  reviewAll();
+});
+
+test('past the probe budget, a folder and a file the walk did not find leave the lists anyway', async () => {
+  const cfg = await import('../src/config.js');
+  const was = cfg.DRIVE_SYNC.maxProbes;
+  cfg.DRIVE_SYNC.maxProbes = 0;
+  try {
+    folder('d-vanish', 'Vanishing', ROOT);
+    file('f-vanish', 'gone.wav', 'd-vanish');
+    await incremental();
+    // Gone without the feed saying so: only a walk can tell.
+    drive.delete('d-vanish');
+    drive.delete('f-vanish');
+    const out = await full();
+    assert.equal(db.folders.find((f) => f.driveFolderId === 'd-vanish').driveState, 'MISSING');
+    assert.equal(assetFor('f-vanish').availability.status, 'MISSING');
+    assert.ok(out.counts.foldersRemoved >= 1);
+  } finally {
+    cfg.DRIVE_SYNC.maxProbes = was;
+  }
 });

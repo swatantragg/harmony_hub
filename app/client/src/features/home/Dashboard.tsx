@@ -3,17 +3,18 @@ import { useNavigate, useSearchParams, Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
   Search, ArrowRight, ExternalLink, Users as UsersIcon, Disc3, Share2, Clock,
-  AlertTriangle, Sparkles, X, Inbox,
+  AlertTriangle, X, Inbox,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { Skeleton, useDebounced } from '../../components/ui';
 import { Pagination } from '../../components/Pagination';
+import { InfoTip, PageTitle } from '../../components/InfoTip';
 import { AssetList } from '../assets/AssetCard';
 import { AssetDrawer } from '../assets/AssetDrawer';
 import { bytes, pluralise, relative } from '../../lib/format';
 import { ACTION_COPY } from '../../lib/assetTypes';
 import type { Dashboard as DashboardData } from '../../lib/types';
-import { useSession, useSeen } from '../../app/session';
+import { useSession } from '../../app/session';
 import {
   FiltersDialog, SearchResults, SearchToolbar, useAssetSearch,
 } from '../search/searchControls';
@@ -40,7 +41,6 @@ export function Dashboard() {
   const linkedAsset = params.get('asset');
   useEffect(() => { if (linkedAsset) setOpenAsset(linkedAsset); }, [linkedAsset]);
   const { user } = useSession();
-  const [dismissed, dismiss] = useSeen('home-intro');
   const debounced = useDebounced(text, 300);
 
   const search = useAssetSearch(params, setParams);
@@ -80,11 +80,28 @@ export function Dashboard() {
     <div className="page stack-5">
       <section>
         <div className="eyebrow" style={{ marginBottom: 10 }}>
-          {greeting}, {data?.greetingName ?? user?.name.split(' ')[0]} · signed in as {user?.role}
+          {greeting}, {data?.greetingName ?? user?.name.split(' ')[0]}
         </div>
-        <h1 className="t-display" style={{ fontSize: 'clamp(30px, 4vw, 46px)', marginBottom: 16 }}>
-          What are you looking for?
-        </h1>
+        <div style={{ marginBottom: 16 }}>
+          <PageTitle
+            title="What are you looking for?"
+            label="About search"
+            className="t-display"
+            style={{ fontSize: 'clamp(30px, 4vw, 46px)' }}
+            info={(
+              <>
+                <p>
+                  Search returns individual files, not folders — by name, tag, song, artist, folder or ISRC.
+                </p>
+                <p>
+                  Every file carries a badge saying whether it is genuinely in Google Drive right now. That
+                  badge is the heart of GCloud.
+                </p>
+                <p>Signed in as {user?.role}. <Link to="/help">How GCloud works</Link> has a five-minute walkthrough.</p>
+              </>
+            )}
+          />
+        </div>
 
         <form onSubmit={(e) => e.preventDefault()} data-tour="search" style={{ maxWidth: 680 }}>
           <div className="searchbar lg">
@@ -124,17 +141,6 @@ export function Dashboard() {
           </div>
         )}
 
-        {!dismissed && !search.isSearching && (
-          <div className="note indigo" style={{ marginTop: 18, maxWidth: 760 }}>
-            <Sparkles size={15} />
-            <div className="grow">
-              <b>New here?</b> Search returns individual files, not folders. Every file carries a
-              badge saying whether it is genuinely in storage right now — that badge is the heart of
-              GCloud. Open <Link to="/help">How GCloud works</Link> for a five-minute walkthrough.
-            </div>
-            <button className="btn btn-ghost btn-sm" onClick={dismiss}>Got it</button>
-          </div>
-        )}
       </section>
 
       {search.isSearching ? (
@@ -209,8 +215,12 @@ export function Dashboard() {
                       fromDriveChanged ? `${pluralise(fromDriveChanged, 'item')} renamed, moved or replaced` : null,
                     ].filter(Boolean).join(' and ')}.
                   </b>{' '}
-                  The library has followed. What it cannot do is choose a type and tags — check them so
-                  search keeps finding these. Each one is marked until somebody does.
+                  <InfoTip label="Why review these" className="sm" size={12}>
+                    <p>
+                      The library has followed. What it cannot do is choose a type and tags — check them so
+                      search keeps finding these. Each one is marked until somebody does.
+                    </p>
+                  </InfoTip>
                 </div>
                 <div className="row-tight" style={{ flexWrap: 'wrap' }}>
                   <Link className="btn btn-primary btn-sm" to="/review">Review {fromDriveTotal}</Link>

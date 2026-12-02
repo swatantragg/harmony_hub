@@ -146,6 +146,26 @@ FIXTURES['/admin/storage/sync/history'] = {
 folderDetail.assets = [asset];
 folderDetail.assetsByFamily = { Audio: [asset] };
 
+// The top of the library, as GET /folders/root answers it: three folders and
+// two loose files, so arranging them changes the order.
+const rootFile = (id, name, sizeBytes, modifiedAt, family = 'Document', type = 'Credits / Metadata Sheet') => ({
+  ...asset, assetId: id, displayName: name, family, type, folderId: null, folderName: null,
+  drive: { ...asset.drive, fileId: `f_${id}`, name, sizeBytes, modifiedAt },
+});
+FIXTURES['/folders/root'] = {
+  _id: 'root', name: 'Library',
+  subfolders: [
+    { ...folder('fo1', 'Masters'), totalAssetCount: 40, totalBytesDeep: 9e8 },
+    { ...folder('fo2', 'Artwork'), origin: 'DRIVE', awaitingReview: true, totalAssetCount: 3, totalBytesDeep: 2e9 },
+    { ...folder('fo7', 'Contracts'), totalAssetCount: 120, totalBytesDeep: 1e6 },
+  ],
+  assets: [
+    rootFile('r1', 'Meghalaya expenses.xlsx', 17e3, '2026-11-02T08:00:00.000Z'),
+    rootFile('r2', 'Brand book.pdf', 15.8e6, '2026-10-19T09:00:00.000Z'),
+  ],
+  assetCount: 2, totalBytes: 15.817e6, subfolderCount: 3, driveWebViewLink: 'https://drive.google.com/drive/folders/root',
+};
+
 const calls = [];
 let syncPolls = 0;
 // What GET /folders?review=pending answers — changed by the "New" button checks.
@@ -289,8 +309,58 @@ const check = (name, ok, detail = '') => {
 
 
 console.log('\nFolder list');
+localStorage.removeItem('gcloud.arrange.folders');
+localStorage.removeItem('gcloud.arrange.files');
 await mount(el(FolderList));
-check('two folder rows render', document.querySelectorAll('.row-item').length === 2);
+const rowTitles = () => [...document.querySelectorAll('.row-item .row-title')].map((t) => t.textContent);
+const fileNames = () => [...document.querySelectorAll('.tbl tbody tr')].map((r) => r.querySelector('.asset-name, .row-title, td')?.textContent ?? '');
+check('the page is the top of the library: its folders', rowTitles().length === 3, rowTitles().join(' | '));
+check('it asks the server for the top of the library', calls.some((c) => c.path === '/folders/root'));
+check('folders start A to Z, numbers and case as Drive sorts them', rowTitles().join() === 'Artwork,Contracts,Masters', rowTitles().join());
+check('and the files beside them are listed too', /Files at the top level/.test(document.querySelector('.page')?.textContent ?? '')
+  && document.querySelectorAll('.tbl tbody tr').length === 2);
+check('a folder row counts everything inside it, subfolders included',
+  /40 files/.test(rowNamed('Masters')?.querySelector('.row-meta')?.textContent ?? ''), rowNamed('Masters')?.querySelector('.row-meta')?.textContent);
+const arrangeTrigger = (kind) => document.querySelector(`[aria-label="Arrange ${kind}"].select-trigger`);
+const pickOption = async (label) => {
+  const option = [...document.querySelectorAll('.select-menu .select-option')]
+    .find((o) => o.querySelector('.select-option-label')?.textContent === label);
+  await press(option, label);
+};
+check('folders can be arranged', !!arrangeTrigger('folders'));
+check('and so can files', !!arrangeTrigger('files'));
+await press(arrangeTrigger('folders'), 'arrange folders');
+const folderChoices = [...document.querySelectorAll('.select-menu .select-option-label')].map((o) => o.textContent);
+check('the folder choices are the ones asked for',
+  ['Name — A to Z', 'Name — Z to A', 'Biggest first', 'Smallest first', 'Most files first', 'Fewest files first'].every((l) => folderChoices.includes(l)),
+  folderChoices.join(' | '));
+await pickOption('Name — Z to A');
+check('Z to A reverses them', rowTitles().join() === 'Masters,Contracts,Artwork', rowTitles().join());
+await press(arrangeTrigger('folders'), 'arrange folders');
+await pickOption('Biggest first');
+check('biggest first goes by everything inside', rowTitles().join() === 'Artwork,Masters,Contracts', rowTitles().join());
+await press(arrangeTrigger('folders'), 'arrange folders');
+await pickOption('Most files first');
+check('most files first counts files all the way down', rowTitles().join() === 'Contracts,Masters,Artwork', rowTitles().join());
+check('the choice is remembered on this device', localStorage.getItem('gcloud.arrange.folders') === 'files');
+const firstFile = () => document.querySelector('.tbl tbody tr')?.textContent ?? '';
+check('files start A to Z', /Brand book\.pdf/.test(firstFile()), firstFile().slice(0, 60));
+await press(arrangeTrigger('files'), 'arrange files');
+const fileChoices = [...document.querySelectorAll('.select-menu .select-option-label')].map((o) => o.textContent);
+check('the file choices include size and date',
+  ['Name — A to Z', 'Name — Z to A', 'Biggest first', 'Smallest first', 'Newest first', 'Oldest first'].every((l) => fileChoices.includes(l)),
+  fileChoices.join(' | '));
+await pickOption('Smallest first');
+check('smallest first puts the spreadsheet on top', /Meghalaya expenses\.xlsx/.test(firstFile()), firstFile().slice(0, 60));
+await press(arrangeTrigger('files'), 'arrange files');
+await pickOption('Newest first');
+check('newest first goes by when it last changed in Drive', /Meghalaya expenses\.xlsx/.test(firstFile()), firstFile().slice(0, 60));
+await press(arrangeTrigger('files'), 'arrange files');
+await pickOption('Name — A to Z');
+await mount(el(FolderList));
+check('a remounted page keeps the arrangement', rowTitles().join() === 'Contracts,Masters,Artwork', rowTitles().join());
+localStorage.removeItem('gcloud.arrange.folders');
+await mount(el(FolderList));
 
 await press(rowNamed('Masters').querySelector('.row-menu-trigger'), 'folder menu trigger');
 const entries = [...document.querySelectorAll('.row-menu-item')].map((b) => b.textContent.trim());
@@ -386,9 +456,13 @@ await press(document.querySelector('.modal-head .btn-icon'), 'close');
 const tabLabels = () => [...document.querySelectorAll('.tab')].map((t) => t.textContent.trim());
 const tabNamed = (name) => [...document.querySelectorAll('.tab')].find((t) => t.textContent.startsWith(name));
 check('the tabs read All, Folders, then the file kinds',
-  tabLabels().join('|') === 'All1|Folders1|Audio1', tabLabels().join(' | '));
-check('the page lands on All, not on the folders', !rowNamed('2024'));
-check('All shows the files', !!document.querySelector('.tbl tbody tr'));
+  tabLabels().join('|') === 'All2|Folders1|Audio1', tabLabels().join(' | '));
+check('All shows the folder as Drive does: its folders', !!rowNamed('2024'));
+check('then its files', !!document.querySelector('.tbl tbody tr'));
+check('folders come before files',
+  !!rowNamed('2024') && !!document.querySelector('.tbl')
+  && (rowNamed('2024').compareDocumentPosition(document.querySelector('.tbl')) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING) > 0);
+check('each list has its own arrange control', !!arrangeTrigger('folders') && !!arrangeTrigger('files'));
 await press(tabNamed('Folders'), 'Folders tab');
 check('the Folders tab lists the folders inside this one', !!rowNamed('2024'));
 check('exactly the one subfolder is listed', document.querySelectorAll('.rows .row-item').length === 1);
@@ -407,6 +481,11 @@ check('the only tab offered is Folders',
   [...document.querySelectorAll('.tab')].map((t) => t.textContent.trim()).join(' | '));
 check('it lands on that tab rather than on a selection it does not offer',
   !!rowNamed('2024') && !!rowNamed('2025'));
+await press(arrangeTrigger('folders'), 'arrange subfolders');
+await pickOption('Name — Z to A');
+check('the folders inside a folder can be arranged too', rowTitles().join() === '2025,2024', rowTitles().join());
+await press(arrangeTrigger('folders'), 'arrange subfolders');
+await pickOption('Name — A to Z');
 
 console.log('\nNew from Drive');
 await mount(el(AssetList, { assets: [asset, fromDrive], onOpen: () => {} }));
@@ -446,7 +525,7 @@ await mount(el(FolderList));
 await press(pill(), 'lit New');
 check('with several, it lists them instead', document.body.dataset.where === '/?review=pending', document.body.dataset.where);
 check('the list is the pending folders only', calls.some((c) => c.path === '/folders' && /review=pending/.test(c.raw)));
-check('and the page says so', /Only folders added or changed in Google Drive/.test(document.querySelector('.page')?.textContent ?? ''));
+check('and the page says so', /Only folders waiting for review/.test(document.querySelector('.page')?.textContent ?? ''));
 await press(pill(), 'New again');
 check('pressing New again shows every folder', document.body.dataset.where === '/', document.body.dataset.where);
 pendingFolders = [];
@@ -474,7 +553,7 @@ check('the save carries the choice', folderPatch?.body?.tagScope === 'files', JS
 console.log('\nChanged in Drive');
 await mount(el(AssetList, { assets: [asset, changedInDrive], onOpen: () => {} }));
 const badges = [...document.querySelectorAll('.tbl tbody tr')].map((r) => r.querySelector('.new-badge')?.textContent ?? '');
-check('a file changed in Drive is badged Changed, not New', /^Changed/.test(badges[1]) && badges[0] === '', badges.join(' | '));
+check('a file moved in Drive is badged Moved, not New', /^Moved/.test(badges[1]) && badges[0] === '', badges.join(' | '));
 check('the badge says what changed', /moved from “Reels” to “Masters”/i.test(document.querySelector('.new-badge.changed')?.getAttribute('title') ?? ''),
   document.querySelector('.new-badge.changed')?.getAttribute('title'));
 await mount(el(AssetDrawer, { assetId: 'a3', onClose: () => {} }));
@@ -484,6 +563,37 @@ check('and asks for the tags to be checked', [...document.querySelectorAll('.dra
 
 console.log('\nThe review list');
 await mount(el(Review));
+
+console.log('\nExplanations behind the "i"');
+const pageText = () => document.querySelector('.page')?.textContent ?? '';
+check('the review page carries no paragraph of explanation', !/the library follows by itself/.test(pageText()), pageText().slice(0, 160));
+const info = () => document.querySelector('.title-row .info-tip');
+const bubble = () => document.querySelector('.info-pop');
+check('its title has an "i" instead', !!info() && /About Review/.test(info()?.getAttribute('aria-label') ?? ''));
+check('nothing is open until asked', !bubble());
+await act(async () => { info().dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true })); });
+await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+check('hovering the "i" opens the explanation', /the library follows by itself/.test(bubble()?.textContent ?? ''), bubble()?.textContent?.slice(0, 80));
+check('the bubble is a tooltip the "i" points at', bubble()?.getAttribute('role') === 'tooltip'
+  && info()?.getAttribute('aria-describedby') === bubble()?.id);
+check('it is portalled out of the page, so nothing clips it', bubble()?.parentElement === document.body);
+await act(async () => { info().dispatchEvent(new dom.window.MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })); });
+await act(async () => { await new Promise((r) => setTimeout(r, 200)); });
+check('moving away closes it', !bubble());
+await press(info(), 'tap the i');
+check('a tap opens it too, for phones', !!bubble());
+await act(async () => { await new Promise((r) => setTimeout(r, 200)); });
+check('and a tap keeps it open', !!bubble());
+await act(async () => {
+  document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+});
+check('Escape closes it', !bubble());
+await press(info(), 'tap the i again');
+await act(async () => {
+  document.body.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+});
+check('a tap elsewhere closes it', !bubble());
+
 const reviewRows = () => [...document.querySelectorAll('.review-row')];
 check('folders and files waiting for review are listed', reviewRows().length === 3, String(reviewRows().length));
 check('each says why', reviewRows().map((r) => r.dataset.reason).join() === 'CHANGED,CHANGED,NEW', reviewRows().map((r) => r.dataset.reason).join());
@@ -664,7 +774,7 @@ check('it shows the current value', trigger()?.textContent.trim() === 'Name — 
 check('the list is closed to begin with', !listbox());
 await press(trigger(), 'sort trigger');
 check('pressing it opens the list', !!listbox());
-check('every option is offered', optionLabels().length === 7, optionLabels().join(' | '));
+check('every option is offered', optionLabels().length === 8, optionLabels().join(' | '));
 check('the current one is ticked',
   document.querySelector('.select-option.on .select-option-label')?.textContent === 'Name — A to Z');
 check('the list is portalled out of the page', listbox()?.parentElement === document.body);
@@ -672,7 +782,7 @@ await press([...document.querySelectorAll('.select-option')].find((o) => /Name �
 check('choosing closes the list', !listbox());
 check('the trigger shows the new value', trigger()?.textContent.trim() === 'Name — Z to A', trigger()?.textContent);
 check('the choice actually applied',
-  [...document.querySelectorAll('.row-item .row-title')].map((s) => s.textContent).join() === 'Masters,Artwork',
+  [...document.querySelectorAll('.row-item .row-title')].map((s) => s.textContent).join() === 'Masters,Contracts,Artwork',
   [...document.querySelectorAll('.row-item .row-title')].map((s) => s.textContent).join());
 const key = async (k) => {
   await act(async () => {
@@ -686,17 +796,17 @@ const cursor = () => document.querySelector('.select-option.active .select-optio
 check('the cursor starts on what is selected', cursor() === 'Name — Z to A', cursor());
 await key('ArrowDown');
 check('ArrowDown moves the cursor without choosing anything',
-  cursor() === 'Most files first' && trigger().textContent.trim() === 'Name — Z to A', cursor());
+  cursor() === 'Biggest first' && trigger().textContent.trim() === 'Name — Z to A', cursor());
 await key('Home');
 check('Home jumps to the first', cursor() === 'Name — A to Z', cursor());
 await key('l');
-check('typing jumps to a match', cursor() === 'Largest first', cursor());
+check('typing jumps to a match', cursor() === 'Least recently updated', cursor());
 await key('Enter');
-check('Enter takes the cursor', !listbox() && trigger().textContent.trim() === 'Largest first', trigger()?.textContent);
+check('Enter takes the cursor', !listbox() && trigger().textContent.trim() === 'Least recently updated', trigger()?.textContent);
 await key('ArrowDown');
 await key('Escape');
 check('Escape closes without changing anything',
-  !listbox() && trigger().textContent.trim() === 'Largest first', trigger()?.textContent);
+  !listbox() && trigger().textContent.trim() === 'Least recently updated', trigger()?.textContent);
 await press(trigger(), 'sort trigger');
 await act(async () => {
   document.body.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true, cancelable: true }));

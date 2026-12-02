@@ -8,6 +8,7 @@ import * as storage from '../services/storage.js';
 import { syncToDrive } from '../services/tags.js';
 import { normalise } from '../services/vocabulary.js';
 import { ROOTS } from '../config.js';
+import { fileListed, folderListed } from '../services/listing.js';
 import { uuid } from '../util/crypto.js';
 import { LIMITS, fields, list, oneOf, str } from '../util/validate.js';
 
@@ -20,7 +21,7 @@ foldersRouter.use(authenticate);
  * off every list, because Drive is where the library is kept.
  */
 const goneFromDrive = (folder) => ['TRASHED', 'MISSING', 'OUTSIDE'].includes(folder?.driveState);
-const listed = (folder) => !folder.deletedAt && !goneFromDrive(folder);
+const listed = folderListed;
 
 /** Where a folder's tags go when it is edited — see tagFilesLikeFolder. */
 const TAG_SCOPES = ['folder', 'files', 'tree'];
@@ -35,10 +36,14 @@ const TAG_SCOPES = ['folder', 'files', 'tree'];
  * garbage that ran the server out of memory when a few people opened Folders.
  */
 function folderIndex() {
+  // Only files that are in Drive: one in the Drive bin or gone from Drive is
+  // not in its folder there, so it is not counted or listed in it here.
   const assets = new Map();
+  const loose = [];
   for (const row of allAssets()) {
+    if (!fileListed(row.asset)) continue;
     const id = row.asset.folderId;
-    if (!id) continue;
+    if (!id) { loose.push(row); continue; }
     const rows = assets.get(id);
     if (rows) rows.push(row);
     else assets.set(id, [row]);
@@ -76,7 +81,15 @@ function folderIndex() {
     return out;
   };
 
-  return { byId, inFolder, childrenOf, under };
+  // Files at the top of the library: in no folder, or filed under a folder
+  // row that no longer exists at all.
+  const atRoot = () => {
+    const out = [...loose];
+    for (const [id, rows] of assets) if (!byId.has(id) || byId.get(id).deletedAt) out.push(...rows);
+    return out;
+  };
+
+  return { byId, inFolder, childrenOf, under, atRoot };
 }
 
 const stats = (folder, index) => {
@@ -181,6 +194,30 @@ foldersRouter.get('/', (req, res) => {
   res.json({ data: rows, total: rows.length });
 });
 
+/**
+ * The top of the library, as Drive shows it: the folders at the top level and
+ * the files that sit beside them.
+ */
+foldersRouter.get('/root', (_req, res) => {
+  const index = folderIndex();
+  const rows = index.atRoot();
+  const assets = rows.map(shape);
+  const byFamily = {};
+  for (const a of assets) (byFamily[a.family] ??= []).push(a);
+  const subfolders = index.childrenOf(null).map((f) => decorate(f, index));
+  res.json({
+    _id: 'root',
+    name: 'Library',
+    subfolders,
+    subfolderCount: subfolders.length,
+    assets,
+    assetsByFamily: byFamily,
+    assetCount: assets.length,
+    totalBytes: rows.reduce((n, { asset }) => n + (asset.drive?.sizeBytes ?? 0), 0),
+    driveWebViewLink: storage.libraryUrl(),
+  });
+});
+
 foldersRouter.get('/:id', (req, res) => {
   const folder = db.folders.find((f) => f._id === req.params.id && !f.deletedAt);
   if (!folder) return problem(res, 404, 'Not Found', 'No folder with that id.');
@@ -245,6 +282,7 @@ foldersRouter.post('/', requires('asset:upload'), async (req, res) => {
     tags: check.value.tags || [],
     parentId,
     driveFolderId: driveFolder.fileId,
+    driveParentId: parent?.driveFolderId || ROOTS.assets,
     driveWebViewLink: driveFolder.webViewLink ?? null,
     songId: check.value.songId || null,
     artistId: check.value.artistId || null,
@@ -336,6 +374,10 @@ foldersRouter.patch('/:id', requires('asset:edit'), async (req, res) => {
 
   for (const field of ['name', 'description', 'tags', 'songId', 'artistId', 'parentId']) {
     if (field in (req.body || {})) folder[field] = check.value[field] ?? null;
+  }
+  if (movedInDrive === true) {
+    const nextParent = folder.parentId ? db.folders.find((f) => f._id === folder.parentId) : null;
+    folder.driveParentId = nextParent?.driveFolderId || ROOTS.assets;
   }
   folder.updatedAt = new Date().toISOString();
   // Editing a folder's details is the review a folder adopted from Drive was
@@ -450,6 +492,17 @@ foldersRouter.delete('/:id', requires('asset:delete'), async (req, res) => {
   const trashedInDrive = folder.driveFolderId
     ? await storage.trashFolder(folder.driveFolderId).then(() => true).catch(() => false)
     : false;
+
+  // The folder is still standing in Drive, so it stays on the lists here: Drive
+  // is the library, and the next sync would only put it back.
+  if (folder.driveFolderId && !trashedInDrive) {
+    persist();
+    return problem(
+      res, 502, 'Bad Gateway',
+      `Google Drive would not put “${folder.name}” in the bin, so it is still listed. ${released.length ? `The ${released.length === 1 ? 'file' : `${released.length} files`} inside ${released.length === 1 ? 'was' : 'were'} moved to the library root.` : ''}`.trim(),
+      { filesReleased: released.length, filesRelocatedInDrive: relocated },
+    );
+  }
 
   folder.deletedAt = new Date().toISOString();
   // Lets the Drive sync tell "restored from the Drive bin" from "the trash call
