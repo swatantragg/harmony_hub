@@ -50,7 +50,7 @@ function ScanResultDialog({ report, onClose }: { report: DuplicateReport; onClos
         </div>
       </div>
       <div className="t-small" style={{ marginTop: 12 }}>
-        The comparison runs against checksums Google computed when each file was uploaded, so it
+        The comparison runs against checksums Google computed when each file arrived in Drive, so it
         needs no Drive calls and can be re-run as often as you like.
       </div>
     </Modal>
@@ -165,7 +165,7 @@ export function Dedupe() {
                 already has.
               </b>{' '}
               {pluralise(certain.length, 'group')} of byte-identical copies, confirmed by the
-              checksum Google itself computed on upload.
+              checksum Google itself computed when the file arrived.
               {data.totals.crossFolderGroups > 0 && (
                 <> {pluralise(data.totals.crossFolderGroups, 'group spans', 'groups span')} more than one folder.</>
               )}
@@ -223,7 +223,7 @@ export function Dedupe() {
         <EmptyState
           icon={<CheckCircle2 size={26} />}
           title="Nothing is duplicated"
-          body="Every file in the library is distinct. Upload a copy of something and it will show up here immediately — the check runs on Google's own checksums, so it does not need to read a single byte."
+          body="Every file in the library is distinct. Put a copy of something in Google Drive and it shows up here once the sync has picked it up — the check runs on Google's own checksums, so it does not need to read a single byte."
         />
       ) : (
         <div className="stack-4">
@@ -383,7 +383,7 @@ function MemberRow({ member, isKeeper, onOpen }: { member: DuplicateMember; isKe
             {bytes(member.sizeBytes)}
             {member.durationSec != null && <> · {Math.round(member.durationSec)}s</>}
             {member.dimensions && <> · {member.dimensions}</>}
-            {' · '}uploaded {relative(member.createdAt)} by {member.uploadedByName}
+            {' · '}added {relative(member.createdAt)}{member.origin === 'DRIVE' ? ' in Google Drive' : ` by ${member.uploadedByName}`}
           </div>
         </div>
         {member.webViewLink && (

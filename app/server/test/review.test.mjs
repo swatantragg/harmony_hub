@@ -122,7 +122,8 @@ describe('the New badge on things added straight to Drive', () => {
   test('the dashboard counts files and folders separately from missing bytes', async () => {
     const res = await admin.send('/api/dashboard');
     assert.equal(res.status, 200);
-    assert.deepEqual(res.body.counts.fromDrive, { files: 3, folders: 1 });
+    const { files, folders, newFiles, newFolders } = res.body.counts.fromDrive;
+    assert.deepEqual({ files, folders, newFiles, newFolders }, { files: 3, folders: 1, newFiles: 3, newFolders: 1 });
   });
 
   test('saying a file is fine as it is takes the badge off', async () => {
@@ -160,7 +161,8 @@ describe('the New badge on things added straight to Drive', () => {
 
     const left = await admin.send('/api/search?review=pending');
     assert.equal(left.body.total, 0);
-    assert.deepEqual((await admin.send('/api/dashboard')).body.counts.fromDrive, { files: 0, folders: 0 });
+    const { files, folders } = (await admin.send('/api/dashboard')).body.counts.fromDrive;
+    assert.deepEqual({ files, folders }, { files: 0, folders: 0 });
   });
 });
 

@@ -20,7 +20,8 @@ import { seed } from './seed.js';
 import { ensureAccounts } from './services/accounts.js';
 import * as storage from './services/storage.js';
 import { runReconciliation } from './services/reconcile.js';
-import { freshen, startAutoSync, syncState } from './services/sync.js';
+import { freshen, primeSyncState, setHistoryRecorder, startAutoSync, syncState } from './services/sync.js';
+import { recordRun } from './services/sync-history.js';
 
 import {
   authenticate, clientAddress, identifyForRateLimit, problem, requires,
@@ -38,7 +39,7 @@ import { assetsRouter } from './routes/assets.js';
 import { searchRouter } from './routes/search.js';
 import { artistsRouter, songsRouter, tagsRouter, typesRouter } from './routes/catalogue.js';
 import { foldersRouter } from './routes/folders.js';
-import { uploadsRouter } from './routes/uploads.js';
+import { reviewRouter } from './routes/review.js';
 import { sharesRouter, publicShareRouter } from './routes/shares.js';
 import { adminRouter, notificationsRouter } from './routes/admin.js';
 import { dashboardRouter } from './routes/dashboard.js';
@@ -279,7 +280,7 @@ app.use('/api/auth/google', rateLimit({
 // Deliberately not on /api/assets: downloads and previews live there and must
 // never wait on Drive. Every screen that *lists* the library is covered.
 app.use(
-  ['/api/dashboard', '/api/folders', '/api/search', '/api/songs', '/api/artists'],
+  ['/api/dashboard', '/api/folders', '/api/search', '/api/songs', '/api/artists', '/api/review'],
   freshen,
 );
 
@@ -289,11 +290,10 @@ app.use('/api/dashboard', dashboardRouter);
 app.use('/api/artists', artistsRouter);
 app.use('/api/songs', songsRouter);
 app.use('/api/assets/:id/download', limiter(env.RATE_LIMIT_HEAVY_MAX));
-app.use('/api/assets/:id/replace', limiter(env.RATE_LIMIT_HEAVY_MAX));
 app.use('/api/assets/:id/purge', limiter(env.RATE_LIMIT_HEAVY_MAX));
 app.use('/api/assets/:id/restore', limiter(env.RATE_LIMIT_HEAVY_MAX));
 app.use('/api/assets', assetsRouter);
-app.use('/api/uploads', uploadsRouter);
+app.use('/api/review', reviewRouter);
 app.use('/api/search', searchRouter);
 app.use('/api/tags', tagsRouter);
 app.use('/api/asset-types', typesRouter);
@@ -401,7 +401,7 @@ async function main() {
     console.error('\n  ⚠  Google Drive is not reachable — starting in a degraded state.\n');
     console.error(`    ${boot.error.message}\n`);
     console.error('  The catalogue, search, sharing records and admin screens all work.');
-    console.error('  Uploads, downloads and previews will not, until Drive answers again.\n');
+    console.error('  Sync, downloads and previews will not, until Drive answers again.\n');
     console.error('  Run `npm run drive:check` from app/ for a step-by-step diagnosis,');
     console.error('  or `npm run drive:auth` to mint a fresh refresh token.\n');
   }
@@ -481,6 +481,10 @@ async function main() {
     : null;
   if (job) console.log(`  Reconciliation scheduled: ${RECONCILE_CRON}`);
 
+  // Every run that changed something, or that somebody asked for, is kept with
+  // the files it touched — the history behind "Last synced" in the top bar.
+  setHistoryRecorder(recordRun);
+  primeSyncState().catch(() => null);
   const stopAutoSync = startAutoSync();
   const sync = syncState();
   console.log(sync.enabled
@@ -493,7 +497,7 @@ async function main() {
       category: 'storage',
       level: 'ok',
       title: 'Google Drive is reachable again',
-      body: 'Uploads, downloads and previews have resumed.',
+      body: 'Sync, downloads and previews have resumed.',
       link: '/admin/storage',
     }),
   });

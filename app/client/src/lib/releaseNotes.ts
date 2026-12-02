@@ -17,6 +17,23 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: 'SK-V6.1.0',
+    date: '2026-12-02',
+    headline: 'Files are added in Google Drive now, and the library keeps up with every change made there.',
+    highlights: [
+      'Uploading from the app is gone. Put files and folders in Google Drive — the website, the desktop app or a phone — and they appear here within a couple of minutes, in the same folders. “Add in Drive” at the top opens it.',
+      'Fixed: folders and files rearranged in Google Drive were not followed. A folder moved into a newly made folder stayed where it was, a folder brought in from elsewhere arrived empty, and a file moved into a folder the library had not seen yet was never moved at all. All of these now land where Drive has them on the next pass.',
+      'Folders binned, deleted or moved out of the library in Drive leave the folder lists, and their files are marked; put them back in Drive and they return by themselves, tags and all. A file or folder deleted here and restored from the Drive bin comes back too.',
+      'New Review page. Everything added in Drive, and everything renamed, moved or replaced there since somebody tagged it, waits there with what changed — check its type, song and tags, or mark it right as it is. A reminder appears on every screen while things are waiting, and everybody is notified.',
+      'A file can now be put on a song from Edit details, so files from Drive show on their release and search finds them by song and artist.',
+      'Changes are saved before the sync moves on, so a restart mid-sync no longer loses them, and the whole Drive is re-checked every six hours instead of once a day.',
+      'Fixed: the sync button at the top did not seem to do anything. It ran a quick check and said nothing unless something had changed, kept quiet when it failed, and could be greyed out by a sync running in the background. Every sync button now shares one run.',
+      'Pressing sync — at the top, on Storage health or on Review — shows a popup in the bottom-right corner that stays until the sync is finished: what it is doing, how many folders and files it has read, and for how long; then what changed, or that nothing had.',
+      'The top bar says when the library last synced. Click it for the sync history: every sync that brought something in, and every one somebody asked for, with the files and folders it added, renamed, moved or removed.',
+      'Sharing, renaming, moving, search, duplicates and storage health work exactly as before.',
+    ],
+  },
+  {
     version: 'SK-V6.0.1',
     date: '2026-10-27',
     headline: 'Opening Duplicates no longer makes the whole app unavailable.',

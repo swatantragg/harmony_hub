@@ -4,7 +4,8 @@ import { createPortal } from 'react-dom';
 import {
   X, Check, Copy, Info, AlertTriangle, CircleCheck, CircleAlert, Sun, Moon, Monitor, Eye, EyeOff,
 } from 'lucide-react';
-import type { Availability, Family } from '../lib/types';
+import type { Availability, DriveChange, Family, ReviewReason } from '../lib/types';
+import { reviewMeaning } from '../lib/review';
 import { STATUS_COPY } from '../lib/assetTypes';
 import { auth, stepUp } from '../lib/api';
 import { useTheme } from '../app/theme';
@@ -177,7 +178,11 @@ export function Drawer({ onClose, children }: { onClose: () => void; children: R
   );
 }
 
-type Toast = { id: number; kind: 'ok' | 'danger' | 'warn' | 'info'; title: string; body?: string };
+type Toast = {
+  id: number; kind: 'ok' | 'danger' | 'warn' | 'info'; title: string; body?: string;
+  /** One button inside the toast — "Review now" after a sync that found something. */
+  action?: { label: string; onClick: () => void };
+};
 type ToastApi = (t: Omit<Toast, 'id'>) => void;
 const ToastCtx = createContext<ToastApi>(() => {});
 export const useToast = () => useContext(ToastCtx);
@@ -186,7 +191,7 @@ export function ToastHost({ children }: { children: ReactNode }) {
   const push = useCallback<ToastApi>((t) => {
     const id = Date.now() + Math.random();
     setItems((prev) => [...prev, { ...t, id }]);
-    setTimeout(() => setItems((prev) => prev.filter((x) => x.id !== id)), t.kind === 'danger' ? 7000 : 4200);
+    setTimeout(() => setItems((prev) => prev.filter((x) => x.id !== id)), t.kind === 'danger' || t.action ? 9000 : 4200);
   }, []);
   const icons = { ok: CircleCheck, danger: CircleAlert, warn: AlertTriangle, info: Info };
   return (
@@ -201,6 +206,15 @@ export function ToastHost({ children }: { children: ReactNode }) {
               <div className="grow">
                 <div className="toast-title">{t.title}</div>
                 {t.body && <div className="toast-body">{t.body}</div>}
+                {t.action && (
+                  <button
+                    className="btn btn-secondary btn-sm"
+                    style={{ marginTop: 8 }}
+                    onClick={() => { t.action?.onClick(); setItems((p) => p.filter((x) => x.id !== t.id)); }}
+                  >
+                    {t.action.label}
+                  </button>
+                )}
               </div>
               <button className="btn btn-ghost btn-icon" onClick={() => setItems((p) => p.filter((x) => x.id !== t.id))} aria-label="Dismiss">
                 <X size={14} />
@@ -266,19 +280,27 @@ export const TagChip = ({ name }: { name: string }) => (
 );
 
 /**
- * Put straight into Google Drive — from the Drive website, the desktop app or
- * a phone — and picked up by the sync, so nobody has chosen its type or tags
- * yet. Stays until somebody edits its details or marks it reviewed.
+ * Added in Google Drive — the website, the desktop app or a phone — and picked
+ * up by the sync, so nobody has chosen its type or tags yet ("New"); or renamed,
+ * moved or replaced there since somebody last tagged it ("Changed"). Stays until
+ * somebody edits its details or marks it reviewed.
  */
-export function NewFromDriveBadge({ long = false }: { long?: boolean }) {
-  const meaning = 'Added straight to Google Drive, not uploaded here. Its type was guessed and it has no real tags yet — review it and tag it.';
+export function ReviewBadge({
+  reason = 'NEW', changes, long = false,
+}: { reason?: ReviewReason; changes?: DriveChange[]; long?: boolean }) {
+  const changed = reason === 'CHANGED';
   return (
-    <span className="new-badge" title={meaning}>
-      New{long ? ' · from Drive' : <span className="sr-only"> from Google Drive</span>}
+    <span className={`new-badge${changed ? ' changed' : ''}`} title={reviewMeaning(reason, changes)}>
+      {changed ? 'Changed' : 'New'}
+      {long ? (changed ? ' · in Drive' : ' · from Drive') : <span className="sr-only">{changed ? ' in Google Drive' : ' from Google Drive'}</span>}
       <span className="sr-only">, needs review</span>
     </span>
   );
 }
+
+/** Kept for the screens that only ever show new rows. */
+export const NewFromDriveBadge = ({ long = false }: { long?: boolean }) => <ReviewBadge reason="NEW" long={long} />;
+
 export function FamilyArt({ family, seed, children }: { family: Family; seed: string; children?: ReactNode }) {
   const bars = useMemo(() => {
     let h = 0;

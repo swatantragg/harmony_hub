@@ -5,10 +5,9 @@ import { context, shape, validateName } from '../services/assets.js';
 import { markReviewed } from '../services/review.js';
 import { alert, record, notify } from '../services/audit.js';
 import * as storage from '../services/storage.js';
-import { APP_ORIGIN, CHUNK_SIZE, ROOTS, TRASH_DAYS, TTL, VERIFY_BATCH_MAX } from '../config.js';
+import { APP_ORIGIN, ROOTS, TRASH_DAYS, TTL, VERIFY_BATCH_MAX } from '../config.js';
 import { VERSION_LABELS, carriesLanguage } from '../catalogue.js';
 import { allTypes, resolveFamily } from '../services/vocabulary.js';
-import { properties } from '../storage/drive.js';
 import { uuid } from '../util/crypto.js';
 import { LIMITS, fields, list, str } from '../util/validate.js';
 import { isLiveShare, neverExpires } from '../util/shares.js';
@@ -52,7 +51,7 @@ assetsRouter.post('/verify-batch', async (req, res) => {
   res.json({ checkedAt: new Date().toISOString(), summary, results });
 });
 
-// "Looks right as it is" for files adopted from Drive — takes the New badge off
+// "Looks right as it is" for files new from Drive or changed there — takes the badge off
 // without making anybody open and re-save each one. Editing a file's details
 // clears it too; see PATCH /:id.
 assetsRouter.post('/review', requires('asset:edit'), (req, res) => {
@@ -73,8 +72,8 @@ assetsRouter.post('/review', requires('asset:edit'), (req, res) => {
       action: 'ASSET_REVIEW', entity: 'asset',
       entityId: reviewed.length === 1 ? reviewed[0].assetId : 'batch',
       label: reviewed.length === 1
-        ? `Reviewed ${reviewed[0].displayName}, added straight to Google Drive`
-        : `Reviewed ${reviewed.length} files added straight to Google Drive`,
+        ? `Reviewed ${reviewed[0].displayName} from Google Drive`
+        : `Reviewed ${reviewed.length} files from Google Drive`,
       after: { assetIds: reviewed.map((a) => a.assetId) },
     });
   }
@@ -241,67 +240,6 @@ assetsRouter.post('/:id/move', requires('asset:edit'), async (req, res) => {
   res.json({ ...shape({ ...ctx, folder }), moved: true });
 });
 
-assetsRouter.post('/:id/replace', requires('asset:edit'), async (req, res) => {
-  const ctx = context(req.params.id);
-  if (!ctx) return notFound(res);
-  const { sizeBytes, contentType } = req.body || {};
-
-  try {
-    const session = await storage.beginUpload({
-      fileId: ctx.asset.drive.fileId,
-      name: ctx.asset.displayName,
-      mimeType: contentType || ctx.asset.mimeType,
-      sizeBytes: Number(sizeBytes || 0),
-      appProperties: properties({ replacedBy: req.user.sub, replacedAt: new Date().toISOString() }),
-      origin: APP_ORIGIN,
-    });
-    await storage.registerUploadSession(session.sessionUri, {
-      userId: req.user.sub, assetId: ctx.asset.assetId, fileId: ctx.asset.drive.fileId,
-      sizeBytes: Number(sizeBytes || 0),
-    });
-    res.json({
-      uploadUrl: session.sessionUri,
-      fileId: ctx.asset.drive.fileId,
-      chunkSize: CHUNK_SIZE,
-      previousRevisionId: ctx.asset.drive.revisionId,
-    });
-  } catch (err) {
-    if (storage.isQuotaExceeded(err)) return problem(res, 507, 'Insufficient Storage', err.message);
-    return problem(res, 502, 'Bad Gateway', `Google Drive would not open a replacement upload: ${err.message}`);
-  }
-});
-
-assetsRouter.post('/:id/replace/complete', requires('asset:edit'), async (req, res) => {
-  const ctx = context(req.params.id);
-  if (!ctx) return notFound(res);
-  const previous = ctx.asset.drive.revisionId;
-
-  const drive = await storage.finishUpload(ctx.asset.drive.fileId).catch(() => null);
-  if (!drive) return problem(res, 409, 'Conflict', 'Google Drive could not confirm the replacement.');
-
-  ctx.asset.drive = { ...ctx.asset.drive, ...drive };
-  ctx.asset.mimeType = drive.mimeType;
-  ctx.asset.durationSec = drive.durationSec ?? ctx.asset.durationSec;
-  ctx.asset.dimensions = drive.dimensions ?? ctx.asset.dimensions;
-  ctx.asset.updatedAt = new Date().toISOString();
-  const now = ctx.asset.updatedAt;
-  ctx.asset.availability = {
-    status: 'AVAILABLE', lastCheckedAt: now, lastVerifiedAt: now, checkMethod: 'FILES_GET', detail: null,
-  };
-  persist();
-
-  if (previous) await storage.pinRevision(ctx.asset.drive.fileId, previous).catch(() => null);
-
-  record(req, {
-    action: 'ASSET_REPLACE', entity: 'asset', entityId: ctx.asset.assetId,
-    label: `Replaced the contents of ${ctx.asset.displayName}`,
-    before: { revisionId: previous, sizeBytes: ctx.asset.lastHead?.sizeBytes ?? null },
-    after: { revisionId: drive.revisionId, sizeBytes: drive.sizeBytes },
-    meta: { previousRevisionPinned: Boolean(previous) },
-  });
-  res.json(shape(ctx));
-});
-
 assetsRouter.get('/:id/revisions', async (req, res) => {
   const ctx = context(req.params.id);
   if (!ctx) return notFound(res);
@@ -389,11 +327,23 @@ assetsRouter.patch('/:id', requires('asset:edit'), async (req, res) => {
     version: (v) => str(v, { max: 40, field: 'version' }),
     tags: (v) => list(v, { max: LIMITS.tags, itemMax: LIMITS.tag, field: 'tags' }),
     language: (v) => str(v, { max: 60, field: 'language', allowEmpty: true }),
+    songId: (v) => str(v, { max: 80, field: 'songId', allowEmpty: true }),
   });
   if (!check.ok) return problem(res, 422, 'Unprocessable Entity', check.problem);
 
   if (check.value.type != null && !allTypes().some((t) => t.type === check.value.type)) {
     return problem(res, 422, 'Unprocessable Entity', 'That is not an asset type in this library.');
+  }
+
+  // Which release a file belongs to. Files arrive from Google Drive with none —
+  // nothing in Drive says which song a file was made for — so this is where it
+  // gets one, and with it the song title and artist that search matches on.
+  let toSong;
+  if ('songId' in (req.body || {})) {
+    const wanted = check.value.songId || null;
+    toSong = wanted ? db.songs.find((s) => s._id === wanted && !s.deletedAt) : null;
+    if (wanted && !toSong) return problem(res, 404, 'Not Found', 'No song with that id.');
+    if ((toSong?._id ?? null) === (ctx.song?._id ?? null)) toSong = undefined;
   }
 
   const before = {};
@@ -414,9 +364,21 @@ assetsRouter.patch('/:id', requires('asset:edit'), async (req, res) => {
     ctx.asset.language = '';
     after.language = '';
   }
+  if (toSong !== undefined) {
+    before.songId = ctx.song?._id ?? null;
+    after.songId = toSong?._id ?? null;
+    const at = ctx.list.indexOf(ctx.asset);
+    if (at >= 0) ctx.list.splice(at, 1);
+    const target = toSong ? toSong.assets : db.unfiled;
+    target.push(ctx.asset);
+    ctx.list = target;
+    ctx.song = toSong;
+    ctx.artist = toSong ? db.artists.find((a) => a._id === toSong.artistId) ?? null : null;
+    if (toSong) toSong.updatedAt = new Date().toISOString();
+  }
   ctx.asset.updatedAt = new Date().toISOString();
   // Somebody has now chosen this file's details, which is the review a file
-  // adopted from Drive was waiting for.
+  // adopted from Drive — or changed there — was waiting for.
   const reviewed = markReviewed(ctx.asset, req.user.sub, ctx.asset.updatedAt);
   persist();
 

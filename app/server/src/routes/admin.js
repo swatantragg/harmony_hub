@@ -4,7 +4,8 @@ import { db, persist, flushNow, allAssets } from '../db.js';
 import { authenticate, requires, requireStepUp, problem } from '../middleware/auth.js';
 import { runReconciliation, latestRun, healthSummary } from '../services/reconcile.js';
 import { importDrive } from '../services/import-drive.js';
-import { syncDrive, syncState } from '../services/sync.js';
+import { primeSyncState, syncDrive, syncState } from '../services/sync.js';
+import { getRun, listRuns } from '../services/sync-history.js';
 import { alert, record, notify, visibleTo } from '../services/audit.js';
 import { context, shape } from '../services/assets.js';
 import { arrivedFromDrive } from '../services/review.js';
@@ -178,18 +179,60 @@ adminRouter.post('/storage/import', requires('admin:storage'), async (req, res) 
 // The library reads MongoDB, so it only ever shows what has been catalogued.
 // This pulls anything added to Drive from outside the app into the catalogue —
 // the same pass the timer runs, exposed so a person can ask for it now.
+//
+// `wait: false` starts the run (or joins the one already going) and answers at
+// once with its id; the screen then polls GET /storage/sync for progress until
+// `lastFinishedRunId` reaches it. A full walk of a big Drive takes longer than
+// the server lets one request live, and a request that died at that limit was
+// a sync button that silently did nothing.
 adminRouter.post('/storage/sync', requires('admin:storage'), async (req, res) => {
-  const summary = await syncDrive({
+  const job = syncDrive({
     userId: req.user.sub,
     trigger: 'manual',
     mode: req.body?.full === true ? 'full' : 'auto',
   });
-  if (summary.changed > 0) await flushNow();
-  res.json({ ...summary, state: syncState() });
+  const runId = job.runId ?? null;
+
+  if (req.body?.wait === false) {
+    job.catch(() => null);
+    return res.status(202).json({ runId, state: syncState() });
+  }
+
+  try {
+    const summary = await job;
+    if (summary.changed > 0) await flushNow();
+    res.json({ ...summary, runId, state: syncState() });
+  } catch (err) {
+    // An async throw here used to leave the request hanging until the browser
+    // gave up — the button just spun.
+    problem(res, 502, 'Bad Gateway', `The sync with Google Drive failed: ${err.message}`, { runId, state: syncState() });
+  }
 });
 
-adminRouter.get('/storage/sync', requires('admin:storage'), (_req, res) => {
+adminRouter.get('/storage/sync', requires('admin:storage'), async (_req, res) => {
+  await primeSyncState();
   res.json(syncState());
+});
+
+// What each sync did, file by file — behind "Last synced …".
+adminRouter.get('/storage/sync/history', requires('admin:storage'), async (req, res) => {
+  const limit = Number.parseInt(req.query.limit, 10) || 20;
+  const before = typeof req.query.before === 'string' && req.query.before ? req.query.before : null;
+  try {
+    res.json({ data: await listRuns({ limit, before }) });
+  } catch (err) {
+    problem(res, 503, 'Service Unavailable', `The sync history could not be read: ${err.message}`);
+  }
+});
+
+adminRouter.get('/storage/sync/history/:id', requires('admin:storage'), async (req, res) => {
+  try {
+    const run = await getRun(req.params.id);
+    if (!run) return problem(res, 404, 'Not Found', 'No sync with that id is in the history.');
+    res.json(run);
+  } catch (err) {
+    problem(res, 503, 'Service Unavailable', `The sync history could not be read: ${err.message}`);
+  }
 });
 
 // Folders the automated test suite left in the live Drive before its server
@@ -354,7 +397,7 @@ adminRouter.post('/storage/findings/:findingId/resolve', requires('admin:storage
         ctx.asset.availability = {
           status: 'MISSING', lastCheckedAt: new Date().toISOString(),
           lastVerifiedAt: ctx.asset.availability?.lastVerifiedAt ?? null,
-          checkMethod: 'FILES_GET', detail: 'Marked permanently lost by an administrator. Re-upload required.',
+          checkMethod: 'FILES_GET', detail: 'Marked permanently lost by an administrator. Put the file back in Google Drive to replace it.',
         };
         ctx.asset.permanentlyLost = true;
         return complete('Asset flagged as permanently lost.');

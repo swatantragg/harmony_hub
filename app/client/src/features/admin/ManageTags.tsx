@@ -347,7 +347,7 @@ export function ManageTags() {
           body={
             usedOnly && totals.unused > 0
               ? `${totals.unused} tags exist but are not on any file. Untick “In use only” to see them.`
-              : 'Tags are added when a file is uploaded or edited.'
+              : 'Tags are added when a file from Google Drive is reviewed or edited.'
           }
         />
       ) : (

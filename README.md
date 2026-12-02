@@ -44,7 +44,7 @@ from the Workspace pool, and everyone sees the same folder tree.
 
 | # | Capability | How it is delivered |
 |---|---|---|
-| 1 | **Store** | Browser-direct upload to a Drive **resumable session URI** — the bytes go straight to Google and never touch the API. A dropped connection resumes from Google's own byte count in one round trip |
+| 1 | **Store** | Files are added in **Google Drive itself** — the website, the desktop client, a phone. A mirror reads Drive's changes feed every two minutes and adopts what arrived, follows renames, moves, the bin and deletions, and puts everything new or changed on a **Review** list so somebody checks its type and tags |
 | 2 | **Retrieve** | A short-lived signed ticket redeemed at `/api/files/:token`, streamed with `Range` forwarded so audio and video seek; [the reasoning is written out in full](app/server/src/services/signing.js) |
 | 3 | **Rename** | One metadata `PATCH`. Drive addresses a file by an immutable id and treats its name as ordinary metadata, so the catalogue and the file are renamed together, no bytes move, and every share link keeps resolving |
 | 4 | **Verify availability** | Live `files.get` on demand, plus a nightly recursive walk reporting every way the catalogue and the Drive have drifted apart |
@@ -57,7 +57,7 @@ hand, so reconciliation has to tell "somebody dragged this into another folder" 
 
 - **Real folders.** The library is laid out in the Drive exactly as it appears in the app,
   nesting included, so it stays legible to somebody who never signs in here.
-- **Space remaining.** One request, and the number that decides whether anybody can upload
+- **Space remaining.** One request, and the number that decides whether anybody can add files
   tomorrow — so it is on the home screen, segmented by what is actually consuming it.
 - **[De-duplication](app/README.md#4-de-duplication).** Google computes a sha256 for every
   file on arrival, which makes exact duplicate detection free and certain. Four tiers, from

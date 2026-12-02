@@ -2,13 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Folder as FolderIcon, FolderPlus, ArrowLeft, UploadCloud, AlertTriangle, FolderInput,
+  Folder as FolderIcon, FolderPlus, ArrowLeft, AlertTriangle, FolderInput,
   Pencil, Trash2, Info, Search, Music2, Film, Image as ImageIcon, FileText, Share2, ExternalLink,
   Inbox, Loader2, X, Files, FolderTree, Tag as TagIcon,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import {
-  ConfirmDialog, EmptyState, Modal, NewFromDriveBadge, RowSkeletons, Skeleton, TagChip, useDebounced, useToast,
+  ConfirmDialog, EmptyState, Modal, ReviewBadge, RowSkeletons, Skeleton, TagChip, useDebounced, useToast,
 } from '../../components/ui';
 import { RowMenu } from '../../components/RowMenu';
 import { Select, pairs } from '../../components/Select';
@@ -19,9 +19,10 @@ import { AssetDrawer } from '../assets/AssetDrawer';
 import { NewFolderDialog } from './FolderPicker';
 import { MoveDialog } from './MoveDialog';
 import { ShareDialog } from '../shares/ShareDialog';
-import { TagPicker } from '../upload/TagPicker';
+import { TagPicker } from '../tagging/TagPicker';
 import { bytes, date, pluralise, relative } from '../../lib/format';
 import { isSameTag } from '../../lib/vocabulary';
+import { describeChanges } from '../../lib/review';
 import { useSession } from '../../app/session';
 import type { Folder, Family } from '../../lib/types';
 
@@ -165,15 +166,15 @@ function FolderRow({ folder, onOpen }: { folder: Folder; onOpen: () => void }) {
         <span className="row-main">
           <span className="name-line">
             <span className="row-title">{folder.name}</span>
-            {folder.awaitingReview && <NewFromDriveBadge />}
+            {folder.awaitingReview && <ReviewBadge reason={folder.reviewReason} changes={folder.driveChanges} />}
           </span>
           {folder.parentName && <span className="row-sub">in {folder.parentName}</span>}
           {folder.description && <span className="row-sub">{folder.description}</span>}
           {(folder.tags.length > 0 || folder.needsAttention > 0 || folder.subfolderCount > 0 || (folder.newFileCount ?? 0) > 0) && (
             <span className="wrap-gap" style={{ marginTop: 5 }}>
               {(folder.newFileCount ?? 0) > 0 && (
-                <span className="tag new-tag" title="Files put straight into Google Drive that nobody has reviewed yet">
-                  {pluralise(folder.newFileCount ?? 0, 'new file')} from Drive
+                <span className="tag new-tag" title="Files added or changed in Google Drive that nobody has reviewed yet">
+                  {pluralise(folder.newFileCount ?? 0, 'file')} to review
                 </span>
               )}
               {folder.needsAttention > 0 && (
@@ -200,7 +201,7 @@ function FolderRow({ folder, onOpen }: { folder: Folder; onOpen: () => void }) {
 }
 
 /**
- * "New" beside the Folders heading. Lit while folders added straight to Google
+ * "To review" beside the Folders heading. Lit while folders added or changed in Google
  * Drive are waiting for somebody to review and tag them, grey when none are —
  * and it says which, on hover or on a tap. Lit, it opens the one new folder, or
  * lists them when there are several.
@@ -223,12 +224,12 @@ function NewFromDriveButton({ listing, onList }: { listing: boolean; onList: (on
   }, [tipOpen]);
 
   const tip = listing
-    ? `Showing only the ${pluralise(count, 'folder')} added straight to Google Drive. Click to show every folder again.`
+    ? `Showing only the ${pluralise(count, 'folder')} added or changed in Google Drive. Click to show every folder again.`
     : count === 0
-      ? 'Nothing new from Google Drive. When somebody adds a folder straight to Drive — not through Upload here — this lights up until that folder has been reviewed and tagged.'
+      ? 'Nothing to review from Google Drive. When somebody adds, renames or moves a folder in Drive, this lights up until that folder has been reviewed and tagged.'
       : count === 1
-        ? '1 folder was added straight to Google Drive and nobody has reviewed it yet. Click to open it.'
-        : `${count} folders were added straight to Google Drive and nobody has reviewed them yet. Click to list them.`;
+        ? '1 folder was added or changed in Google Drive and nobody has reviewed it yet. Click to open it.'
+        : `${count} folders were added or changed in Google Drive and nobody has reviewed them yet. Click to list them.`;
 
   const onClick = () => {
     if (listing) { onList(false); return; }
@@ -249,7 +250,7 @@ function NewFromDriveButton({ listing, onList }: { listing: boolean; onList: (on
         onClick={onClick}
         onBlur={() => setTipOpen(false)}
       >
-        New
+        To review
         {count > 0 && <span className="new-pill-count">{count}</span>}
         {listing && <X size={12} aria-hidden />}
       </button>
@@ -334,7 +335,7 @@ export function FolderList() {
         <div className="note">
           <Inbox size={15} />
           <div className="grow">
-            <b>Only folders added straight to Google Drive</b> that nobody has reviewed yet, at every
+            <b>Only folders added or changed in Google Drive</b> that nobody has reviewed yet, at every
             level. Open one to tag it — and its files, in one go.
           </div>
           <button className="btn btn-ghost btn-sm" onClick={() => setPending(false)}>Show every folder</button>
@@ -351,8 +352,8 @@ export function FolderList() {
             q
               ? 'Folders can be searched by name, description or tag. Try a shorter term.'
               : pendingOnly
-                ? 'Every folder added straight to Google Drive has been reviewed.'
-                : 'Group related files into a folder — or drop an entire folder on the upload screen and one will be made for you.'
+                ? 'Every folder added or changed in Google Drive has been reviewed.'
+                : 'Folders come from Google Drive. Make one there — or here — and whatever is put in it in Drive shows up inside it within a couple of minutes.'
           }
           action={can('asset:upload') ? <button className="btn btn-primary" onClick={() => setCreating(true)}>Create a folder</button> : undefined}
         />
@@ -452,7 +453,7 @@ export function FolderDetail() {
             <div className="row-tight" style={{ marginBottom: 7 }}>
               <FolderIcon size={15} color="var(--info)" />
               <span className="eyebrow">Folder</span>
-              {data.awaitingReview && <NewFromDriveBadge long />}
+              {data.awaitingReview && <ReviewBadge reason={data.reviewReason} changes={data.driveChanges} long />}
               {data.songTitle && (
                 <span className="t-small">· <Link to={`/songs/${data.songId}`}>{data.songTitle}</Link></span>
               )}
@@ -493,33 +494,55 @@ export function FolderDetail() {
           </div>
 
           <div className="row-tight" style={{ flexWrap: 'wrap' }}>
-            {can('asset:upload') && (
-              <Link className="btn btn-spark" to={`/upload?folderId=${data._id}`}>
-                <UploadCloud size={15} /> Add files here
-              </Link>
+            {data.driveWebViewLink && (
+              <a
+                className="btn btn-spark"
+                href={data.driveWebViewLink}
+                target="_blank"
+                rel="noreferrer"
+                title="Files are added in Google Drive. Whatever you put in this folder there shows up here within a couple of minutes."
+              >
+                <ExternalLink size={14} /> Add files in Drive
+              </a>
             )}
-            {can('asset:upload') && (
+            {can('asset:upload') && !data.goneFromDrive && (
               <button className="btn btn-secondary" onClick={openNewChild}>
                 <FolderPlus size={15} /> New folder inside
               </button>
-            )}
-            {data.driveWebViewLink && (
-              <a className="btn btn-secondary" href={data.driveWebViewLink} target="_blank" rel="noreferrer">
-                <ExternalLink size={14} /> Open in Drive
-              </a>
             )}
             <RowMenu actions={actions} label={`Actions for ${data.name}`} />
           </div>
         </div>
       </div>
 
+      {data.goneFromDrive && (
+        <div className="note danger">
+          <AlertTriangle size={15} />
+          <div>
+            <b>
+              {data.driveState === 'TRASHED'
+                ? 'This folder is in the Google Drive bin.'
+                : data.driveState === 'OUTSIDE'
+                  ? 'This folder was moved out of the library in Google Drive.'
+                  : 'This folder was deleted from Google Drive.'}
+            </b>{' '}
+            It is off the folder lists, and its tags are kept.{' '}
+            {data.driveState === 'MISSING'
+              ? 'If it is restored in Drive it comes back here by itself.'
+              : data.driveState === 'TRASHED'
+                ? 'Restore it from the bin in Drive and it comes back here by itself, with everything in it.'
+                : 'Move it back into the library in Drive and it comes back here by itself, with everything in it.'}
+          </div>
+        </div>
+      )}
+
       <div className="note indigo">
         <Info size={15} />
         <div>
           <b>This is a real Google Drive folder.</b> Every file listed here sits inside it in the
-          Drive as well, so the two never disagree and anybody who opens drive.google.com finds
-          what they expect. Moving files in and out re-parents them in Drive — no bytes are copied,
-          which is why it is instant and completely safe.
+          Drive as well, so the two never disagree. Add files to it in Drive and they show up here
+          within a couple of minutes; move, rename or delete them there and the library follows.
+          Moving files from here re-parents them in Drive — no bytes are copied.
         </div>
       </div>
 
@@ -529,18 +552,22 @@ export function FolderDetail() {
           <div className="grow">
             <b>
               {data.awaitingReview
-                ? 'New — this folder was added straight to Google Drive.'
-                : `${pluralise(newFiles, 'file in here was', 'files in here were')} added straight to Google Drive.`}
+                ? data.reviewReason === 'CHANGED'
+                  ? `Changed in Google Drive: ${describeChanges(data.driveChanges).replace(/^./, (c) => c.toLowerCase())}.`
+                  : 'New — this folder was added in Google Drive.'
+                : `${pluralise(newFiles, 'file in here was', 'files in here were')} added or changed in Google Drive.`}
             </b>{' '}
             {data.awaitingReview && newFiles > 0 && `So ${newFiles === 1 ? 'was 1 file' : `were ${newFiles} files`} inside it. `}
             {data.awaitingReview && !newFiles
-              ? 'Nobody has reviewed it yet and it has no real tags. Tag it, or mark it reviewed if it is right as it is.'
-              : 'Nobody has reviewed them yet — types were guessed and there are no real tags. Open anything marked New to tag it, or mark them reviewed if they are right as they are.'}
+              ? data.reviewReason === 'CHANGED'
+                ? 'Check its tags still fit, or mark it reviewed if they do.'
+                : 'Nobody has reviewed it yet and it has no real tags. Tag it, or mark it reviewed if it is right as it is.'
+              : 'Nobody has reviewed them since — check their type and tags. Open anything marked New or Changed to tag it, or mark them reviewed if they are right as they are.'}
             {can('asset:edit') && (
               <div className="row-tight" style={{ marginTop: 10, flexWrap: 'wrap' }}>
                 {data.awaitingReview && (
                   <button className="btn btn-primary btn-sm" onClick={() => openEdit(newFiles > 0 ? 'files' : 'folder')}>
-                    <Pencil size={13} /> {newFiles > 0 ? 'Tag this folder and its files' : 'Tag this folder'}
+                    <Pencil size={13} /> {newFiles > 0 ? 'Tag this folder and its files' : data.reviewReason === 'CHANGED' ? 'Check its tags' : 'Tag this folder'}
                   </button>
                 )}
                 <button
@@ -550,7 +577,7 @@ export function FolderDetail() {
                 >
                   {review.isPending && <Loader2 size={13} />}
                   {data.awaitingReview && newFiles > 0
-                    ? `Mark the folder and its ${pluralise(newFiles, 'new file')} reviewed`
+                    ? `Mark the folder and its ${pluralise(newFiles, 'file')} reviewed`
                     : newFiles > 0 ? `Mark ${newFiles === 1 ? 'the file' : `all ${newFiles}`} reviewed` : 'Mark reviewed'}
                 </button>
               </div>
@@ -571,10 +598,12 @@ export function FolderDetail() {
 
       {tabs.length === 0 ? (
         <EmptyState
-          icon={<UploadCloud size={26} />}
+          icon={<FolderIcon size={26} />}
           title="This folder is empty"
-          body="Add files to it from here, make a folder inside it, or open any file and move it in from its details panel."
-          action={can('asset:upload') ? <Link className="btn btn-spark" to={`/upload?folderId=${data._id}`}>Add the first file</Link> : undefined}
+          body="Put files in this folder in Google Drive and they show up here within a couple of minutes. You can also open any file here and move it in from its details panel."
+          action={data.driveWebViewLink
+            ? <a className="btn btn-spark" href={data.driveWebViewLink} target="_blank" rel="noreferrer"><ExternalLink size={14} /> Open it in Google Drive</a>
+            : undefined}
         />
       ) : (
         <section className="stack-3">

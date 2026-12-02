@@ -48,6 +48,7 @@ const FIXTURES = {
     counts: {
       artists: 5, songs: 12, assets: 45, staleVerification: 3, activeShares: 2,
       openFindings: 2, folders: 6, unfiled: 4, duplicateGroups: 0, needsReview: 2,
+      fromDrive: { newFiles: 2, changedFiles: 1, newFolders: 1, changedFolders: 0, files: 3, folders: 1, total: 4 },
     },
     recent: [1, 2, 3, 4, 5].map(asset),
     trendingTags: [],
@@ -55,7 +56,7 @@ const FIXTURES = {
       { _id: 'artist_1', name: 'Ananya Bose', genre: 'Fusion', imageAssetId: null, songCount: 2, assetCount: 21, totalBytes: 1e8 },
       { _id: 'artist_2', name: 'Raju Singh', genre: 'Punjabi', imageAssetId: null, songCount: 3, assetCount: 30, totalBytes: 2e8 },
     ],
-    canUpload: true, canSeeStorage: true,
+    canReview: true, driveUrl: 'https://drive.google.com/drive/folders/root', canSeeStorage: true,
     activity: [{ _id: 'e1', userId: 'u1', userName: 'Tester', userRole: 'Admin', action: 'ASSET_UPLOAD', entity: 'asset', entityId: 'a1', label: 'track_1.wav', before: null, after: null, meta: null, ip: '', timestamp: new Date().toISOString() }],
   },
   '/search': {
@@ -121,6 +122,19 @@ const FIXTURES = {
       byFamily: { Audio: 9 }, byStatus: { AVAILABLE: 9 }, needsAttention: 0,
     }],
   },
+  '/review': {
+    counts: { newFiles: 1, changedFiles: 1, newFolders: 0, changedFolders: 0, files: 2, folders: 0, total: 2 },
+    files: {
+      total: 2, page: 1, limit: 25,
+      data: [
+        { ...asset(1), awaitingReview: true, reviewReason: 'NEW', origin: 'DRIVE' },
+        { ...asset(2), awaitingReview: true, reviewReason: 'CHANGED', driveChanges: [{ kind: 'RENAMED', from: 'old.wav', to: 'track_2.wav', at: new Date().toISOString() }] },
+      ],
+    },
+    folders: { total: 0, data: [] },
+    sync: { lastFinishedAt: new Date().toISOString(), running: false, driveReady: true },
+    driveUrl: 'https://drive.google.com/drive/folders/root',
+  },
   '/dedupe/scan': {
     scannedAt: new Date().toISOString(), durationMs: 6, level: 'all', assetsScanned: 116, groups: [],
     byKind: {}, totals: { groups: 0, files: 0, certainReclaimableBytes: 0, potentialReclaimableBytes: 0, crossFolderGroups: 0 },
@@ -170,6 +184,7 @@ try {
   const { FolderList } = await server.ssrLoadModule('/src/features/folders/Folders.tsx');
   const { Dedupe } = await server.ssrLoadModule('/src/features/dedupe/Dedupe.tsx');
   const { ArtistList } = await server.ssrLoadModule('/src/features/artists/Artists.tsx');
+  const { Review } = await server.ssrLoadModule('/src/features/review/Review.tsx');
   const { ToastHost } = await server.ssrLoadModule('/src/components/ui.tsx');
   const { useSession } = await server.ssrLoadModule('/src/app/session.ts');
 
@@ -188,7 +203,7 @@ try {
   const PAGES = [
     { name: 'Login', Page: Login, path: '/', at: '/' },
     { name: 'Help', Page: Help, path: '/', at: '/' },
-    { name: 'Home (browse)', Page: Dashboard, path: '/', at: '/' },
+    { name: 'Home (browse)', Page: Dashboard, path: '/', at: '/', expect: /Add files in Google Drive/ },
     { name: 'Home (searching, by category)', Page: Dashboard, path: '/', at: '/?q=dil+se', expect: /Songs & audio/ },
     { name: 'Home (searching, one list)', Page: Dashboard, path: '/', at: '/?q=dil+se&view=list', expect: /file/i },
     { name: 'Artist · everything', Page: ArtistDetail, path: '/artists/:id', at: '/artists/artist_1', expect: /Releases|Folders/ },
@@ -202,6 +217,7 @@ try {
     { name: 'Folders', Page: FolderList, path: '/', at: '/', expect: /Folders/ },
     { name: 'Duplicates', Page: Dedupe, path: '/', at: '/', expect: /Duplicates/ },
     { name: 'Artists', Page: ArtistList, path: '/', at: '/', expect: /Artists/ },
+    { name: 'Review', Page: Review, path: '/', at: '/', expect: /Renamed from “old\.wav” to “track_2\.wav”/ },
   ];
 
   for (const { name, Page, path, at, expect } of PAGES) {
@@ -227,3 +243,7 @@ try {
 } finally {
   await server.close();
 }
+// Pages that poll (the review list, the notification bell) leave React Query
+// timers behind, and those kept this process alive after its last check — the
+// script printed its verdict and then never exited.
+process.exit(process.exitCode ?? 0);

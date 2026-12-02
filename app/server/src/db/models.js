@@ -34,6 +34,9 @@ export const models = {
   otpChallenges: mongoose.model('OtpChallenge', schema(), 'otpChallenges'),
   uploadSessions: mongoose.model('UploadSession', schema(), 'uploadSessions'),
   rateLimits: mongoose.model('RateLimit', schema(), 'rateLimits'),
+  // What each Drive sync brought in or changed, file by file — the history
+  // behind "Last synced". Written once per run, read a page at a time.
+  syncRuns: mongoose.model('SyncRun', schema(), 'syncRuns'),
 };
 
 export async function ensureIndexes() {
@@ -114,6 +117,9 @@ export async function ensureIndexes() {
   await build(models.uploadSessions, { expiresAt: 1 }, { expireAfterSeconds: 0 });
 
   await build(models.rateLimits, { expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+  await build(models.syncRuns, { startedAt: -1 });
+  await build(models.syncRuns, { expiresAt: 1 }, { expireAfterSeconds: 0 });
 
   return created;
 }

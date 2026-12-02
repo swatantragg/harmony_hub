@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react';
 import { Link } from 'react-router';
 import {
   Search, ShieldCheck, Pencil, UploadCloud, Share2, History, Trash2,
-  Command, RotateCcw, Users, Globe, PenLine, UserCheck, Eye, Link2, Rows3, RefreshCw,
+  Command, RotateCcw, Users, Globe, PenLine, UserCheck, Eye, Link2, Rows3, RefreshCw, Inbox,
 } from 'lucide-react';
 import { AvailabilityBadge, Brandmark, useToast } from '../../components/ui';
 import { STATUS_COPY } from '../../lib/assetTypes';
@@ -39,8 +39,13 @@ const CONCEPTS = [
   },
   {
     icon: UploadCloud,
-    title: 'Uploads go straight to storage',
-    body: 'Files travel from your browser directly into storage without passing through the GCloud API. Big files are split into chunks that upload four at a time; if one chunk fails it retries by itself, and you can pause and resume without losing progress.',
+    title: 'Files are added in Google Drive, and the library follows',
+    body: 'Nothing is uploaded through GCloud. Put files and folders in Google Drive — the website, the desktop app or a phone — and they appear here within a couple of minutes, in the same folders. Rename, move, bin or delete them in Drive and the library follows that too; a file moved out of the library or deleted is marked, never silently dropped, and comes back with its tags if it returns. The sync button at the top checks Drive straight away.',
+  },
+  {
+    icon: Inbox,
+    title: 'Review keeps search accurate',
+    body: 'The sync can follow Drive, but it cannot know what a file is for. Everything new gets a guessed type and an “Imported” tag, and anything renamed, moved or replaced in Drive since somebody tagged it is marked Changed. Both wait under Review — choose the type, the song and the tags, or mark them right as they are. Search finds files by exactly those, so a minute here is what makes them findable later.',
   },
   {
     icon: History,
@@ -55,7 +60,7 @@ const CONCEPTS = [
   {
     icon: RefreshCw,
     title: 'The app updates itself, and says what changed',
-    body: 'When a new version is deployed, whatever you have open notices within a few minutes — installed app, browser tab or phone home screen alike — and offers a Reload button with the version number and what went into it. Nothing reloads underneath you: the moment is yours to pick, so an upload in progress is never interrupted. After the reload it tells you once what changed, and that is the end of it.',
+    body: 'When a new version is deployed, whatever you have open notices within a few minutes — installed app, browser tab or phone home screen alike — and offers a Reload button with the version number and what went into it. Nothing reloads underneath you: the moment is yours to pick, so whatever you are in the middle of is never interrupted. After the reload it tells you once what changed, and that is the end of it.',
   },
   {
     icon: Trash2,
@@ -131,7 +136,7 @@ const DELETE_LEVELS = [
 const SHORTCUTS: [string, string][] = [
   ['⌘K  /  Ctrl-K', 'Open the command bar — jump to any screen or file'],
   ['/', 'Same thing, one keystroke'],
-  ['U', 'Go to uploads'],
+  ['R', 'Go to Review'],
   ['?', 'Open this page'],
   ['Esc', 'Close whatever is open'],
 ];

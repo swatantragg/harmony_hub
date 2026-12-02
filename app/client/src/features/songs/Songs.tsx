@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
-  ArrowLeft, Disc3, UploadCloud, AlertTriangle, Trash2, Music2, Film, Image as ImageIcon, FileText,
+  ArrowLeft, Disc3, AlertTriangle, Trash2, Music2, Film, Image as ImageIcon, FileText,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { CardSkeletons, EmptyState, Skeleton, useDebounced } from '../../components/ui';
@@ -160,11 +160,6 @@ export function SongDetailPage() {
             </div>
           </div>
 
-          {can('asset:upload') && (
-            <Link className="btn btn-spark" to={`/upload?songId=${data._id}`}>
-              <UploadCloud size={16} /> Add files to this song
-            </Link>
-          )}
         </div>
       </div>
 
@@ -181,10 +176,10 @@ export function SongDetailPage() {
 
       {data.assets.length === 0 ? (
         <EmptyState
-          icon={<UploadCloud size={26} />}
+          icon={<Disc3 size={26} />}
           title="No files on this song yet"
-          body="Add the master audio, the cover art, the reels and anything else made for this release. Everything stays grouped here."
-          action={can('asset:upload') ? <Link className="btn btn-spark" to={`/upload?songId=${data._id}`}>Upload the first file</Link> : undefined}
+          body="Add the master audio, the cover art, the reels and anything else made for this release in Google Drive. Once the sync has brought a file in, open it, choose Edit details and pick this song — everything for the release then stays grouped here."
+          action={<Link className="btn btn-spark" to="/review">Open the review list</Link>}
         />
       ) : (
         FAMILY_ORDER.filter((f) => data.assetsByFamily[f]?.length).map((family) => (

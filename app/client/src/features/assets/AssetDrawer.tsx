@@ -6,11 +6,12 @@ import {
   History, Info, ScrollText, Loader2, ExternalLink, Undo2, Folder as FolderIcon, FolderInput, Inbox,
 } from 'lucide-react';
 import {
-  AvailabilityBadge, ConfirmDialog, CopyButton, Drawer, NewFromDriveBadge, Skeleton, TagChip, useToast,
+  AvailabilityBadge, ConfirmDialog, CopyButton, Drawer, ReviewBadge, Skeleton, TagChip, useToast,
 } from '../../components/ui';
 import { api } from '../../lib/api';
 import { bytes, date, duration, relative } from '../../lib/format';
 import { ACTION_COPY, STATUS_COPY } from '../../lib/assetTypes';
+import { describeChange } from '../../lib/review';
 import type { Asset } from '../../lib/types';
 import { useSession } from '../../app/session';
 
@@ -133,7 +134,7 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
               <div className="row-tight" style={{ marginBottom: 6 }}>
                 <span className="eyebrow">{asset.type}</span>
                 <span className={`vchip ${asset.isCurrent ? 'current' : ''}`}>{asset.version}</span>
-                {asset.awaitingReview && <NewFromDriveBadge long />}
+                {asset.awaitingReview && <ReviewBadge reason={asset.reviewReason} changes={asset.driveChanges} long />}
               </div>
               <h2 className="t-h2" style={{ wordBreak: 'break-word' }}>{asset.displayName}</h2>
               <div className="t-small" style={{ marginTop: 3 }}>
@@ -195,16 +196,35 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
           {tab === 'overview' && (
             <>
               {asset.awaitingReview && (
-                <div className="note">
+                <div className={`note${asset.reviewReason === 'CHANGED' ? ' indigo' : ''}`}>
                   <Inbox size={15} />
                   <div className="grow">
-                    <b>New — added straight to Google Drive {relative(asset.createdAt)}.</b> Nobody
-                    has reviewed it yet: its type was guessed as {asset.type} and it has no real tags.
-                    Check both and save, or mark it reviewed if it is right as it is.
+                    {asset.reviewReason === 'CHANGED' ? (
+                      <>
+                        <b>Changed in Google Drive since anybody last looked.</b>
+                        <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                          {(asset.driveChanges ?? []).map((c) => (
+                            <li key={`${c.kind}-${c.at}`}>
+                              {describeChange(c).replace(/^./, (ch) => ch.toUpperCase())} · {relative(c.at)}
+                            </li>
+                          ))}
+                        </ul>
+                        <div style={{ marginTop: 6 }}>
+                          The library has followed. Check its type and tags still fit where it is now, so
+                          search keeps finding it.
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <b>New — added in Google Drive {relative(asset.createdAt)}.</b> Nobody
+                        has reviewed it yet: its type was guessed as {asset.type} and it has no real tags.
+                        Check both and save, or mark it reviewed if it is right as it is.
+                      </>
+                    )}
                     {can('asset:edit') && (
                       <div className="row-tight" style={{ marginTop: 10, flexWrap: 'wrap' }}>
                         <button className="btn btn-primary btn-sm" onClick={() => setEditing(true)}>
-                          <Pencil size={13} /> Review and tag
+                          <Pencil size={13} /> {asset.reviewReason === 'CHANGED' ? 'Check tags' : 'Review and tag'}
                         </button>
                         <button className="btn btn-secondary btn-sm" disabled={review.isPending} onClick={() => review.mutate()}>
                           {review.isPending ? <Loader2 size={13} /> : <ShieldCheck size={13} />} Looks right — mark reviewed
@@ -247,7 +267,7 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
                   </dd>
                 </div>
                 {asset.origin === 'DRIVE' ? (
-                  <div className="def"><dt>Added</dt><dd>{date(asset.createdAt, true)}, straight to Google Drive</dd></div>
+                  <div className="def"><dt>Added</dt><dd>{date(asset.createdAt, true)}, in Google Drive</dd></div>
                 ) : (
                   <div className="def"><dt>Uploaded</dt><dd>{date(asset.createdAt, true)} by {asset.uploadedByName}</dd></div>
                 )}
@@ -255,7 +275,7 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
                 <div className="def">
                   <dt>Original filename</dt>
                   <dd><span className="t-mono">{asset.originalName}</span>
-                    <div className="hint">Recorded once at upload and never changed — a forensic record of what arrived.</div>
+                    <div className="hint">Recorded once when it first arrived and never changed — a forensic record of what arrived.</div>
                   </dd>
                 </div>
               </dl>
@@ -371,8 +391,8 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
               <div className="note neutral">
                 <History size={15} />
                 <div>
-                  Each version is its own file with its own history — nothing is overwritten. Upload a
-                  new version from the song page to add to this lineage.
+                  Each version is its own file with its own history — nothing is overwritten. Google Drive
+                  keeps the earlier contents of a file that was replaced there; see Storage for its revisions.
                 </div>
               </div>
               <div className="timeline">
@@ -397,7 +417,7 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
           {tab === 'activity' && (
             <div className="stack-3">
               {(asset.activity ?? []).length === 0 ? (
-                <div className="t-small">Nothing has happened to this file yet beyond its upload.</div>
+                <div className="t-small">Nothing has happened to this file yet beyond arriving.</div>
               ) : (
                 (asset.activity ?? []).map((e) => (
                   <div key={e._id} className="panel" style={{ boxShadow: 'none' }}>

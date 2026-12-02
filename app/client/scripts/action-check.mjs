@@ -106,10 +106,48 @@ const fromDrive = {
   origin: 'DRIVE', reviewedAt: null, awaitingReview: true,
 };
 FIXTURES['/assets/a2'] = fromDrive;
+const changedInDrive = {
+  ...asset, assetId: 'a3', displayName: 'raag-master.wav', tags: ['Master'],
+  awaitingReview: true, reviewReason: 'CHANGED',
+  driveChanges: [{ kind: 'MOVED', from: 'Reels', to: 'Masters', at: new Date().toISOString() }],
+};
+FIXTURES['/assets/a3'] = changedInDrive;
+const reviewQueue = {
+  counts: { newFiles: 1, changedFiles: 1, newFolders: 0, changedFolders: 1, files: 2, folders: 1, total: 3 },
+  files: { total: 2, page: 1, limit: 25, data: [{ ...changedInDrive }, { ...fromDrive, reviewReason: 'NEW' }] },
+  folders: {
+    total: 1,
+    data: [{
+      _id: 'fo2', name: 'Artwork 2026', description: '', tags: ['Cover'], parentId: null, parentName: null,
+      driveWebViewLink: 'https://drive.google.com/drive/folders/d_fo2', createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(), assetCount: 3, awaitingReview: true, reviewReason: 'CHANGED',
+      driveChanges: [{ kind: 'RENAMED', from: 'Artwork', to: 'Artwork 2026', at: new Date().toISOString() }],
+    }],
+  },
+  sync: { lastFinishedAt: new Date().toISOString(), running: false, driveReady: true },
+  driveUrl: 'https://drive.google.com/drive/folders/root',
+};
+FIXTURES['/review'] = reviewQueue;
+FIXTURES['/songs'] = { data: [{ _id: 's1', title: 'Raag', artistName: 'Asha' }], total: 1 };
+FIXTURES['/admin/storage/sync/history'] = {
+  data: [{
+    _id: 'sync_1', runId: 'run-1', startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(),
+    durationMs: 1800, trigger: 'manual', mode: 'incremental', userId: 'u1', userName: 'Test Admin', error: null,
+    counts: { foldersAdopted: 1, filesAdopted: 2, renamed: 1, refiled: 0, foldersRenamed: 0, foldersRefiled: 0, trashed: 0, missing: 0, restored: 0, contentChanged: 0 },
+    changed: 4, review: null, scanned: null, itemsTotal: 4,
+    items: [
+      { entity: 'folder', kind: 'ADDED', id: 'fo2', name: 'Press Kit' },
+      { entity: 'file', kind: 'ADDED', id: 'a2', name: 'dropped-in-drive.mp3', to: 'Press Kit', sizeBytes: 5e6 },
+      { entity: 'file', kind: 'RENAMED', id: 'a1', name: 'track_1.wav', from: 'track.wav', to: 'track_1.wav' },
+      { entity: 'file', kind: 'MOVED', id: 'a3', name: 'raag-master.wav', from: 'Reels', to: 'Masters' },
+    ],
+  }],
+};
 folderDetail.assets = [asset];
 folderDetail.assetsByFamily = { Audio: [asset] };
 
 const calls = [];
+let syncPolls = 0;
 // What GET /folders?review=pending answers — changed by the "New" button checks.
 let pendingFolders = [];
 globalThis.fetch = async (url, init = {}) => {
@@ -124,6 +162,38 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (path === '/folders' && /review=pending/.test(String(url))) {
     return new Response(JSON.stringify({ data: pendingFolders, total: pendingFolders.length }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }
+  if (path === '/admin/storage/sync' && init.method === 'POST') {
+    syncPolls = 0;
+    return new Response(JSON.stringify({
+      runId: 'run-1',
+      state: { running: true, currentRunId: 'run-1', progress: { runId: 'run-1', phase: 'starting', startedAt: new Date().toISOString() } },
+    }), { status: 202, headers: { 'content-type': 'application/json' } });
+  }
+  if (path === '/admin/storage/sync' && (init.method ?? 'GET') === 'GET') {
+    syncPolls += 1;
+    const running = syncPolls < 2;
+    const counts = {
+      foldersAdopted: 1, filesAdopted: 2, renamed: 1, refiled: 0, foldersRenamed: 0, foldersRefiled: 0,
+      trashed: 0, missing: 0, restored: 0, contentChanged: 0,
+    };
+    return new Response(JSON.stringify({
+      running, currentRunId: running ? 'run-1' : null, lastFinishedRunId: running ? 'run-0' : 'run-1',
+      lastError: null, lastSyncedAt: new Date().toISOString(), intervalSec: 120,
+      progress: running ? { runId: 'run-1', phase: 'walking', files: 3400, folders: 1240, startedAt: new Date().toISOString() } : null,
+      lastSummary: running ? null : {
+        runId: 'run-1', mode: 'incremental', changed: 4, adopted: 3, durationMs: 1800, counts,
+        review: { files: 3, folders: 1, changedFiles: 1, changedFolders: 0 },
+      },
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }
+  if (path === '/review/done' && init.method === 'POST') {
+    const body = JSON.parse(init.body);
+    return new Response(JSON.stringify({
+      ok: true,
+      reviewed: { files: body.assetIds?.length ?? 0, folders: body.folderIds?.length ?? 0 },
+      counts: reviewQueue.counts,
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
   }
   if (path.endsWith('/assets') && init.method === 'POST') {
     return new Response(JSON.stringify({ ok: true, moved: 1, failed: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -163,8 +233,11 @@ const { AssetDrawer } = await server.ssrLoadModule('/src/features/assets/AssetDr
 const { Users } = await server.ssrLoadModule('/src/features/admin/Users.tsx');
 const { ActivityLog } = await server.ssrLoadModule('/src/features/admin/ActivityLog.tsx');
 const { AssetList } = await server.ssrLoadModule('/src/features/assets/AssetCard.tsx');
-const { UploadCenter } = await server.ssrLoadModule('/src/features/upload/UploadCenter.tsx');
-const { useQueue } = await server.ssrLoadModule('/src/features/upload/useUploadQueue.ts');
+const { Review } = await server.ssrLoadModule('/src/features/review/Review.tsx');
+const { EditMetadataDialog } = await server.ssrLoadModule('/src/features/assets/EditMetadataDialog.tsx');
+const { SyncDock } = await server.ssrLoadModule('/src/components/SyncDock.tsx');
+const { SyncHistoryPanel } = await server.ssrLoadModule('/src/components/SyncHistory.tsx');
+const { useDriveSync, useSyncStore } = await server.ssrLoadModule('/src/lib/sync.ts');
 const { ToastHost } = await server.ssrLoadModule('/src/components/ui.tsx');
 const { useSession } = await server.ssrLoadModule('/src/app/session.ts');
 
@@ -340,7 +413,7 @@ await mount(el(AssetList, { assets: [asset, fromDrive], onOpen: () => {} }));
 const badgeRows = [...document.querySelectorAll('.tbl tbody tr')].map((r) => Boolean(r.querySelector('.new-badge')));
 check('only the file added straight to Drive carries the New badge', badgeRows.join() === 'false,true', badgeRows.join());
 await mount(el(AssetDrawer, { assetId: 'a2', onClose: () => {} }));
-check('its drawer says it was added straight to Drive', /added straight to Google Drive/.test(document.querySelector('.drawer')?.textContent ?? ''));
+check('its drawer says it was added in Drive', /added in Google Drive/.test(document.querySelector('.drawer')?.textContent ?? ''));
 await press([...document.querySelectorAll('.drawer .btn')].find((b) => /mark reviewed/i.test(b.textContent)), 'mark reviewed');
 const reviewed = calls.find((c) => c.method === 'POST' && c.path === '/assets/review');
 check('Looks right sends it to be marked reviewed', reviewed?.body?.assetIds?.join() === 'a2', JSON.stringify(reviewed?.body));
@@ -350,7 +423,7 @@ check('a folder added straight to Drive is badged in the list',
 const pill = () => document.querySelector('.new-pill');
 const pillTip = () => document.querySelector('.tip-bubble')?.textContent ?? '';
 check('with nothing new from Drive, New is grey', !!pill() && !pill().classList.contains('on') && pill().getAttribute('aria-disabled') === 'true');
-check('and says what it would mean', /Nothing new from Google Drive/.test(pillTip()), pillTip());
+check('and says what it would mean', /Nothing to review from Google Drive/.test(pillTip()), pillTip());
 await press(pill(), 'grey New');
 check('a tap on the grey New shows that explanation', !!document.querySelector('.tip.open'));
 check('and goes nowhere', document.body.dataset.where === '/', document.body.dataset.where);
@@ -373,7 +446,7 @@ await mount(el(FolderList));
 await press(pill(), 'lit New');
 check('with several, it lists them instead', document.body.dataset.where === '/?review=pending', document.body.dataset.where);
 check('the list is the pending folders only', calls.some((c) => c.path === '/folders' && /review=pending/.test(c.raw)));
-check('and the page says so', /Only folders added straight to Google Drive/.test(document.querySelector('.page')?.textContent ?? ''));
+check('and the page says so', /Only folders added or changed in Google Drive/.test(document.querySelector('.page')?.textContent ?? ''));
 await press(pill(), 'New again');
 check('pressing New again shows every folder', document.body.dataset.where === '/', document.body.dataset.where);
 pendingFolders = [];
@@ -398,78 +471,44 @@ await press(footBtn(/Save changes/), 'Save changes');
 const folderPatch = [...calls].reverse().find((c) => c.method === 'PATCH' && c.path === '/folders/fo1');
 check('the save carries the choice', folderPatch?.body?.tagScope === 'files', JSON.stringify(folderPatch?.body));
 
-console.log('\nUpload queue — apply to every file');
-const queued = (id, name) => ({
-  id, file: new dom.window.File(['x'], name, { type: 'audio/mpeg' }), displayName: name, state: 'READY',
-  progress: 0, error: null, checksum: 'abc', songId: '', folderId: '', assetType: 'Master Audio',
-  version: 'V1', tags: [], description: '', language: '', uploadedBytes: 0, bytesSent: 0,
-});
-useQueue.setState({ items: [queued('q1', 'one.mp3'), queued('q2', 'two.mp3'), queued('q3', 'three.mp3')] });
-useQueue.getState().update('q1', { tags: ['Sad'] });
-await mount(el(UploadCenter));
-const bulk = () => [...document.querySelectorAll('.panel')]
-  .find((p) => /Apply to every file in the queue/.test(p.querySelector('.t-h3')?.textContent ?? ''));
-const bulkChip = (label) => [...(bulk()?.querySelectorAll('button.chip') ?? [])]
-  .find((b) => b.textContent.trim() === label || b.querySelector('.chip-label')?.textContent === label);
-const verdicts = () => [...(bulk()?.querySelectorAll('.bulk-verdict') ?? [])].map((v) => v.textContent);
-const queue = () => useQueue.getState().items;
-check('the bulk panel renders for a queue of three', !!bulk());
-check('with no folder chosen it says so', /No folder — the files go to the top of the library/.test(verdicts()[0] ?? ''), verdicts()[0]);
-check('No folder is lit', bulkChip('No folder')?.classList.contains('on'));
+console.log('\nChanged in Drive');
+await mount(el(AssetList, { assets: [asset, changedInDrive], onOpen: () => {} }));
+const badges = [...document.querySelectorAll('.tbl tbody tr')].map((r) => r.querySelector('.new-badge')?.textContent ?? '');
+check('a file changed in Drive is badged Changed, not New', /^Changed/.test(badges[1]) && badges[0] === '', badges.join(' | '));
+check('the badge says what changed', /moved from “Reels” to “Masters”/i.test(document.querySelector('.new-badge.changed')?.getAttribute('title') ?? ''),
+  document.querySelector('.new-badge.changed')?.getAttribute('title'));
+await mount(el(AssetDrawer, { assetId: 'a3', onClose: () => {} }));
+const drawerText = document.querySelector('.drawer')?.textContent ?? '';
+check('its drawer lists the change', /Moved from “Reels” to “Masters”/.test(drawerText), drawerText.slice(0, 200));
+check('and asks for the tags to be checked', [...document.querySelectorAll('.drawer .btn')].some((b) => /Check tags/.test(b.textContent)));
 
-await press(bulkChip('Masters'), 'Masters');
-check('choosing a folder files every file in it', queue().every((i) => i.folderId === 'fo1'), queue().map((i) => i.folderId).join());
-check('the section says where all of them are going', /All 3 files go into “Masters”/.test(verdicts()[0] ?? ''), verdicts()[0]);
-check('the chosen folder is lit, and No folder is not',
-  bulkChip('Masters')?.classList.contains('on') && !bulkChip('No folder')?.classList.contains('on'));
+console.log('\nThe review list');
+await mount(el(Review));
+const reviewRows = () => [...document.querySelectorAll('.review-row')];
+check('folders and files waiting for review are listed', reviewRows().length === 3, String(reviewRows().length));
+check('each says why', reviewRows().map((r) => r.dataset.reason).join() === 'CHANGED,CHANGED,NEW', reviewRows().map((r) => r.dataset.reason).join());
+check('a renamed folder says what it was called', /Renamed from “Artwork” to “Artwork 2026”/.test(reviewRows()[0]?.textContent ?? ''), reviewRows()[0]?.textContent);
+check('a moved file says where from and to', /Moved from “Reels” to “Masters”/.test(reviewRows()[1]?.textContent ?? ''));
+check('a new file says its type was guessed', /Type guessed as Master Audio/.test(reviewRows()[2]?.textContent ?? ''));
+check('the counts are on the filters', /Everything3/.test(document.querySelector('[role="tablist"]')?.textContent?.replace(/\s/g, '') ?? ''),
+  document.querySelector('[role="tablist"]')?.textContent);
+check('Google Drive is one click away', [...document.querySelectorAll('a.btn')].some((a) => /Open Google Drive/.test(a.textContent) && a.getAttribute('target') === '_blank'));
+const bulkReview = () => [...document.querySelectorAll('.btn')].find((b) => /Mark .*reviewed/.test(b.textContent) && /selected|files? reviewed/.test(b.textContent));
+check('nothing is marked until something is picked', bulkReview()?.disabled === true);
+await press([...document.querySelectorAll('label')].find((l) => /Select this page/.test(l.textContent))?.querySelector('input'), 'select page');
+check('selecting the page counts the files', /Mark 2 files reviewed/.test(bulkReview()?.textContent ?? ''), bulkReview()?.textContent);
+await press(bulkReview(), 'mark 2 reviewed');
+const bulkDone = [...calls].reverse().find((c) => c.method === 'POST' && c.path === '/review/done');
+check('they are sent to be marked reviewed together', bulkDone?.body?.assetIds?.sort().join() === 'a2,a3', JSON.stringify(bulkDone?.body));
+await press(reviewRows()[0].querySelector('.review-actions .btn-secondary'), 'folder looks right');
+const folderDone = [...calls].reverse().find((c) => c.method === 'POST' && c.path === '/review/done');
+check('Looks right on a folder sends the folder', folderDone?.body?.folderIds?.join() === 'fo2', JSON.stringify(folderDone?.body));
+await press([...reviewRows()[1].querySelectorAll('.btn')].find((b) => /Check tags/.test(b.textContent)), 'Check tags');
+check('Check tags opens the details editor for that file', /Edit details/.test(modalTitle()), modalTitle());
+await press(footBtn(/Cancel/), 'Cancel');
 
-const folderSearch = bulk().querySelector('input[aria-label="Search folders"]');
-await act(async () => {
-  const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
-  setter.call(folderSearch, '2024');
-  folderSearch.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-});
-check('searching narrows the folders, and the chosen one stays in view',
-  !!bulkChip('2024') && !bulkChip('Artwork') && bulkChip('Masters')?.classList.contains('on'));
-await act(async () => {
-  const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
-  setter.call(folderSearch, '');
-  folderSearch.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-});
-
-await press(bulkChip('Romantic'), 'Romantic');
-await press(bulkChip('Promo'), 'Promo');
-check('a second tag is added to every file instead of replacing the first',
-  queue().every((i) => i.tags.includes('Romantic') && i.tags.includes('Promo')), queue().map((i) => i.tags.join('+')).join(' | '));
-check('a tag only one file had is left on that file', queue()[0].tags.includes('Sad'), queue()[0].tags.join('+'));
-check('the shared tags are lit in the bulk section',
-  bulkChip('Romantic')?.classList.contains('on') && bulkChip('Promo')?.classList.contains('on') && !bulkChip('Sad')?.classList.contains('on'));
-check('and listed as what every file carries', /On all 3 files:\s*RomanticPromo/.test(verdicts()[1] ?? ''), verdicts()[1]);
-await press(bulkChip('Romantic'), 'Romantic again');
-check('pressing a lit tag takes it off every file and nothing else',
-  queue().every((i) => !i.tags.includes('Romantic') && i.tags.includes('Promo')) && queue()[0].tags.includes('Sad'),
-  queue().map((i) => i.tags.join('+')).join(' | '));
-
-await act(async () => { useQueue.getState().update('q3', { folderId: 'fo2' }); });
-check('files split across folders are called mixed, with nothing lit',
-  /in different folders/.test(verdicts()[0] ?? '') && !bulkChip('Masters')?.classList.contains('on'), verdicts()[0]);
-const queueBar = () => document.querySelector('.queue-bar');
-check('the queue bar sits below the queue, with Upload in it',
-  !!queueBar() && /Upload 3 files/.test(queueBar().textContent) && !queueBar().querySelector('.btn-spark').disabled,
-  queueBar()?.textContent);
-check('it says what is ready', /3 ready to upload/.test(queueBar()?.textContent ?? ''), queueBar()?.textContent);
-check('a bulk New folder sits at the top, beside the search',
-  [...bulk().querySelectorAll('.btn')].some((b) => /New folder/.test(b.textContent)) && !bulkChip('New folder'));
-
-await press([...queueBar().querySelectorAll('.btn')].find((b) => /Clear queue/.test(b.textContent)), 'Clear queue');
-check('clearing the queue asks first', /Clear 3 files from the queue/.test(modalTitle()), modalTitle());
-await press(footBtn(/Clear queue/), 'confirm clear');
-check('and then empties it', queue().length === 0, String(queue().length));
-check('with the queue empty, the bar goes too', !queueBar());
-
-console.log('\nOne file’s folder');
-useQueue.setState({ items: [queued('q9', 'solo.mp3')] });
-await mount(el(UploadCenter));
+console.log('\nOne file’s folder and song');
+await mount(el(EditMetadataDialog, { asset: { ...fromDrive, folderId: null, folderName: null }, onClose: () => {} }));
 const folderTrigger = () => document.querySelector('[aria-label="Folder"].select-trigger');
 await press(folderTrigger(), 'folder dropdown');
 const searchInput = () => document.querySelector('.select-search-input');
@@ -492,17 +531,68 @@ await typeInto(searchInput(), '2024');
 check('typing narrows the folders, New folder staying on top',
   optionTexts().join(' | ') === '＋ New folder “2024”… | 2024', optionTexts().join(' | '));
 await keyIn(searchInput(), 'Enter');
-check('Enter picks the folder that matched, not New folder', queue()[0].folderId === 'fo3', queue()[0].folderId);
+check('Enter picks the folder that matched, not New folder', /2024/.test(folderTrigger()?.textContent ?? ''), folderTrigger()?.textContent);
+check('and picking a folder says the file moves in Drive too', /moves in Google Drive too/.test(document.querySelector('.modal')?.textContent ?? ''));
 await press(folderTrigger(), 'folder dropdown');
 await typeInto(searchInput(), 'Zeta Masters');
 check('a name nothing matches offers to make it', optionTexts().join(' | ') === '＋ New folder “Zeta Masters”…', optionTexts().join(' | '));
 await keyIn(searchInput(), 'Enter');
+// It opens over the details editor, so it is the topmost dialog that counts.
+const topModal = () => [...document.querySelectorAll('.modal')].at(-1);
 check('and Enter opens New folder with that name',
-  modalTitle() === 'New folder' && document.querySelector('.modal input.input')?.value === 'Zeta Masters',
-  `${modalTitle()} / ${document.querySelector('.modal input.input')?.value}`);
-await press(footBtn(/Cancel/), 'Cancel');
-check('cancelling leaves the file where it was', queue()[0].folderId === 'fo3', queue()[0].folderId);
-await act(async () => { useQueue.setState({ items: [] }); });
+  topModal()?.querySelector('.t-h2')?.textContent === 'New folder' && topModal()?.querySelector('input.input')?.value === 'Zeta Masters',
+  `${topModal()?.querySelector('.t-h2')?.textContent} / ${topModal()?.querySelector('input.input')?.value}`);
+await press([...(topModal()?.querySelectorAll('.modal-foot .btn') ?? [])].find((b) => /Cancel/.test(b.textContent)), 'Cancel');
+check('cancelling leaves the details editor open', modalTitle() === 'Edit details', modalTitle());
+await mount(el(EditMetadataDialog, { asset: fromDrive, onClose: () => {} }));
+const songTrigger = document.querySelector('[aria-label="Song"].select-trigger');
+check('a file can be put on a song', !!songTrigger);
+await press(songTrigger, 'song dropdown');
+check('the songs are offered, with their artist', optionTexts().includes('Raag — Asha'), optionTexts().join(' | '));
+await press([...document.querySelectorAll('.select-menu .select-option')].find((o) => /Raag — Asha/.test(o.textContent)), 'Raag');
+await press(footBtn(/Save changes/), 'Save changes');
+const songPatch = [...calls].reverse().find((c) => c.method === 'PATCH' && c.path === '/assets/a2');
+check('saving sends the song', songPatch?.body?.songId === 's1', JSON.stringify(songPatch?.body));
+
+console.log('\nSyncing with Google Drive');
+function SyncButton() {
+  const sync = useDriveSync();
+  return el('button', { className: 'test-sync', onClick: () => sync.mutate(false) }, sync.isPending ? `Syncing ${sync.elapsed}` : 'Sync');
+}
+await mount(el('div', null, el(SyncButton), el(SyncDock)));
+const dock = () => document.querySelector('.sync-dock');
+check('no popup before anything is pressed', !dock());
+await press(document.querySelector('.test-sync'), 'sync');
+check('pressing sync shows the popup at once', !!dock() && dock().classList.contains('running'), dock()?.className);
+check('it says it is syncing, with the time', /Syncing with Google Drive\s*0s/.test(dock()?.textContent ?? ''), dock()?.textContent);
+check('the button shows the run too', /Syncing/.test(document.querySelector('.test-sync')?.textContent ?? ''));
+check('it cannot be closed while the sync runs', !dock()?.querySelector('[aria-label="Close"]'));
+const postedSync = [...calls].reverse().find((c) => c.method === 'POST' && c.path === '/admin/storage/sync');
+check('the run is started without waiting for it', postedSync?.body?.wait === false, JSON.stringify(postedSync?.body));
+await act(async () => { await new Promise((r) => setTimeout(r, 1100)); });
+check('it says what the server is doing', /1,240 folders and 3,400 files/.test(dock()?.textContent ?? ''), dock()?.textContent);
+await act(async () => { await new Promise((r) => setTimeout(r, 1100)); });
+check('when the run ends it says what came of it',
+  dock()?.classList.contains('done') && /2 new files added/.test(dock()?.textContent ?? ''), dock()?.textContent);
+check('it offers to review what arrived', [...(dock()?.querySelectorAll('.btn') ?? [])].some((b) => /Review 4/.test(b.textContent)));
+check('and can be closed now', !!dock()?.querySelector('[aria-label="Close"]'));
+await press([...dock().querySelectorAll('.btn')].find((b) => /What changed/.test(b.textContent)), 'What changed');
+check('What changed opens the sync history', useSyncStore.getState().historyOpen === true);
+check('the popup goes once it is answered', !dock());
+
+await mount(el(SyncHistoryPanel, { status: { lastSyncedAt: new Date().toISOString(), intervalSec: 120, lastMode: 'incremental', lastError: null } }));
+const runRow = () => document.querySelector('.sync-run');
+check('the history lists the runs', !!runRow() && /Asked for by Test Admin/.test(runRow().textContent), runRow()?.textContent);
+check('and says when it last synced', /Last synced/.test(document.querySelector('.sync-history-status')?.textContent ?? ''));
+await press(runRow().querySelector('.sync-run-head'), 'open run');
+const itemTexts = [...document.querySelectorAll('.sync-item')].map((i) => i.textContent.replace(/\s+/g, ' ').trim());
+check('a run opens to the files it touched', itemTexts.length === 4, itemTexts.join(' | '));
+check('each says what happened to it',
+  /Added.*Press Kit/.test(itemTexts[0]) && /Renamed.*track_1\.wav.*from “track\.wav”/.test(itemTexts[2]) && /Moved.*“Reels” → “Masters”/.test(itemTexts[3]),
+  itemTexts.join(' | '));
+const fileLink = [...document.querySelectorAll('.sync-item a')].find((a) => /raag-master/.test(a.textContent));
+check('a file links to itself', /asset=a3/.test(fileLink?.getAttribute('href') ?? ''), fileLink?.getAttribute('href'));
+await act(async () => { useSyncStore.setState({ historyOpen: false, status: 'idle', visible: false }); });
 
 console.log('\nPeople');
 await mount(el(Users));

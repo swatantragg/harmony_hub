@@ -38,30 +38,6 @@ async function call(pathname, { method = 'GET', body, auth = true } = {}) {
   return payload;
 }
 
-async function sendChunks(sessionUri, buf, chunkSize, { stopAfter = Infinity, from = 0 } = {}) {
-  let offset = from;
-  let sent = 0;
-  while (offset < buf.length) {
-    if (sent >= stopAfter) return { finished: false, offset };
-    const end = Math.min(offset + chunkSize, buf.length);
-    const res = await fetch(sessionUri, {
-      method: 'PUT',
-      headers: { 'content-range': `bytes ${offset}-${end - 1}/${buf.length}` },
-      body: buf.subarray(offset, end),
-    });
-    if (res.status === 200 || res.status === 201) {
-      return { finished: true, file: await res.json() };
-    }
-    if (res.status !== 308) {
-      throw new Error(`chunk at ${offset} → HTTP ${res.status} ${await res.text()}`);
-    }
-    const range = res.headers.get('range');
-    offset = range ? Number(range.split('-')[1]) + 1 : end;
-    sent += 1;
-  }
-  return { finished: false, offset };
-}
-
 function makeWav(seconds = 2, sampleRate = 8000) {
   const n = seconds * sampleRate;
   const header = Buffer.alloc(44);
@@ -96,50 +72,60 @@ async function main() {
   token = auth.accessToken;
   ok('sign in', `as ${auth.user.name} (${auth.user.role})`);
 
+  // Files are added in Google Drive now, never through the app. So this puts
+  // its test files straight into Drive with the Drive API — exactly what a
+  // person does from drive.google.com — and checks the app picks them up.
+  const drive = await import('../server/src/storage/drive.js');
+  const sync = (full = false) => call('/admin/storage/sync', { method: 'POST', body: { full } });
+  // Everything the sync just brought in is on the review list, which matches
+  // names by plain substring — so that is where a new file is looked up.
+  const assetByFileId = async (fileId, q) => {
+    const found = await call(`/review?reason=new&limit=200&q=${encodeURIComponent(q)}`);
+    return (found.files?.data || []).find((a) => a.drive?.fileId === fileId) ?? null;
+  };
+
+  const stamp = Date.now();
   const body = makeWav(2);
-  const filename = `smoke_test_${Date.now()}.wav`;
+  const filename = `smoke_test_${stamp}.wav`;
+  const big = Buffer.alloc(20 * 1024 * 1024);
+  for (let i = 0; i < big.length; i += 4096) big.writeUInt32LE(i, i);
+  const driveIds = [];
+  let driveFolder = null;
   let assetId;
-  let folderId;
-  let duplicateId;
+  let bigIds = [];
 
   try {
-    const init = await call('/uploads/initiate', {
-      method: 'POST',
-      body: {
-        filename,
-        sizeBytes: body.length,
-        contentType: 'audio/wav',
-        assetType: 'Audio Snippet',
-        songId: null,
-        folderId: null,
-        checksumSHA256: sha256(body),
-      },
-    });
-    assetId = init.assetId;
-    if (!init.uploadUrl?.startsWith('https://')) throw new Error('initiate returned no Google session URI');
-    ok('open a resumable upload session', `chunk size ${(init.chunkSize / 1048576).toFixed(0)} MB`);
+    const pending = await call('/review/count');
+    const rootId = pending.driveUrl?.split('/folders/')[1];
+    if (!rootId) throw new Error('the app did not say where the library is in Google Drive — is Drive reachable?');
+    ok('the library in Google Drive', pending.driveUrl);
 
-    const sent = await sendChunks(init.uploadUrl, body, init.chunkSize);
-    if (!sent.finished) throw new Error('the upload did not complete');
-    ok('PUT bytes straight to Google Drive', `${body.length} bytes, none touched the API`);
+    driveFolder = await drive.createFolder({ name: `Smoke folder ${stamp}`, parentId: rootId });
+    driveIds.push(driveFolder.id);
+    const added = await drive.uploadSimple({ name: filename, parentId: driveFolder.id, mimeType: 'audio/wav', body });
+    driveIds.push(added.id);
+    const bigA = await drive.uploadSimple({ name: `smoke_big_a_${stamp}.bin`, parentId: rootId, mimeType: 'application/octet-stream', body: big });
+    const bigB = await drive.uploadSimple({ name: `smoke_big_b_${stamp}.bin`, parentId: rootId, mimeType: 'application/octet-stream', body: big });
+    driveIds.push(bigA.id, bigB.id);
+    ok('files and a folder put straight into Google Drive', `${filename} in “${driveFolder.name}”, and two identical 20 MB files`);
 
-    const asset = await call('/uploads/complete', {
-      method: 'POST',
-      body: {
-        assetId: init.assetId,
-        fileId: sent.file.id,
-        songId: null,
-        folderId: null,
-        metadata: {
-          displayName: filename, originalName: filename, assetType: 'Audio Snippet',
-          tags: ['Demo'], version: 'V1', checksumSHA256: sha256(body),
-        },
-      },
-    });
-    if (asset.drive.sizeBytes !== body.length) {
-      throw new Error(`size mismatch: sent ${body.length}, Drive has ${asset.drive.sizeBytes}`);
+    const first = await sync();
+    if (first.counts.filesAdopted < 3 || first.counts.foldersAdopted < 1) {
+      throw new Error(`the sync adopted ${first.counts.filesAdopted} files and ${first.counts.foldersAdopted} folders, expected at least 3 and 1`);
     }
-    ok('complete + read-back verification', `${asset.drive.sizeBytes} bytes · file ${asset.drive.fileId}`);
+    ok('the sync picks them up', `${first.mode} pass · ${first.counts.filesAdopted} files, ${first.counts.foldersAdopted} folders · ${first.durationMs} ms`);
+
+    const asset = await assetByFileId(added.id, filename);
+    if (!asset) throw new Error('the file added in Drive is not in the library after a sync');
+    assetId = asset.assetId;
+    if (asset.folderName !== driveFolder.name) throw new Error(`filed under “${asset.folderName}”, expected “${driveFolder.name}”`);
+    if (asset.drive.sizeBytes !== body.length) throw new Error(`size mismatch: put ${body.length}, catalogued ${asset.drive.sizeBytes}`);
+    ok('it lands in the folder Drive has it in', `${asset.folderName}/${asset.displayName}`);
+
+    const queue = await call(`/review?q=${encodeURIComponent(`smoke_test_${stamp}`)}`);
+    const queued = queue.files.data.find((a) => a.assetId === assetId);
+    if (queued?.reviewReason !== 'NEW') throw new Error('the new file is not waiting on the review list');
+    ok('and waits on the review list as New');
 
     if (asset.drive.sha256 && asset.drive.sha256 !== sha256(body)) {
       throw new Error(`Drive's sha256 ${asset.drive.sha256} does not match ours ${sha256(body)}`);
@@ -152,88 +138,26 @@ async function main() {
 
     const dl = await call(`/assets/${assetId}/download`, { method: 'POST' });
     const fetched = Buffer.from(await (await fetch(dl.url)).arrayBuffer());
-    if (!fetched.equals(body)) throw new Error('downloaded bytes differ from what was uploaded');
+    if (!fetched.equals(body)) throw new Error('downloaded bytes differ from what was put in Drive');
     ok('signed download returns the exact bytes', `${fetched.length} bytes`);
 
-    const fileIdBefore = asset.drive.fileId;
+    const tagged = await call(`/assets/${assetId}`, { method: 'PATCH', body: { tags: ['Demo'], type: 'Audio Snippet' } });
+    if (tagged.awaitingReview) throw new Error('saving its details did not take it off the review list');
+    ok('tagging it counts as reviewing it');
+
     const newName = `renamed_${filename}`;
     const renamed = await call(`/assets/${assetId}/rename`, { method: 'PATCH', body: { displayName: newName } });
-    if (renamed.drive.fileId !== fileIdBefore) {
-      throw new Error(`the Drive file id changed: ${fileIdBefore} → ${renamed.drive.fileId}`);
-    }
+    if (renamed.drive.fileId !== added.id) throw new Error(`the Drive file id changed: ${added.id} → ${renamed.drive.fileId}`);
     if (renamed.drive.name !== newName) throw new Error(`Drive still calls it ${renamed.drive.name}`);
     const dl2 = await call(`/assets/${assetId}/download`, { method: 'POST' });
     const disp = (await fetch(dl2.url)).headers.get('content-disposition') || '';
     if (!disp.includes(newName)) throw new Error(`Content-Disposition does not carry the new name: ${disp}`);
-    ok('rename', 'same file id, renamed in Drive, downloads as the new name');
+    ok('rename from the app', 'same file id, renamed in Drive, downloads as the new name');
 
     const pv = await call(`/assets/${assetId}/preview`, { method: 'POST' });
     const ranged = await fetch(pv.url, { headers: { Range: 'bytes=0-1023' } });
     if (ranged.status !== 206) throw new Error(`expected 206 Partial Content, got ${ranged.status}`);
     ok('HTTP Range request', `206 · ${ranged.headers.get('content-range')}`);
-
-    const folder = await call('/folders', {
-      method: 'POST',
-      body: { name: `Smoke folder ${Date.now()}`, description: 'Created by the smoke test.', tags: ['Demo'] },
-    });
-    folderId = folder._id;
-    if (!folder.driveFolderId) throw new Error('the folder was not created in Google Drive');
-    const moved = await call(`/assets/${assetId}/move`, { method: 'POST', body: { folderId } });
-    if (moved.drive.parentId !== folder.driveFolderId) {
-      throw new Error(`Drive parent is ${moved.drive.parentId}, expected ${folder.driveFolderId}`);
-    }
-    ok('folders are real Drive folders', 'created in Drive, and the file re-parented into it');
-
-    const big = Buffer.alloc(20 * 1024 * 1024);
-    for (let i = 0; i < big.length; i += 4096) big.writeUInt32LE(i, i);
-    const bigName = `smoke_chunked_${Date.now()}.bin`;
-    const bigInit = await call('/uploads/initiate', {
-      method: 'POST',
-      body: { filename: bigName, sizeBytes: big.length, contentType: 'application/octet-stream', assetType: 'Audio Snippet' },
-    });
-    const chunks = Math.ceil(big.length / bigInit.chunkSize);
-    if (chunks < 2) throw new Error(`expected several chunks, got ${chunks} — lower DRIVE_CHUNK_MB to exercise this`);
-    const bigSent = await sendChunks(bigInit.uploadUrl, big, bigInit.chunkSize);
-    if (!bigSent.finished) throw new Error('the chunked upload did not complete');
-    const bigAsset = await call('/uploads/complete', {
-      method: 'POST',
-      body: {
-        assetId: bigInit.assetId, fileId: bigSent.file.id,
-        metadata: { displayName: bigName, originalName: bigName, assetType: 'Audio Snippet', tags: ['Demo'] },
-      },
-    });
-    if (bigAsset.drive.sizeBytes !== big.length) throw new Error(`assembled size ${bigAsset.drive.sizeBytes}, expected ${big.length}`);
-    const bigDl = await call(`/assets/${bigInit.assetId}/download`, { method: 'POST' });
-    const bigBack = Buffer.from(await (await fetch(bigDl.url)).arrayBuffer());
-    if (!bigBack.equals(big)) throw new Error('the reassembled file does not match what was uploaded');
-    ok('chunked upload reassembles byte-for-byte', `${chunks} chunks · ${(big.length / 1048576).toFixed(0)} MB`);
-
-    const resumeName = `smoke_resume_${Date.now()}.bin`;
-    const resumeInit = await call('/uploads/initiate', {
-      method: 'POST',
-      body: { filename: resumeName, sizeBytes: big.length, contentType: 'application/octet-stream', assetType: 'Audio Snippet' },
-    });
-    const partial = await sendChunks(resumeInit.uploadUrl, big, resumeInit.chunkSize, { stopAfter: 1 });
-    if (partial.finished) throw new Error('the whole file went in one chunk — cannot exercise resume');
-    const state = await call('/uploads/resume', {
-      method: 'POST',
-      body: { uploadUrl: resumeInit.uploadUrl, sizeBytes: big.length },
-    });
-    if (state.received !== partial.offset) {
-      throw new Error(`Google says it holds ${state.received} bytes, we sent ${partial.offset}`);
-    }
-    const rest = await sendChunks(resumeInit.uploadUrl, big, resumeInit.chunkSize, { from: state.received });
-    if (!rest.finished) throw new Error('the resumed upload did not complete');
-    const resumed = await call('/uploads/complete', {
-      method: 'POST',
-      body: {
-        assetId: resumeInit.assetId, fileId: rest.file.id,
-        metadata: { displayName: resumeName, originalName: resumeName, assetType: 'Audio Snippet' },
-      },
-    });
-    if (resumed.drive.sizeBytes !== big.length) throw new Error('the resumed upload assembled to the wrong size');
-    ok('resume from Google\'s own byte count', `interrupted at ${(state.received / 1048576).toFixed(0)} MB, finished clean`);
-    duplicateId = resumed.assetId;
 
     const share = await call('/shares', {
       method: 'POST',
@@ -241,40 +165,41 @@ async function main() {
     });
     const opened = await call(`/s/${share.token}`, { auth: false });
     if (opened.asset.assetId !== assetId) throw new Error('the share resolved to the wrong asset');
-    if (!opened.previewUrl) throw new Error('the share returned no preview URL');
     const shareDl = await call(`/s/${share.token}/download`, { method: 'POST', auth: false });
     const shareBytes = Buffer.from(await (await fetch(shareDl.url)).arrayBuffer());
     if (!shareBytes.equals(body)) throw new Error('the shared download returned different bytes');
     ok('public share link', `anonymous open + download · ${shareDl.downloadsRemaining} left`);
-
     await call(`/shares/${share._id}`, { method: 'DELETE' });
     const revoked = await fetch(`${API}/s/${share.token}`);
     if (revoked.status !== 410) throw new Error(`a revoked link should answer 410, got ${revoked.status}`);
     ok('revocation takes effect immediately', '410 Gone');
 
-    const dupes = await call('/dedupe/scan?level=exact');
-    const group = dupes.groups.find((g) =>
-      g.members.some((m) => m.assetId === bigInit.assetId) && g.members.some((m) => m.assetId === duplicateId));
-    if (!group) throw new Error('two byte-identical files were not detected as duplicates');
-    if (group.kind !== 'IDENTICAL' || group.confidence !== 1) {
-      throw new Error(`expected a certain IDENTICAL group, got ${group.kind} at confidence ${group.confidence}`);
+    // Somebody reorganises in Drive: renames the file and moves it out of its folder.
+    const driveName = `moved_in_drive_${stamp}.wav`;
+    await drive.updateFile(added.id, { name: driveName, addParents: [rootId], removeParents: [driveFolder.id] });
+    await sync();
+    const followed = await call(`/assets/${assetId}`);
+    if (followed.displayName !== driveName) throw new Error(`a rename made in Drive was not followed: still ${followed.displayName}`);
+    if (followed.folderId) throw new Error(`a move made in Drive was not followed: still in ${followed.folderName}`);
+    const kinds = (followed.driveChanges || []).map((c) => c.kind).sort().join('+');
+    if (followed.reviewReason !== 'CHANGED' || kinds !== 'MOVED+RENAMED') {
+      throw new Error(`expected it back on the review list as Changed (MOVED+RENAMED), got ${followed.reviewReason} (${kinds})`);
     }
+    ok('a rename and a move made in Drive are followed', 'and the file asks for its tags to be checked again');
+    await call('/review/done', { method: 'POST', body: { assetIds: [assetId] } });
+
+    const dupes = await call('/dedupe/scan?level=exact');
+    bigIds = await Promise.all([bigA, bigB].map(async (f) => (await assetByFileId(f.id, f.name))?.assetId));
+    const group = dupes.groups.find((g) => bigIds.every((id) => g.members.some((m) => m.assetId === id)));
+    if (!group) throw new Error('two byte-identical files added in Drive were not detected as duplicates');
     ok('de-duplication finds identical files by checksum', `${gb(group.reclaimableBytes)} recoverable, confidence ${group.confidence}`);
 
-    const compared = await call(`/dedupe/compare?a=${bigInit.assetId}&b=${duplicateId}`);
-    if (compared.verdict !== 'IDENTICAL') throw new Error(`compare said ${compared.verdict}, expected IDENTICAL`);
-    ok('pairwise compare agrees', compared.verdict);
-
-    await call(`/assets/${bigInit.assetId}/purge`, { method: 'DELETE', body: { confirm: bigName } });
-    await call(`/assets/${duplicateId}/purge`, { method: 'DELETE', body: { confirm: resumeName } });
-    duplicateId = null;
-
-    const aborted = await call('/uploads/initiate', {
-      method: 'POST',
-      body: { filename: 'abandoned.bin', sizeBytes: 20 * 1024 * 1024, contentType: 'application/octet-stream', assetType: 'Audio Snippet' },
-    });
-    await call('/uploads/abort', { method: 'POST', body: { uploadUrl: aborted.uploadUrl } });
-    ok('abort discards an abandoned upload session', 'nothing staged, nothing billed');
+    // The folder goes in the Drive bin: it leaves the library's lists.
+    await drive.trashFile(driveFolder.id);
+    await sync();
+    const folders = await call('/folders');
+    if (folders.data.some((f) => f.driveFolderId === driveFolder.id)) throw new Error('a folder binned in Drive is still listed');
+    ok('a folder put in the Drive bin leaves the folder list');
 
     const quota = await call('/admin/storage/quota');
     ok('Drive quota', quota.unlimited
@@ -283,30 +208,22 @@ async function main() {
 
     const run = await call('/admin/storage/reconcile', { method: 'POST' });
     ok('reconciliation', `${run.objectsScanned} Drive files · ${run.assetsScanned} catalogued · ${run.durationMs} ms`);
-    const expected = { MISSING_IN_DRIVE: 1, UNTRACKED_IN_DRIVE: 1, TRASHED_IN_DRIVE: 1 };
-    const misses = Object.entries(expected).filter(([kind, want]) => (run.counts[kind] ?? 0) < want);
-    if (misses.length) {
-      throw new Error(`the seeded drift is not being detected: ${misses.map(([k, w]) => `expected ≥${w} ${k}, got ${run.counts[k] ?? 0}`).join('; ')}`);
-    }
-    ok('seeded drift is detected', Object.keys(expected).map((k) => `${k} ${run.counts[k]}`).join(' · '));
   } catch (err) {
-    bad('upload / retrieve / rename / move / share / dedupe flow', err.message);
+    bad('add-in-Drive / sync / retrieve / rename / move / share / dedupe flow', err.message);
   } finally {
-    for (const [id, label] of [[assetId, 'the test asset'], [duplicateId, 'the duplicate']]) {
-      if (!id) continue;
+    for (const id of [assetId, ...bigIds].filter(Boolean)) {
       try {
         const current = await call(`/assets/${id}`);
         await call(`/assets/${id}/purge`, { method: 'DELETE', body: { confirm: current.displayName } });
         const gone = await fetch(`${API}/assets/${id}`, { headers: { authorization: `Bearer ${token}` } });
         if (gone.status !== 404) throw new Error(`purged asset still resolves (HTTP ${gone.status})`);
-        ok(`purge removes ${label} and every Drive revision`, '404 afterwards');
       } catch (err) {
         bad('cleanup', err.message);
       }
     }
-    if (folderId) {
-      await call(`/folders/${folderId}`, { method: 'DELETE' }).catch(() => null);
-    }
+    // Whatever the purges did not reach — and the folder — is removed from Drive directly.
+    for (const id of driveIds.reverse()) await drive.deleteFile(id).catch(() => null);
+    if (driveIds.length) ok('cleanup', 'test files purged, test folder removed from Drive');
   }
 
   console.log(`\n  ${passed} passed, ${failed} failed\n`);

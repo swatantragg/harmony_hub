@@ -33,7 +33,7 @@ export function PwaDock() {
             <div className="pwa-title">You are offline</div>
             <div className="pwa-body">
               GCloud is still open, but the library lives on the server — nothing will load
-              or upload until the connection is back.
+              or save until the connection is back.
             </div>
           </div>
         </div>
@@ -54,11 +54,11 @@ export function PwaDock() {
             </div>
             <div className="pwa-body">
               {release?.headline
-                ?? 'Reloading takes a second. Anything uploading will need starting again.'}
+                ?? 'Reloading takes a second. Anything unsaved in an open dialog will need doing again.'}
             </div>
             <Highlights items={release?.highlights ?? []} />
             <div className="pwa-body" style={{ marginTop: 8 }}>
-              Reloading takes a second. Anything uploading will need starting again.
+              Reloading takes a second. Anything unsaved in an open dialog will need doing again.
             </div>
           </div>
           <button className="btn btn-primary btn-sm" onClick={applyUpdate}>Reload</button>
