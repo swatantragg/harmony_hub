@@ -4,8 +4,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Folder as FolderIcon, FolderPlus, ArrowLeft, AlertTriangle, FolderInput,
   Pencil, Trash2, Search, Music2, Film, Image as ImageIcon, FileText, Share2, ExternalLink,
-  Inbox, Loader2, X, Files, FolderTree, Tag as TagIcon,
+  Inbox, Loader2, X, Files, FolderTree, Tag as TagIcon, FileSpreadsheet,
 } from 'lucide-react';
+import { TagExportDialog } from '../tagging/TagExportDialog';
 import { api } from '../../lib/api';
 import {
   ConfirmDialog, EmptyState, Modal, ReviewBadge, RowSkeletons, Skeleton, TagChip, useDebounced, useToast,
@@ -65,6 +66,7 @@ function useFolderActions(folder: Folder | null, opts: { onDeleted?: () => void 
   const [moving, setMoving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [addingChild, setAddingChild] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const navigate = useNavigate();
   const qc = useQueryClient();
   const toast = useToast();
@@ -112,6 +114,13 @@ function useFolderActions(folder: Folder | null, opts: { onDeleted?: () => void 
       onSelect: () => setEditing('folder'),
     },
     {
+      // Everything in it and below it: its files, its subfolders and theirs.
+      label: 'Download tags (Excel)',
+      icon: <FileSpreadsheet size={16} />,
+      hidden: !can('asset:read'),
+      onSelect: () => setExporting(true),
+    },
+    {
       label: 'Delete folder',
       icon: <Trash2 size={16} />,
       danger: true,
@@ -124,6 +133,7 @@ function useFolderActions(folder: Folder | null, opts: { onDeleted?: () => void 
     <>
       {editing && <EditFolderDialog folder={folder} defaultScope={editing} onClose={() => setEditing(null)} />}
       {sharing && <ShareDialog folder={folder} onClose={() => setSharing(false)} />}
+      {exporting && <TagExportDialog folder={{ _id: folder._id, name: folder.name }} onClose={() => setExporting(false)} />}
       {moving && (
         <MoveDialog
           target={{ kind: 'folder', id: folder._id, name: folder.name, currentParentId: folder.parentId ?? null }}

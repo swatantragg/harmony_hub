@@ -320,7 +320,12 @@ export interface FolderTreeNode {
   children: FolderTreeNode[];
 }
 
+/** How a search with "and", "or", "+", "|", "," or quotes was read: any group, every part of it. */
+export interface ParsedQuery { groups: string[][] }
+
 export interface SearchResponse {
+  /** Null for plain words. */
+  parsed?: ParsedQuery | null;
   data: Asset[];
   facets: Record<string, FacetValue[]>;
   sort: string;
@@ -348,12 +353,51 @@ export interface SearchGroup {
   data: Asset[];
 }
 export interface GroupedSearchResponse {
+  parsed?: ParsedQuery | null;
   groups: SearchGroup[];
   facets: Record<string, FacetValue[]>;
   sort: string;
   total: number;
   perSection: number;
   q: string;
+}
+/** One kind of file in a search's inventory: available when the search found any. */
+export interface InventoryType {
+  type: string;
+  family: Family | 'Other';
+  custom: boolean;
+  count: number;
+  status: 'available' | 'missing';
+}
+export interface InventoryFamily {
+  key: Family | 'Other';
+  label: string;
+  count: number;
+  bytes: number;
+}
+export interface InventoryFolder {
+  _id: string;
+  name: string;
+  /** Its parent folders, top down, joined with " > ". Empty at the top level. */
+  path: string;
+  tags: string[];
+  /** 'name' when its own name or tags matched; 'files' when only files in it did. */
+  matchedBy: 'name' | 'files';
+  matchedFiles: number;
+  fileCount: number;
+  subfolderCount: number;
+  driveWebViewLink: string | null;
+}
+/** What a search found, before the files: folders, kinds of file, and what is missing. */
+export interface SearchInventory {
+  q: string;
+  parsed?: ParsedQuery | null;
+  total: number;
+  /** Files matching the words that are in the Drive bin or gone from Drive. */
+  gone: number;
+  families: InventoryFamily[];
+  types: { available: number; expected: number; rows: InventoryType[] };
+  folders: { total: number; data: InventoryFolder[] };
 }
 export interface Artist {
   _id: string;

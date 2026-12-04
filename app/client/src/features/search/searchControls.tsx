@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { SetURLSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  X, SlidersHorizontal, ShieldCheck, Loader2, FileQuestion, ChevronDown, ArrowRight,
+  X, SlidersHorizontal, ShieldCheck, Loader2, FileQuestion, ChevronDown, ArrowRight, Search,
   Music2, Film, Image as ImageIcon, FileText, Files, LayoutList, Rows3,
 } from 'lucide-react';
 import { api, qs } from '../../lib/api';
@@ -12,8 +12,9 @@ import {
 } from '../../components/ui';
 import { Select, pairs } from '../../components/Select';
 import { pluralise } from '../../lib/format';
+import { normaliseTag, useTagSections } from '../../lib/vocabulary';
 import type {
-  Asset, Availability, FacetValue, GroupedSearchResponse, SearchGroup, SearchResponse,
+  Asset, Availability, FacetValue, GroupedSearchResponse, ParsedQuery, SearchGroup, SearchResponse,
 } from '../../lib/types';
 
 export const FACETS: { key: string; label: string; hint?: string }[] = [
@@ -22,7 +23,12 @@ export const FACETS: { key: string; label: string; hint?: string }[] = [
   { key: 'folder', label: 'Folder', hint: 'Folders group files in the catalogue; storage keeps each file separately' },
   { key: 'family', label: 'Family' },
   { key: 'type', label: 'Asset type' },
-  { key: 'artist', label: 'Artist' },
+  {
+    key: 'artistTag',
+    label: 'Artist',
+    hint: 'The artists the files are tagged with, and the artist of their release. Pick two and set “Several picked” to All of them to find files with both.',
+  },
+  { key: 'artist', label: 'Release artist' },
   { key: 'language', label: 'Language' },
   { key: 'mood', label: 'Mood' },
   { key: 'version', label: 'Version' },
@@ -37,7 +43,7 @@ const FILTER_TABS: { id: string; label: string; facets: string[] }[] = [
   { id: 'tags', label: 'Tags', facets: ['tags'] },
   { id: 'availability', label: 'Availability', facets: ['availability', 'review'] },
   { id: 'folders', label: 'Folders', facets: ['folder'] },
-  { id: 'people', label: 'Artists', facets: ['artist'] },
+  { id: 'people', label: 'Artists', facets: ['artistTag'] },
   { id: 'release', label: 'Release', facets: ['language', 'mood', 'year'] },
 ];
 
@@ -57,7 +63,41 @@ const PARAM: Record<string, string> = { artist: 'artistId', folder: 'folderId' }
 const paramFor = (key: string) => PARAM[key] ?? key;
 
 const COLLAPSED = 8;
-const FILTERABLE_AT = 12;
+
+/** How the values of every filter field are arranged. */
+export type FacetOrder = 'count' | 'az' | 'za';
+const FACET_ORDERS: { value: FacetOrder; label: string; title: string }[] = [
+  { value: 'count', label: 'Most files', title: 'The values on the most files first' },
+  { value: 'az', label: 'A–Z', title: 'Alphabetical, A to Z' },
+  { value: 'za', label: 'Z–A', title: 'Alphabetical, Z to A' },
+];
+const ORDER_KEY = 'gcloud.facet-order';
+/** The fields where a file can have several values, so "all of them" means something. */
+const MULTI_MATCH = ['tags', 'artistTag'];
+const readOrder = (): FacetOrder => {
+  try {
+    const raw = localStorage.getItem(ORDER_KEY);
+    return raw === 'az' || raw === 'za' || raw === 'count' ? raw : 'count';
+  } catch { return 'count'; }
+};
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+/** Remembered on this device, like the folder arrangement. */
+export function useFacetOrder(): [FacetOrder, (o: FacetOrder) => void] {
+  const [order, setOrder] = useState<FacetOrder>(readOrder);
+  const set = (o: FacetOrder) => {
+    setOrder(o);
+    try { localStorage.setItem(ORDER_KEY, o); } catch { /* private mode */ }
+  };
+  return [order, set];
+}
+
+/** The values of one field in the chosen order. The server sends them most files first. */
+export function arrangeFacet(values: FacetValue[], order: FacetOrder, label: (v: string) => string = (v) => v) {
+  if (order === 'count') return values;
+  const sorted = [...values].sort((a, b) => collator.compare(label(String(a.value)), label(String(b.value))));
+  return order === 'za' ? sorted.reverse() : sorted;
+}
 
 /** How many files each category shows before it offers to open in full. */
 const PER_SECTION = 12;
@@ -98,6 +138,11 @@ export interface AssetSearch {
   setPageSize: (size: number) => void;
   nextPage: () => void;
   resolve: (key: string, name: string) => string;
+  /** Several picked in one of tags or artists: files with all of them, not any. */
+  matchAll: boolean;
+  setMatchAll: (on: boolean) => void;
+  /** How a search with operators was read; null for plain words. */
+  parsed: ParsedQuery | null;
 }
 
 export function useAssetSearch(
@@ -132,10 +177,11 @@ export function useAssetSearch(
   const query = useMemo(() => ({
     q,
     availability: selected.availability, family: selected.family, type: selected.type,
-    artistId: selected.artist, language: selected.language, mood: selected.mood,
+    artistId: selected.artist, artistTag: selected.artistTag, language: selected.language, mood: selected.mood,
     tags: selected.tags, version: selected.version, year: selected.year,
     folderId: selected.folder,
     review: selected.review,
+    match: params.get('match') === 'all' ? 'all' : undefined,
     sort,
     page,
     limit: pageSize === 0 ? 5000 : pageSize,
@@ -209,9 +255,20 @@ export function useAssetSearch(
     setParams(next);
   };
 
+  const matchAll = params.get('match') === 'all';
+  const setMatchAll = (on: boolean) => {
+    const next = new URLSearchParams(params);
+    if (on) next.set('match', 'all');
+    else next.delete('match');
+    next.delete('page');
+    setParams(next);
+  };
+
+  // The filters go; how several in one field combine is a way of working, so it stays.
   const clearAll = () => {
     const next = new URLSearchParams();
     if (q) next.set('q', q);
+    if (matchAll) next.set('match', 'all');
     if (rawSize != null) next.set('size', rawSize);
     for (const [key, value] of Object.entries(pinned)) next.set(key, value);
     setParams(next);
@@ -266,25 +323,103 @@ export function useAssetSearch(
     setSort,
     nextPage,
     resolve,
+    matchAll,
+    setMatchAll,
+    parsed: (grouped ? groups?.parsed : data?.parsed) ?? null,
   };
 }
 
 
-export function SearchToolbar({
-  search, onOpenFilters, showCount = true, countNoun = 'file',
-}: {
-  search: AssetSearch;
-  onOpenFilters: () => void;
-  showCount?: boolean;
-  countNoun?: string;
-}) {
-  const {
-    isLoading, isFetching, activeCount, clearAll, sort, setSort,
-    visible, total, canGroup, grouped, setGrouped,
-  } = search;
+/**
+ * Filters, beside the search box it narrows. It sits at the right-hand end of
+ * the search bar's row rather than in the toolbar below, so the box and what
+ * refines it read as one control.
+ */
+export function FiltersButton({
+  search, onOpen, className = '',
+}: { search: AssetSearch; onOpen: () => void; className?: string }) {
+  const { activeCount } = search;
+  return (
+    <button
+      type="button"
+      className={`btn ${activeCount > 0 ? 'btn-primary' : 'btn-secondary'} filters-btn ${className}`}
+      onClick={onOpen}
+      aria-label={activeCount > 0 ? `Filters, ${activeCount} on` : 'Filters'}
+    >
+      <SlidersHorizontal size={15} />
+      <span>Filters</span>
+      {activeCount > 0 && <span className="filters-btn-count">{activeCount}</span>}
+    </button>
+  );
+}
+
+/**
+ * Count of what matched, and the way to clear the filters — the left-hand end
+ * of the line under a search box.
+ */
+export function SearchStatus({
+  search, showCount = true, countNoun = 'file',
+}: { search: AssetSearch; showCount?: boolean; countNoun?: string }) {
+  const { isLoading, isFetching, activeCount, clearAll, total } = search;
+  if (!(showCount || activeCount > 0 || search.parsed || (isFetching && !isLoading))) return null;
+  return (
+    <div className="row-tight search-status" style={{ flexWrap: 'wrap' }}>
+      {showCount && (
+        <span className="t-h3">
+          {isLoading ? 'Searching…' : `${total} ${total === 1 ? countNoun : `${countNoun}s`}`}
+        </span>
+      )}
+      {activeCount > 0 && (
+        <button className="btn btn-ghost btn-sm" onClick={clearAll}>
+          <X size={13} /> Clear {activeCount} filter{activeCount > 1 ? 's' : ''}
+        </button>
+      )}
+      {search.parsed && <QueryReadBack parsed={search.parsed} />}
+      {isFetching && !isLoading && <Loader2 size={14} color="var(--ink-3)" />}
+    </div>
+  );
+}
+
+/**
+ * Says back how a search with "and", "or" or quotes was read, so
+ * "raju singh + sonu nigam | event" is seen to mean what was meant.
+ */
+function QueryReadBack({ parsed }: { parsed: ParsedQuery }) {
+  return (
+    <span className="query-read" aria-label="How the search was read">
+      <span className="t-small">with</span>
+      {parsed.groups.map((group, g) => (
+        <span key={g} className="query-group">
+          {g > 0 && <span className="query-op or">or</span>}
+          {group.map((part, i) => (
+            <span key={`${g}-${i}`} className="query-part-wrap">
+              {i > 0 && <span className="query-op">and</span>}
+              <span className="query-part">{part}</span>
+            </span>
+          ))}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/**
+ * What can be done with the results: group them, check them against Drive,
+ * sort them. Sits beside the search box on Home, in the toolbar elsewhere.
+ */
+export function SearchActions({
+  search, size = 'sm',
+}: { search: AssetSearch; size?: 'sm' | 'md' }) {
+  const { sort, setSort, visible, canGroup, grouped, setGrouped } = search;
   const qc = useQueryClient();
   const toast = useToast();
+  const btn = size === 'sm' ? 'btn btn-secondary btn-sm' : 'btn btn-secondary';
+  const icon = size === 'sm' ? 13 : 15;
 
+  // A live check, against Google Drive itself, of every file on screen: is it
+  // still there, out of the bin, the same size and contents the catalogue
+  // says? The answer is what each file's availability badge shows. Drive is
+  // edited by hand, so a badge can be out of date until somebody asks.
   const verifyPage = useMutation({
     mutationFn: () =>
       api<{ summary: Record<string, number> }>('/assets/verify-batch', {
@@ -303,65 +438,69 @@ export function SearchToolbar({
     onError: (e: Error) => toast({ kind: 'danger', title: 'Could not check these files', body: e.message }),
   });
 
-  const hasStatus = showCount || activeCount > 0 || (isFetching && !isLoading);
-
   return (
-    <div className="spread search-toolbar" style={{ flexWrap: 'wrap', gap: 10 }}>
-      {hasStatus && (
-        <div className="row-tight" style={{ flexWrap: 'wrap' }}>
-          {showCount && (
-            <span className="t-h3">
-              {isLoading ? 'Searching…' : `${total} ${total === 1 ? countNoun : `${countNoun}s`}`}
-            </span>
-          )}
-          {activeCount > 0 && (
-            <button className="btn btn-ghost btn-sm" onClick={clearAll}>
-              <X size={13} /> Clear {activeCount} filter{activeCount > 1 ? 's' : ''}
-            </button>
-          )}
-          {isFetching && !isLoading && <Loader2 size={14} color="var(--ink-3)" />}
-        </div>
+    <>
+      {canGroup && (
+        <button
+          className={btn}
+          onClick={() => setGrouped(!grouped)}
+          title={grouped
+            ? 'Show one ranked list instead of a section per category'
+            : 'Group the results into songs, videos, images and documents'}
+          aria-pressed={grouped}
+        >
+          {grouped ? <LayoutList size={icon} /> : <Rows3 size={icon} />}
+          {grouped ? 'One list' : 'By category'}
+        </button>
       )}
 
+      <button
+        className={btn}
+        disabled={verifyPage.isPending || visible.length === 0}
+        onClick={() => verifyPage.mutate()}
+        title={`Checks each of the ${visible.length} files on screen in Google Drive right now — still there, not in the bin, same size and contents — and updates its availability badge. Reads details only; nothing is downloaded or changed.`}
+      >
+        {verifyPage.isPending ? <Loader2 size={icon} className="spin" /> : <ShieldCheck size={icon} />}
+        Verify {visible.length} in Drive
+      </button>
+
+      <Select
+        style={{ width: 'auto' }}
+        className={size === 'md' ? 'select-md' : ''}
+        value={sort}
+        onChange={setSort}
+        options={pairs(SORTS)}
+        ariaLabel="Sort results"
+      />
+    </>
+  );
+}
+
+export function SearchToolbar({
+  search, onOpenFilters, showCount = true, countNoun = 'file', showFilters = true,
+}: {
+  search: AssetSearch;
+  onOpenFilters?: () => void;
+  showCount?: boolean;
+  countNoun?: string;
+  /** Off where the Filters button already sits beside the search box. */
+  showFilters?: boolean;
+}) {
+  const { activeCount } = search;
+  return (
+    <div className="spread search-toolbar" style={{ flexWrap: 'wrap', gap: 10 }}>
+      <SearchStatus search={search} showCount={showCount} countNoun={countNoun} />
+
       <div className="toolbar">
-        {canGroup && (
+        <SearchActions search={search} />
+        {showFilters && onOpenFilters && (
           <button
-            className="btn btn-secondary btn-sm"
-            onClick={() => setGrouped(!grouped)}
-            title={grouped
-              ? 'Show one ranked list instead of a section per category'
-              : 'Group the results into songs, videos, images and documents'}
-            aria-pressed={grouped}
+            className={activeCount > 0 ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'}
+            onClick={onOpenFilters}
           >
-            {grouped ? <LayoutList size={13} /> : <Rows3 size={13} />}
-            {grouped ? 'One list' : 'By category'}
+            <SlidersHorizontal size={13} /> Filters{activeCount > 0 ? ` · ${activeCount}` : ''}
           </button>
         )}
-
-        <button
-          className="btn btn-secondary btn-sm"
-          disabled={verifyPage.isPending || visible.length === 0}
-          onClick={() => verifyPage.mutate()}
-          title="Runs a live check against storage for every file on this page"
-        >
-          {verifyPage.isPending ? <Loader2 size={13} /> : <ShieldCheck size={13} />}
-          Verify these {visible.length}
-        </button>
-
-        <Select
-          style={{ width: 'auto' }}
-          value={sort}
-          onChange={setSort}
-          options={pairs(SORTS)}
-          ariaLabel="Sort results"
-        />
-
-        <button
-          className={activeCount > 0 ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'}
-          onClick={onOpenFilters}
-        >
-          <SlidersHorizontal size={13} /> Filters{activeCount > 0 ? ` · ${activeCount}` : ''}
-        </button>
       </div>
     </div>
   );
@@ -499,7 +638,7 @@ export function SearchResults({
 
 
 function FacetGroup({
-  facetKey, label, hint, values, selected, resolve, onToggle, resetKey,
+  facetKey, label, hint, values: raw, selected, resolve, onToggle, resetKey, order,
 }: {
   facetKey: string;
   label: string;
@@ -509,11 +648,15 @@ function FacetGroup({
   resolve: (name: string) => string;
   onToggle: (value: string) => void;
   resetKey: string;
+  order: FacetOrder;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [filter, setFilter] = useState('');
 
   useEffect(() => { setFilter(''); }, [resetKey]);
+
+  const display = (name: string) => (facetKey === 'review' ? REVIEW_LABEL[name] ?? name : name);
+  const values = useMemo(() => arrangeFacet(raw, order, display), [raw, order, facetKey]);
 
   const isOn = (f: FacetValue) => selected.includes(resolve(String(f.value)));
 
@@ -539,15 +682,24 @@ function FacetGroup({
         {hint && <HelpTip text={hint} />}
       </div>
 
-      {(expanded || filter.trim()) && values.length > FILTERABLE_AT && (
-        <input
-          className="input"
-          style={{ marginBottom: 8, fontSize: 14.5, padding: '6px 9px' }}
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder={`Filter ${label.toLowerCase()}…`}
-          aria-label={`Filter ${label} values`}
-        />
+      {/* There whenever some values are out of sight: a tag put on one file
+          has a count of one and sorts behind the first eight. */}
+      {values.length > COLLAPSED && (
+        <div className="facet-search">
+          <Search size={14} color="var(--ink-3)" aria-hidden />
+          <input
+            className="input"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder={`Search ${label.toLowerCase()}…`}
+            aria-label={`Search ${label}`}
+          />
+          {filter && (
+            <button type="button" className="btn btn-ghost btn-icon" onClick={() => setFilter('')} aria-label={`Clear the ${label} search`}>
+              <X size={13} />
+            </button>
+          )}
+        </div>
       )}
 
       <div className="facet-chips">
@@ -566,7 +718,7 @@ function FacetGroup({
               {facetKey === 'availability' ? (
                 <AvailabilityBadge status={name as Availability} />
               ) : (
-                <span className="facet-chip-name">{facetKey === 'review' ? REVIEW_LABEL[name] ?? name : name}</span>
+                <span className="facet-chip-name">{display(name)}</span>
               )}
               <span className="facet-chip-count">{f.count}</span>
             </button>
@@ -603,7 +755,35 @@ export function FiltersDialog({
   hide?: string[];
   resetKey: string;
 }) {
-  const { facets, total, selected, activeCount, toggle, clearAll, resolve } = search;
+  const {
+    facets, total, selected, activeCount, toggle, clearAll, resolve, matchAll, setMatchAll,
+  } = search;
+  const [order, setOrder] = useFacetOrder();
+
+  // Tags, one field per category — Song, Artist, Event, Mood and the rest —
+  // rather than one list of hundreds mixing all of them. The categories are
+  // the ones the tag picker files tags into; anything else is Custom.
+  const { data: sections } = useTagSections();
+  const tagGroups = useMemo(() => {
+    const values = facets.tags ?? [];
+    if (!sections?.length) return [{ group: 'Tags', values }];
+    const groupOf = new Map<string, string>();
+    for (const sec of sections) for (const name of sec.names) {
+      const key = normaliseTag(name);
+      if (!groupOf.has(key)) groupOf.set(key, sec.group);
+    }
+    // Artist tags are the Artist field, on the Artists tab.
+    const groupOrder = [...sections.map((sec) => sec.group).filter((g) => g !== 'Custom' && g !== 'Artist'), 'Custom'];
+    const buckets = new Map<string, FacetValue[]>(groupOrder.map((g) => [g, []]));
+    for (const v of values) {
+      const group = groupOf.get(normaliseTag(String(v.value))) ?? 'Custom';
+      if (group === 'Artist') continue;
+      (buckets.get(group) ?? buckets.get('Custom')!).push(v);
+    }
+    return groupOrder.map((group) => ({ group: `${group} tags`, values: buckets.get(group) ?? [] }))
+      .filter((g) => g.values.length > 0);
+  }, [facets.tags, sections]);
+
   const tabs = FILTER_TABS
     .map((tab) => ({ ...tab, facets: tab.facets.filter((f) => !hide.includes(f)) }))
     .filter((tab) => tab.facets.length > 0);
@@ -627,7 +807,7 @@ export function FiltersDialog({
         </>
       }
     >
-      <div className="tabs" style={{ marginBottom: 20 }}>
+      <div className="tabs" style={{ marginBottom: 14 }}>
         {tabs.map((t) => {
           const count = t.facets.reduce((n, key) => n + (selected[key]?.length ?? 0), 0);
           return (
@@ -639,22 +819,70 @@ export function FiltersDialog({
         })}
       </div>
 
+      <div className="facet-arrange">
+        <span className="eyebrow">Arrange</span>
+        <div className="seg" role="radiogroup" aria-label="Arrange every field">
+          {FACET_ORDERS.map((o) => (
+            <button
+              key={o.value}
+              type="button"
+              role="radio"
+              aria-checked={order === o.value}
+              className={order === o.value ? 'on' : ''}
+              title={o.title}
+              onClick={() => setOrder(o.value)}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
+        {(active?.facets ?? []).some((k) => MULTI_MATCH.includes(k)) && (
+          <>
+            <span className="eyebrow facet-arrange-gap">Several picked</span>
+            <div className="seg" role="radiogroup" aria-label="When several are picked in one field">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={!matchAll}
+                className={!matchAll ? 'on' : ''}
+                onClick={() => setMatchAll(false)}
+                title="Files with any of the picked values"
+              >
+                Any of them
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={matchAll}
+                className={matchAll ? 'on' : ''}
+                onClick={() => setMatchAll(true)}
+                title="Only files with every picked value — two artists together, say"
+              >
+                All of them
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+
       <div className="facet-grid">
-        {(active?.facets ?? []).map((key) => {
+        {(active?.facets ?? []).flatMap((key) => {
           const facet = FACETS.find((f) => f.key === key)!;
-          return (
+          const groups = key === 'tags' ? tagGroups : [{ group: facet.label, values: facets[key] ?? [] }];
+          return groups.map((g) => (
             <FacetGroup
-              key={key}
+              key={`${key}:${g.group}`}
               facetKey={key}
-              label={facet.label}
-              hint={facet.hint}
-              values={facets[key] ?? []}
+              label={g.group}
+              hint={key === 'tags' && groups.length > 1 ? undefined : facet.hint}
+              values={g.values}
               selected={selected[key] ?? []}
               resolve={(name) => resolve(key, name)}
               onToggle={(value) => toggle(key, value)}
               resetKey={resetKey}
+              order={order}
             />
-          );
+          ));
         })}
         {(active?.facets ?? []).every((key) => (facets[key] ?? []).length === 0) && (
           <div className="t-small">Nothing here to filter on for the current results.</div>

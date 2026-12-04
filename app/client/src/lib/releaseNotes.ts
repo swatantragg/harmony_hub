@@ -17,6 +17,27 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: 'SK-V6.2.0',
+    date: '2026-12-04',
+    headline: 'Search shows what a song or event has — and what it is missing — before the files, and every tag can be downloaded as an Excel sheet.',
+    highlights: [
+      'Search starts with a content inventory: the folders that match, how many audio, video, image and document files were found, and every kind of file — Master Audio, Song Cover, Lyrics and the rest — marked Available or Missing, with how many of them are there. The files follow, a section per kind.',
+      'Searching an event or folder name now finds the files in its subfolders too, not only the ones directly inside it.',
+      'Manage tags has a Download Excel button: one row per file and folder with its name, file type, Google Drive link, location (Folder 1 > Folder 2 > Folder 3) and a column for each tag category — Artist, Mood, Event and the rest. A new category gets its own column automatically; a cell is empty when there is no tag of that kind. Choose the folder, the order (folder A to Z or Z to A, name, file type), and which file types — mp3 and mp4, say, with or without the folders — and the button says how many rows that comes to.',
+      'Every folder’s ⋮ menu has Download tags (Excel), for that folder, its subfolders and all their files.',
+      'The sidebar closes to a bar of icons and opens when you point at it, then closes by itself. The pin at its top locks it open, and that is remembered on this device.',
+      'The version number now sits in the sidebar, just above your name.',
+      'Light, dark or system theme is now chosen from the profile menu at the bottom of the sidebar.',
+      'The search box shares its line with everything that acts on the results — By category, Verify in Drive, sorting and Filters — and pages use the whole width of the screen. The shortcut chips under the box are gone: each one is in Filters, and Home no longer repeats the Google Drive reminder shown at the top of every screen.',
+      'Fixed: a tag just added looked as though it had not taken, although searching for it found the file. Files in lists now show their tags; a tag added to a section comes first in it instead of behind “Show all”; tags put on files without a section are offered again under Custom; and pressing Enter straight after typing a new tag no longer skips the check for near spellings, which left the tag on the file but in no list.',
+      'Filters: every field — tags, artists, folders, types, years and the rest — can be arranged by most files, A to Z or Z to A, and the choice is remembered on this device. Tags come one field per category — Song tags, Artist tags, Event tags, Mood tags and so on — instead of one long mixed list, and any field with more than eight values has its own search box.',
+      'Search for several things at once: “Raju Singh and Sonu Nigam” (or + , &) finds the files with both; “Raju Singh + Sonu Nigam + event” the ones with both at an event, its subfolders included; “Raju Singh or Sonu Nigam” (or |) either; and “quotes” an exact phrase. The line under the box says how the search was read, and the “i” beside the title explains it all.',
+      'The Artist field in Filters is now the artists the files are tagged with — before, it only knew artists set up on a release, and was usually empty. Pick two artists and choose “All of them” to see only the files with both; “Any of them” is the other way. Artist tags have moved there from the Tags list.',
+      'Verify in Drive (it used to say “Verify these”) checks every file on screen in Google Drive right now — still there, not in the bin, the same size and contents — and updates its availability badge. Nothing is downloaded or changed.',
+      'Fixed: an “i” explanation could stick out past the right-hand edge of a narrow screen.',
+    ],
+  },
+  {
     version: 'SK-V6.1.1',
     date: '2026-12-02',
     headline: 'The folders match Google Drive exactly, and every folder can be arranged by name, size or number of files.',

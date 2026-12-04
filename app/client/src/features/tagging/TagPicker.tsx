@@ -224,14 +224,38 @@ export function TagPicker({
     setAcknowledged(false);
   };
 
-  const addCustom = () => {
+  const addCustom = async () => {
     if (!term) return;
     if (exact) { use(exact); return; }
-    if (suggestions.length > 0 && !acknowledged) { setAcknowledged(true); return; }
-    void registerTag(term, suggestions.length > 0, section).then(() => {
-      // A tag filed into a section has to show up as a chip in it, here and for
-      // everybody else, so the list it joined is no longer the one we fetched.
-      if (section) void qc.invalidateQueries({ queryKey: ['tag-sections'] });
+    // The look-up for near spellings runs a moment after typing stops, and
+    // Enter can beat it. Adding before it answered used to send the tag
+    // unchecked: the server, finding a near spelling, refused to register it,
+    // nothing said so, and the tag went on the file but never joined any list.
+    if (debounced.trim() !== term) {
+      const found = await fetchSimilarTags(term).catch(() => null);
+      if (found?.exact) { use(found.exact.name); return; }
+      if (found?.suggestions.length) {
+        setLibraryExact(null);
+        setLibrarySimilar(found.suggestions.map((s) => ({
+          name: s.name,
+          usageCount: s.usageCount,
+          source: 'library' as const,
+          applied: value.some((v) => isSameTag(v, s.name)),
+          confidence: s.confidence,
+        })));
+        setAcknowledged(true);
+        return;
+      }
+    } else if (suggestions.length > 0 && !acknowledged) {
+      setAcknowledged(true);
+      return;
+    }
+    void registerTag(term, suggestions.length > 0 || acknowledged, section).then(() => {
+      // The new tag has to show up as a chip — in its section, or under Custom —
+      // here and for everybody else, so the lists we fetched are out of date.
+      void qc.invalidateQueries({ queryKey: ['tag-sections'] });
+      void qc.invalidateQueries({ queryKey: ['tag-categories'] });
+      void qc.invalidateQueries({ queryKey: ['tags-manage'] });
     });
     use(term);
   };
@@ -241,7 +265,7 @@ export function TagPicker({
   const sectionOptions = useMemo(
     () => [
       { value: '', label: 'No section', hint: 'Stands on its own, as before' },
-      ...sections.map((s) => ({ value: s.group, label: s.group })),
+      ...sections.filter((s) => s.fileable !== false && s.group !== 'Custom').map((s) => ({ value: s.group, label: s.group })),
     ],
     [sections],
   );
@@ -290,7 +314,7 @@ export function TagPicker({
             style={{ maxWidth: 260 }}
             value={custom}
             onChange={(e) => { setCustom(e.target.value); setAcknowledged(false); }}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addCustom(); } }}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void addCustom(); } }}
             placeholder="e.g. Launch Week"
             aria-describedby="tag-suggestions"
           />
@@ -302,7 +326,7 @@ export function TagPicker({
             ariaLabel="Which section this tag joins"
             style={{ maxWidth: 190 }}
           />
-          <button type="button" className="btn btn-secondary btn-sm" onClick={addCustom} disabled={!term}>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => void addCustom()} disabled={!term}>
             <Plus size={13} /> Add
           </button>
         </div>

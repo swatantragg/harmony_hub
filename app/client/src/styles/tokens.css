@@ -50,6 +50,8 @@
   --r-xl: 22px;
   --r-pill: 999px;
   --sidebar-w: 268px;
+  /* The sidebar closed to its icons, on a wide screen. */
+  --rail-w: 64px;
   --topbar-h: 70px;
 
   /* ── Type scale ──────────────────────────────────────────────────────────

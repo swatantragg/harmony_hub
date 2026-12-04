@@ -61,10 +61,11 @@ function builtCss() {
 // update notice with a realistic number of bullets.
 const FIXTURES = `
 <div class="shell">
-  <aside class="sidebar"><div class="wordmark">GCloud</div>
+  <aside class="sidebar"><div class="sidebar-brand"><div class="row"><span class="wordmark">GCloud</span></div><button class="btn btn-ghost btn-icon nav-pin" aria-pressed="false"><svg width="16" height="16"></svg></button></div>
     <nav class="sidebar-nav"><div class="nav-group">
-      <a class="nav-item active">Everything</a><a class="nav-item">Storage health</a>
-      <a class="nav-item">Manage tags</a></div></nav>
+      <a class="nav-item active"><svg width="17" height="17"></svg><span class="nav-text">Everything</span></a><a class="nav-item"><svg width="17" height="17"></svg><span class="nav-text">Storage health</span><span class="badge-count">13000</span><span class="nav-dot danger"></span></a>
+      <a class="nav-item"><svg width="17" height="17"></svg><span class="nav-text">Manage tags</span></a></div></nav>
+    <div class="sidebar-foot"><div class="build-tag">SK-V6.2.0</div><button class="nav-item user-button"><span class="grow truncate nav-text"><span>Swatantra Goongoonalo</span><span class="t-small">Admin</span></span></button></div>
   </aside>
   <div class="main">
     <div class="topbar"><button class="btn btn-ghost btn-icon topbar-menu"><svg width="18" height="18"></svg></button>
@@ -77,13 +78,25 @@ const FIXTURES = `
           <div class="sync-history-list"><ul><li class="sync-run"><button class="sync-run-head"><span class="grow"><span class="sync-run-when">12 minutes ago</span><span class="sync-run-meta">Asked for by Swatantra Kumar · whole Drive · 1m 48s</span><span class="sync-run-summary">9,896 new files added, 3,840 new folders added.</span></span></button>
             <div class="sync-run-items"><ul><li class="sync-item"><svg width="13" height="13"></svg><span class="sync-kind info">Moved</span><span class="grow"><a class="sync-item-name">raag_final_master_v3_extended_mix_2026_mastered_for_streaming.wav</a><span class="sync-item-detail"> “Reels / Festival cuts 2026” → “Masters / 2026 / Festival cuts”</span></span></li></ul></div></li></ul></div>
         </div></div>
-      <button class="btn btn-ghost btn-icon theme-toggle"><svg width="17" height="17"></svg></button>
       <button class="btn btn-ghost btn-icon"><svg width="18" height="18"></svg></button>
       <a class="btn btn-primary topbar-drive"><svg width="16" height="16"></svg><span class="hide-on-phone">Add in Drive</span></a></div>
     <div class="sync-dock running"><div class="sync-dock-icon"><svg width="18" height="18"></svg></div><div class="grow" style="min-width:0">
       <div class="sync-dock-title">Reading all of Google Drive<span class="sync-dock-time">1m 04s</span></div>
       <div class="sync-dock-body">Reading the whole Drive — 1,240 folders and 3,400 files so far</div><div class="sync-dock-bar"><i></i></div></div></div>
     <div class="page stack-5">
+      <div class="home-search"><form class="search-row"><div class="searchbar lg"><svg width="20" height="20"></svg><input value="dil goongoonaye launch event teaser" aria-label="Search the library"></div>
+        <div class="search-row-actions"><button class="btn btn-secondary">By category</button><button class="btn btn-secondary">Verify 1,204 in Drive</button><button class="select select-trigger select-md" style="width:auto"><span class="select-value">Date added — newest first</span></button>
+        <button class="btn btn-primary filters-btn"><svg width="15" height="15"></svg><span>Filters</span><span class="filters-btn-count">3</span></button></div></form>
+        <div class="row-tight search-status"><span class="t-h3">1,204 files</span><button class="btn btn-ghost btn-sm">Clear 3 filters</button></div></div>
+      <div class="panel"><div class="table-scroll"><table class="tbl"><tbody><tr><td><div class="row-tight"><span style="width:30px;height:30px"></span><div style="min-width:0"><div class="truncate">raag_final_master_v3_extended_mix.wav</div><div class="row-tags"><span class="tag">Aaj Hai Faisla (Unreleased Classic)</span><span class="tag">NMACC Launch event</span><span class="tag">Romantic</span><span class="tag tag-more">+4</span></div></div></div></td></tr></tbody></table></div></div>
+      <section class="panel inventory"><div class="inventory-head"><div class="inventory-title"><span class="search-section-icon"><svg width="14" height="14"></svg></span><div style="min-width:0"><h2 class="t-h3">Content inventory</h2><div class="t-small truncate">For “dil goongoonaye launch event teaser” · 1,204 files in 31 folders</div></div></div>
+        <span class="inventory-score"><b>14/21</b> kinds available</span></div>
+        <div class="inventory-tiles">${['Folders', 'Audio', 'Video', 'Images', 'Documents'].map((l, i) => `<button class="inv-tile" data-family="${['Folder', 'Audio', 'Video', 'Image', 'Document'][i]}"><span class="inv-tile-icon"><svg width="16" height="16"></svg></span><span class="inv-tile-label">${l}</span><span class="inv-tile-count">12,431</span>${i === 4 ? '<span class="badge inv-badge" data-status="MISSING"><span class="dot"></span>Missing</span>' : '<span class="t-small inv-tile-bytes">482.6 GB</span>'}</button>`).join('')}</div>
+        <div class="inventory-block"><div class="inventory-block-head"><span class="eyebrow">Folders</span><span class="t-small">31</span></div>
+          <div class="inventory-folders"><a class="inv-folder"><span class="inv-folder-icon"><svg width="16" height="16"></svg></span><span class="inv-folder-main"><span class="inv-folder-name truncate">GG_Soft_Launch_Event_5th_May_Goongoonalo_Song_Creative</span><span class="t-small truncate">Goongoonalo Song Creative > GG Soft Launch Event > 2026 > Festival cuts</span></span><span class="inv-folder-meta"><span>12,431 files</span><span class="t-small">1,204 match</span></span></a></div></div>
+        <div class="inventory-block"><div class="inventory-block-head"><span class="eyebrow">Kinds of file</span><span class="t-small">14 available · 7 missing</span><div class="seg inventory-seg"><button class="on">All</button><button>Missing only</button></div></div>
+          <div class="inventory-types"><div class="inv-type-col" data-family="Video"><div class="inv-type-head"><span class="inv-tile-icon sm"></span>Video</div><ul class="inv-type-list"><li><button class="inv-type"><span class="inv-type-name">Artist / Investor Reel</span><span class="badge inv-badge" data-status="AVAILABLE"><span class="dot"></span>1,204 available</span></button></li><li><button class="inv-type"><span class="inv-type-name">BTS - Unedited Footage</span><span class="badge inv-badge" data-status="MISSING"><span class="dot"></span>Missing</span></button></li></ul></div></div></div>
+      </section>
       <div class="spread page-head">
         <h1 class="t-h1">Goongoonalo_Content_Mgt_Songs_2026-09-17.xlsx</h1>
         <div class="row"><button class="btn btn-primary">Sync from Drive now</button>
@@ -142,7 +155,6 @@ const FIXTURES = `
         <span class="arrange"><svg class="arrange-icon" width="14" height="14"></svg><button type="button" class="select select-trigger arrange-select" aria-label="Arrange files" style="width:auto"><span class="select-value">Least recently updated</span><svg width="15" height="15"></svg></button></span></div>
         <div class="panel rows"><div class="row-item"><span class="row-icon info"><svg width="20" height="20"></svg></span><span class="row-main"><span class="name-line"><span class="row-title">GG App Launch Event - 16th Jan</span><span class="new-badge changed">Moved</span></span></span>
         <span class="row-meta" title="Everything inside, its subfolders included"><span>12,431 files</span><b>482.6 GB</b></span></div></div></section>
-      <footer class="build-tag">SK-V6.1.1</footer>
     </div>
   </div>
 </div>

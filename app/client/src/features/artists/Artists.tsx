@@ -13,7 +13,7 @@ import { AssetDrawer } from '../assets/AssetDrawer';
 import { bytes, date, pluralise } from '../../lib/format';
 import type { Artist, ArtistFolder } from '../../lib/types';
 import {
-  FiltersDialog, SearchResults, SearchToolbar, useAssetSearch,
+  FiltersButton, FiltersDialog, SearchActions, SearchResults, SearchStatus, useAssetSearch,
 } from '../search/searchControls';
 import { InfoTip } from '../../components/InfoTip';
 
@@ -287,7 +287,8 @@ export function ArtistDetail() {
 
       {tab?.kind === 'assets' && (
         <div className="stack-3">
-          <div className="searchbar" style={{ maxWidth: 520 }}>
+          <div className="search-row">
+          <div className="searchbar">
             <Search size={17} color="var(--ink-3)" />
             <input
               value={text}
@@ -299,11 +300,13 @@ export function ArtistDetail() {
               <button className="btn btn-ghost btn-icon" onClick={() => setText('')} aria-label="Clear"><X size={15} /></button>
             )}
           </div>
+            <div className="search-row-actions">
+              <SearchActions search={search} />
+              <FiltersButton search={search} onOpen={() => setFiltersOpen(true)} />
+            </div>
+          </div>
 
-          <SearchToolbar
-            search={search}
-            onOpenFilters={() => setFiltersOpen(true)}
-          />
+          <SearchStatus search={search} />
 
           <SearchResults
             search={search}

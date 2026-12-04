@@ -18,7 +18,7 @@ const STEPS = [
   {
     anchor: '[data-tour="nav"]',
     title: 'Everything lives in the sidebar',
-    body: 'Artists hold songs, songs hold files. You can also press ⌘K anywhere to jump straight to a screen or a file without touching the mouse.',
+    body: 'Artists hold songs, songs hold files. The sidebar opens when you point at it and closes by itself — the pin at its top keeps it open. Your profile, the theme and the version are at its foot. You can also press ⌘K anywhere to jump straight to a screen or a file.',
   },
   {
     anchor: '[data-tour="drive"]',

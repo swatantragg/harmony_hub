@@ -7,6 +7,13 @@ import { fileListed } from '../services/listing.js';
 import * as storage from '../services/storage.js';
 import { escapeQuery, listFiles, FOLDER_MIME } from '../storage/drive.js';
 import { ROOTS } from '../config.js';
+import { FAMILIES } from '../catalogue.js';
+import { allTypes } from '../services/vocabulary.js';
+import { folderPaths } from '../services/folder-paths.js';
+import { normalise } from '../services/vocabulary.js';
+import {
+  artistTagIndex, describeQuery, groupsMatch, parseQuery,
+} from '../services/search-query.js';
 
 export const searchRouter = express.Router();
 searchRouter.use(authenticate);
@@ -15,21 +22,54 @@ const asArray = (v) => (v == null || v === '' ? [] : Array.isArray(v) ? v : Stri
 
 const languageOf = (row) => resolveLanguage(row.asset, row.song).language;
 
-function score(row, terms) {
-  if (!terms.length) return 0;
-  const fields = [
+/**
+ * What the folders above a file's own folder are called, and tagged.
+ *
+ * An event is usually a folder — "GG App Launch Event - 16th Jan" — with its
+ * reels, photos and cuts in folders inside it. Searching the event's name used
+ * to find only the files sitting directly in it; the ones a folder further down
+ * were invisible to it. Built once per search, and cached per folder.
+ */
+function ancestryIndex() {
+  const tree = folderPaths();
+  const cache = new Map();
+  return (folderId) => {
+    if (!folderId) return null;
+    if (cache.has(folderId)) return cache.get(folderId);
+    const above = tree.chainOf(folderId).slice(0, -1);
+    const out = above.length
+      ? { names: above.map((f) => f.name).join(' '), tags: above.flatMap((f) => f.tags ?? []).join(' ') }
+      : null;
+    cache.set(folderId, out);
+    return out;
+  };
+}
+
+/** Everything a search looks at for one file, with how much a hit in it counts. */
+function searchFields(row, above) {
+  return [
     [row.asset.displayName, 6],
     [row.asset.tags.join(' '), 6],
     [row.song?.title, 5],
     [row.artist?.name, 5],
     [row.folder?.name, 4],
     [row.folder?.tags?.join(' '), 3],
+    [above?.names, 2],
+    [above?.tags, 2],
     [row.asset.type, 3],
     [row.asset.description, 1],
     [languageOf(row), 1],
     [row.song?.mood, 1],
     [row.asset.originalName, 1],
   ];
+}
+
+/** All of a file's searchable text in one string, for the "and"/"or" parts of a search. */
+const haystack = (fields) => fields.map(([value]) => String(value || '').toLowerCase()).join('\n');
+
+function score(row, terms, ancestry = null, known = null) {
+  if (!terms.length) return 0;
+  const fields = known ?? searchFields(row, ancestry ? ancestry(row.folder?._id) : null);
   let total = 0;
   for (const term of terms) {
     if (row.asset.tags.some((t) => t.toLowerCase() === term)) total += 24;
@@ -57,9 +97,26 @@ function tally(rows, get) {
     .sort((a, b) => b.count - a.count || String(a.value).localeCompare(String(b.value)));
 }
 
-export function runSearch(query) {
-  const q = String(query.q || '').trim().toLowerCase();
-  const terms = q ? q.split(/\s+/) : [];
+export function runSearch(query, { withFacets = true } = {}) {
+  const parsed = parseQuery(query.q);
+  const { terms } = parsed;
+  // Several picked in one of the multi-value fields — tags, artists — means
+  // files with any of them, or, with match=all, files with every one.
+  const matchAll = query.match === 'all';
+  const artists = artistTagIndex();
+  /** A file's artists: its artist tags, and the artist of the release it is on. */
+  const artistsOf = (row) => {
+    const out = new Map();
+    for (const tag of row.asset.tags ?? []) {
+      const key = normalise(tag);
+      if (artists.has(key)) out.set(key, artists.get(key));
+    }
+    if (row.artist?.name) {
+      const key = normalise(row.artist.name);
+      if (key && !out.has(key)) out.set(key, artists.get(key) ?? row.artist.name);
+    }
+    return [...out.values()];
+  };
   const filters = {
     family: asArray(query.family),
     type: asArray(query.type),
@@ -69,6 +126,7 @@ export function runSearch(query) {
     availability: asArray(query.availability),
     version: asArray(query.version),
     artistId: asArray(query.artistId),
+    artistTag: asArray(query.artistTag),
     year: asArray(query.year),
     folderId: asArray(query.folderId),
     placement: asArray(query.placement),
@@ -83,8 +141,15 @@ export function runSearch(query) {
   let rows = allAssets();
 
   if (terms.length) {
+    const ancestry = ancestryIndex();
     rows = rows
-      .map((row) => ({ row, s: score(row, terms) }))
+      .map((row) => {
+        const fields = searchFields(row, ancestry(row.folder?._id));
+        // With "and", "or" or a quote, which files match is decided by the
+        // groups; the words still decide the order.
+        if (parsed.boolean && !groupsMatch(haystack(fields), parsed.groups)) return { row, s: 0 };
+        return { row, s: score(row, terms, ancestry, fields) };
+      })
       .filter((x) => x.s > 0)
       .sort((a, b) => b.s - a.s)
       .map((x) => ({ ...x.row, _score: x.s }));
@@ -101,12 +166,19 @@ export function runSearch(query) {
       availability: () => row.asset.availability?.status ?? 'UNVERIFIED',
       version: () => row.asset.version,
       artistId: () => row.artist?._id,
+      artistTag: () => artistsOf(row),
       year: () => (row.song ? String(new Date(row.song.releaseDate).getFullYear()) : null),
       folderId: () => row.folder?._id ?? 'none',
       placement: () => [row.song ? 'song' : 'unfiled', row.folder ? 'foldered' : 'loose'],
       review: () => (fileNeedsReview(row.asset) ? 'pending' : 'done'),
     }[key];
     const value = [].concat(get() ?? []);
+    if (key === 'artistTag') {
+      const have = new Set(value.map(normalise));
+      const want = filters.artistTag.map(normalise);
+      return matchAll ? want.every((k) => have.has(k)) : want.some((k) => have.has(k));
+    }
+    if (key === 'tags' && matchAll) return filters.tags.every((f) => value.includes(f));
     return filters[key].some((f) => value.includes(f));
   };
 
@@ -136,6 +208,17 @@ export function runSearch(query) {
 
   const results = [...base];
 
+  const sort = query.sort || (terms.length ? 'relevance' : 'newest');
+  results.sort(SORTERS[sort] || SORTERS.newest);
+
+  // What matched the words but is in the Drive bin or gone from Drive, and so
+  // is not a result. The inventory says how many, so "missing" can mean the
+  // files as well as the kinds of file.
+  const gone = hideGone && terms.length ? rows.filter((row) => !fileListed(row.asset)).length : 0;
+
+  const read = describeQuery(parsed);
+  if (!withFacets) return { results, facets: {}, sort, gone, terms, parsed: read };
+
   const facets = {
     family: tally(narrowed('family'), (r) => r.asset.family),
     type: tally(narrowed('type'), (r) => r.asset.type),
@@ -146,15 +229,14 @@ export function runSearch(query) {
     availability: tally(narrowed('availability'), (r) => r.asset.availability?.status ?? 'UNVERIFIED'),
     version: tally(narrowed('version'), (r) => r.asset.version),
     artist: tally(narrowed('artistId'), (r) => r.artist?.name),
+    // Artists as the files are tagged with them — the Artist field in Filters.
+    artistTag: tally(narrowed('artistTag'), artistsOf),
     year: tally(narrowed('year'), (r) => (r.song ? String(new Date(r.song.releaseDate).getFullYear()) : null)),
     // Only the files still waiting are worth a chip; "done" is everything else.
     review: tally(narrowed('review'), (r) => (fileNeedsReview(r.asset) ? 'pending' : null)),
   };
 
-  const sort = query.sort || (terms.length ? 'relevance' : 'newest');
-  results.sort(SORTERS[sort] || SORTERS.newest);
-
-  return { results, facets, sort };
+  return { results, facets, sort, gone, terms, parsed: read };
 }
 
 const updatedAt = (row) => Date.parse(row.asset.updatedAt || row.asset.createdAt);
@@ -266,7 +348,7 @@ searchRouter.get('/', async (req, res) => {
   }
 
   const cursor = decodeCursor(req.query.cursor);
-  const { results, facets, sort } = runSearch(req.query);
+  const { results, facets, sort, parsed } = runSearch(req.query);
 
   // A cursor is only meaningful under the ordering it was issued for. Changing
   // the sort restarts from the top rather than landing somewhere arbitrary.
@@ -296,6 +378,7 @@ searchRouter.get('/', async (req, res) => {
       ? encodeCursor({ s: sort, k: SORT_KEY[sort]?.(last) ?? null, id: last.asset.assetId })
       : null,
     verifiedLive: req.query.verify === 'live',
+    parsed,
   });
 });
 
@@ -315,7 +398,7 @@ searchRouter.get('/grouped', (req, res) => {
   }
   const perSection = Math.min(PER_SECTION_MAX, Math.max(1, Number(req.query.perSection) || 12));
 
-  const { results, facets, sort } = runSearch(req.query);
+  const { results, facets, sort, parsed } = runSearch(req.query);
 
   const buckets = new Map();
   for (const row of results) {
@@ -341,7 +424,154 @@ searchRouter.get('/grouped', (req, res) => {
     })
     .filter((g) => g.total > 0);
 
-  res.json({ groups, facets, sort, total: results.length, perSection, q });
+  res.json({ groups, facets, sort, total: results.length, perSection, q, parsed });
+});
+
+// ── What a search found, before the files ───────────────────────────────────
+// Somebody searching a song or an event name wants the shape of it first:
+// which folders it has, how much audio, video, artwork and paperwork, and which
+// kinds of file it has none of yet. The files come after, a section per kind.
+
+const FAMILY_LABEL = { Audio: 'Audio', Video: 'Video', Image: 'Images', Document: 'Documents' };
+const INVENTORY_FOLDERS_MAX = 48;
+
+/**
+ * How well a folder's own name, tags and description match. Not its parents':
+ * every folder inside a matching one would match too, and the list would be
+ * the whole subtree. Those are listed when they hold matching files.
+ */
+function folderScore(folder, terms) {
+  const fields = [
+    [folder.name, 6],
+    [(folder.tags ?? []).join(' '), 6],
+    [folder.description, 1],
+  ];
+  let total = 0;
+  for (const term of terms) {
+    if ((folder.tags ?? []).some((t) => String(t).toLowerCase() === term)) total += 24;
+    for (const [value, weight] of fields) {
+      const hay = String(value || '').toLowerCase();
+      if (!hay) continue;
+      if (hay === term) total += weight * 3;
+      else if (hay.startsWith(term)) total += weight * 2;
+      else if (hay.includes(term)) total += weight;
+    }
+  }
+  return total;
+}
+
+export function searchInventory(query) {
+  const { results, gone, terms, parsed } = runSearch(query, { withFacets: false });
+  const tree = folderPaths();
+
+  // Kinds of file: the four families, always all four, so a family with
+  // nothing in it is listed as missing rather than left out.
+  const families = FAMILIES.map((key) => ({ key, label: FAMILY_LABEL[key] ?? key, count: 0, bytes: 0 }));
+  const familyAt = new Map(families.map((f) => [f.key, f]));
+  const other = { key: 'Other', label: 'Other', count: 0, bytes: 0 };
+
+  // Kinds of file, finer: every asset type the library knows, with how many
+  // of the results are of it. One with none is what is missing.
+  const known = allTypes();
+  const typeRows = new Map(known.map((t) => [t.type, {
+    type: t.type, family: t.family, custom: Boolean(t.custom), count: 0,
+  }]));
+
+  // Folders the results are in, directly.
+  const holding = new Map();
+
+  for (const row of results) {
+    const { asset } = row;
+    const family = familyAt.get(asset.family) ?? other;
+    family.count += 1;
+    family.bytes += asset.drive?.sizeBytes ?? 0;
+
+    const typeRow = typeRows.get(asset.type);
+    if (typeRow) typeRow.count += 1;
+    else if (asset.type) {
+      typeRows.set(asset.type, { type: asset.type, family: asset.family ?? 'Document', custom: true, count: 1 });
+    }
+
+    const home = asset.folderId && tree.byId.has(asset.folderId) ? asset.folderId : null;
+    if (home) holding.set(home, (holding.get(home) ?? 0) + 1);
+  }
+
+  // Folders: the ones whose own name or tags match come first, best match
+  // first; then the ones that only hold matching files, fullest first.
+  const candidates = new Map();
+  if (terms.length) {
+    for (const folder of tree.byId.values()) {
+      const s = folderScore(folder, terms);
+      if (s > 0) candidates.set(folder._id, { folder, score: s, matchedBy: 'name' });
+    }
+  }
+  for (const [id, count] of holding) {
+    if (!candidates.has(id)) candidates.set(id, { folder: tree.byId.get(id), score: 0, matchedBy: 'files' });
+    candidates.get(id).matchedFiles = count;
+  }
+
+  const ranked = [...candidates.values()].sort((a, b) =>
+    (a.matchedBy === b.matchedBy ? 0 : a.matchedBy === 'name' ? -1 : 1)
+    || b.score - a.score
+    || (b.matchedFiles ?? 0) - (a.matchedFiles ?? 0)
+    || a.folder.name.localeCompare(b.folder.name));
+
+  // Every file below each listed folder, for the "12 files" beside it. Only
+  // walked for the folders actually returned.
+  const shown = ranked.slice(0, INVENTORY_FOLDERS_MAX);
+  const listedFiles = new Map();
+  if (shown.length) {
+    for (const { asset } of allAssets()) {
+      if (!fileListed(asset) || !asset.folderId || !tree.byId.has(asset.folderId)) continue;
+      listedFiles.set(asset.folderId, (listedFiles.get(asset.folderId) ?? 0) + 1);
+    }
+  }
+  const deepCount = (folderId) => {
+    let n = 0;
+    for (const id of tree.subtree(folderId)) n += listedFiles.get(id) ?? 0;
+    return n;
+  };
+
+  const familyOrder = new Map([...FAMILIES, 'Other'].map((f, i) => [f, i]));
+  const types = [...typeRows.values()]
+    .map((t, i) => ({ ...t, _i: i }))
+    .sort((a, b) => (familyOrder.get(a.family) ?? 9) - (familyOrder.get(b.family) ?? 9) || a._i - b._i)
+    .map(({ _i, ...t }) => ({ ...t, status: t.count > 0 ? 'available' : 'missing' }));
+
+  return {
+    q: String(query.q ?? '').trim(),
+    parsed,
+    total: results.length,
+    gone,
+    families: other.count ? [...families, other] : families,
+    types: {
+      available: types.filter((t) => t.count > 0).length,
+      expected: types.length,
+      rows: types,
+    },
+    folders: {
+      total: ranked.length,
+      data: shown.map(({ folder, matchedBy, matchedFiles = 0 }) => ({
+        _id: folder._id,
+        name: folder.name,
+        path: tree.pathOf(folder._id).slice(0, -1).join(' > '),
+        tags: folder.tags ?? [],
+        matchedBy,
+        matchedFiles,
+        fileCount: deepCount(folder._id),
+        subfolderCount: tree.childrenOf(folder._id).length,
+        driveWebViewLink: folder.driveWebViewLink ?? null,
+      })),
+    },
+  };
+}
+
+searchRouter.get('/inventory', (req, res) => {
+  const q = String(req.query.q ?? '');
+  if (q.length > 200) {
+    return problem(res, 422, 'Unprocessable Entity', 'That search term is too long.');
+  }
+  res.json(searchInventory(req.query));
 });
 
 searchRouter.get('/facets', (req, res) => {
@@ -352,7 +582,10 @@ searchRouter.get('/facets', (req, res) => {
 searchRouter.get('/quick', (req, res) => {
   const q = String(req.query.q || '').trim().toLowerCase();
   if (!q) return res.json({ assets: [], tags: [], folders: [], songs: [], artists: [] });
-  const hit = (s) => String(s || '').toLowerCase().includes(q);
+  // "raju singh + sonu nigam" offers both artists, not a tag spelled that way.
+  const parts = parseQuery(q);
+  const wanted = parts.boolean ? parts.groups.flat().map((c) => c.text) : [q];
+  const hit = (s) => wanted.some((w) => String(s || '').toLowerCase().includes(w));
   const { results } = runSearch({ q });
 
   const rows = allAssets();

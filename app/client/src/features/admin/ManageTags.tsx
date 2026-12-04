@@ -2,8 +2,9 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Tags, Search, Pencil, Trash2, ExternalLink, Loader2, AlertTriangle, Merge,
+  Tags, Search, Pencil, Trash2, ExternalLink, Loader2, AlertTriangle, Merge, FileSpreadsheet,
 } from 'lucide-react';
+import { TagExportDialog } from '../tagging/TagExportDialog';
 import { ApiError, api } from '../../lib/api';
 import { ConfirmDialog, EmptyState, Modal, Skeleton, useToast } from '../../components/ui';
 import { AssetList } from '../assets/AssetCard';
@@ -245,6 +246,7 @@ export function ManageTags() {
   const [renaming, setRenaming] = useState<ManagedTag | null>(null);
   const [deleting, setDeleting] = useState<ManagedTag | null>(null);
   const [openAsset, setOpenAsset] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
   const qc = useQueryClient();
   const toast = useToast();
 
@@ -312,6 +314,9 @@ export function ManageTags() {
           </div>
         </div>
         <div className="row-tight" style={{ flexWrap: 'wrap' }}>
+          <button className="btn btn-primary" onClick={() => setExporting(true)}>
+            <FileSpreadsheet size={15} /> Download Excel
+          </button>
           <div className="row-tight">
             <Search size={14} color="var(--ink-3)" />
             <input
@@ -370,6 +375,7 @@ export function ManageTags() {
       )}
 
       {renaming && <RenameDialog tag={renaming} onClose={() => setRenaming(null)} />}
+      {exporting && <TagExportDialog onClose={() => setExporting(false)} />}
 
       {deleting && (
         <ConfirmDialog

@@ -292,6 +292,7 @@ app.use('/api/songs', songsRouter);
 app.use('/api/assets/:id/download', limiter(env.RATE_LIMIT_HEAVY_MAX));
 app.use('/api/assets/:id/purge', limiter(env.RATE_LIMIT_HEAVY_MAX));
 app.use('/api/assets/:id/restore', limiter(env.RATE_LIMIT_HEAVY_MAX));
+app.use('/api/tags/export.xlsx', limiter(env.RATE_LIMIT_HEAVY_MAX));
 app.use('/api/assets', assetsRouter);
 app.use('/api/review', reviewRouter);
 app.use('/api/search', searchRouter);

@@ -106,33 +106,75 @@ const columnName = (index) => {
   }
   return name;
 };
-function cell(ref, value, { header = false } = {}) {
-  if (value == null || value === '') return `<c r="${ref}"${header ? ' s="1"' : ''}/>`;
+// Cell styles, as indexes into cellXfs in styles.xml below.
+const STYLE = { plain: 0, header: 1, link: 2 };
+
+function cell(ref, value, { header = false, style = header ? STYLE.header : STYLE.plain } = {}) {
+  const s = style ? ` s="${style}"` : '';
+  if (value == null || value === '') return `<c r="${ref}"${s}/>`;
 
   if (typeof value === 'number' && Number.isFinite(value)) {
-    return `<c r="${ref}"${header ? ' s="1"' : ''}><v>${value}</v></c>`;
+    return `<c r="${ref}"${s}><v>${value}</v></c>`;
   }
   // Everything below is written as an inline string, which Excel still parses
   // for a leading formula character. See util/spreadsheet.js.
   let text = String(neutralise(value));
   if (text.length > CELL_MAX) text = `${text.slice(0, CELL_MAX - 20)}… [truncated]`;
-  return `<c r="${ref}" t="inlineStr"${header ? ' s="1"' : ''}><is><t xml:space="preserve">${esc(text)}</t></is></c>`;
+  return `<c r="${ref}" t="inlineStr"${s}><is><t xml:space="preserve">${esc(text)}</t></is></c>`;
 }
+
+// Excel refuses a sheet with more hyperlinks than this, and a link longer than
+// this one. Past either, the address is still in the cell as text.
+export const MAX_SHEET_LINKS = 65_000;
+const MAX_LINK_LENGTH = 2_000;
+
+/**
+ * True for an address that is safe to make clickable. Only http and https: a
+ * spreadsheet that opens `javascript:` or `file:` on a click is a spreadsheet
+ * somebody can be tricked with.
+ */
+export const linkable = (value) => {
+  const text = String(value ?? '');
+  return text.length > 0 && text.length <= MAX_LINK_LENGTH && /^https?:\/\/[^\s"<>]+$/i.test(text);
+};
+/**
+ * One worksheet. A column marked `link: true` has each address written as a
+ * real hyperlink — the cell shows the address, and a click opens it. Returns
+ * the sheet and the relationships the links need.
+ */
 function sheetXml({ columns, rows, freezeHeader = true, filter = true }) {
   const widths = columns
     .map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c.width ?? 18}" customWidth="1"/>`)
     .join('');
   const headerRow = `<row r="1">${columns.map((c, i) => cell(`${columnName(i)}1`, c.header, { header: true })).join('')}</row>`;
+  const links = [];
   const body = rows
     .map((row, r) => {
-      const cells = columns.map((c, i) => cell(`${columnName(i)}${r + 2}`, row[c.key])).join('');
+      const cells = columns.map((c, i) => {
+        const ref = `${columnName(i)}${r + 2}`;
+        const value = row[c.key];
+        if (c.link && links.length < MAX_SHEET_LINKS && linkable(value)) {
+          links.push({ ref, target: String(value) });
+          return cell(ref, value, { style: STYLE.link });
+        }
+        return cell(ref, value);
+      }).join('');
       return `<row r="${r + 2}">${cells}</row>`;
     })
     .join('');
+  const hyperlinks = links.length
+    ? `<hyperlinks>${links.map((l, i) => `<hyperlink ref="${l.ref}" r:id="rId${i + 1}"/>`).join('')}</hyperlinks>`
+    : '';
+  const rels = links.length
+    ? `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+${links.map((l, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${esc(l.target)}" TargetMode="External"/>`).join('\n')}
+</Relationships>`
+    : null;
   const lastColumn = columnName(Math.max(0, columns.length - 1));
   const lastRow = rows.length + 1;
-  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
 <sheetPr><outlinePr summaryBelow="1" summaryRight="1"/></sheetPr>
 <dimension ref="A1:${lastColumn}${Math.max(1, lastRow)}"/>
 <sheetViews><sheetView workbookViewId="0"${
@@ -143,7 +185,9 @@ function sheetXml({ columns, rows, freezeHeader = true, filter = true }) {
 <cols>${widths}</cols>
 <sheetData>${headerRow}${body}</sheetData>
 ${filter && rows.length ? `<autoFilter ref="A1:${lastColumn}${lastRow}"/>` : ''}
+${hyperlinks}
 </worksheet>`;
+  return { xml, rels };
 }
 const safeSheetName = (name, fallback) =>
   String(name ?? '').replace(/[:\\/?*[\]]/g, ' ').trim().slice(0, 31) || fallback;
@@ -175,9 +219,10 @@ ${named.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openx
 
     'xl/styles.xml': `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<fonts count="2">
+<fonts count="3">
 <font><sz val="11"/><name val="Calibri"/></font>
 <font><b/><sz val="11"/><color rgb="FF1F2430"/><name val="Calibri"/></font>
+<font><u/><sz val="11"/><color rgb="FF3F33C7"/><name val="Calibri"/></font>
 </fonts>
 <fills count="3">
 <fill><patternFill patternType="none"/></fill>
@@ -186,15 +231,18 @@ ${named.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openx
 </fills>
 <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="2">
+<cellXfs count="3">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
+<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`,
   };
   named.forEach((sheet, i) => {
-    files[`xl/worksheets/sheet${i + 1}.xml`] = sheetXml(sheet);
+    const { xml, rels } = sheetXml(sheet);
+    files[`xl/worksheets/sheet${i + 1}.xml`] = xml;
+    if (rels) files[`xl/worksheets/_rels/sheet${i + 1}.xml.rels`] = rels;
   });
   return zip(files, createdAt);
 }

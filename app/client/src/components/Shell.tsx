@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Home, Search, Users, Disc3, Share2, ShieldCheck, ScrollText,
   UserCog, HelpCircle, Bell, LogOut, Menu, Command, RotateCcw, Folder, Copy, UserCircle2,
-  RefreshCw, Tags, Inbox, ExternalLink, X, History,
+  RefreshCw, Tags, Inbox, ExternalLink, X, History, Pin, PinOff, Sun, Moon, Monitor,
 } from 'lucide-react';
-import { Brandmark, ThemeToggle, useClickOutside, useToast } from './ui';
+import { Brandmark, useClickOutside, useToast } from './ui';
+import { useTheme, type ThemePref } from '../app/theme';
 import { CommandPalette } from './CommandPalette';
 import { Tour } from './Tour';
 import { useSession, tour } from '../app/session';
@@ -47,6 +48,7 @@ export function Shell() {
   const toast = useToast();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
+  const nav = useAutoNav();
   const [showTour, setShowTour] = useState(!tour.done());
   // Files are added in Google Drive, and have no catalogue row until a sync
   // makes one — until then the library cannot show them. The server syncs on a
@@ -82,7 +84,7 @@ export function Shell() {
   });
   const waiting = pending?.total ?? 0;
 
-  useEffect(() => { setNavOpen(false); }, [location.pathname]);
+  useEffect(() => { setNavOpen(false); nav.settle(); }, [location.pathname]);
 
   useEffect(() => {
     if (!navOpen) return;
@@ -132,19 +134,41 @@ export function Shell() {
         onClick={() => setNavOpen(false)}
       >
         <Icon size={17} />
-        {entry.label}
+        <span className="nav-text">{entry.label}</span>
         {findings > 0 && <span className="badge-count">{findings}</span>}
         {badge > 0 && <span className="badge-count neutral">{badge}</span>}
+        {/* The counts do not fit the narrow bar; a dot says there is one. */}
+        {(findings > 0 || badge > 0) && <span className={`nav-dot ${findings > 0 ? 'danger' : ''}`} aria-hidden />}
       </NavLink>
     );
   };
 
   return (
-    <div className="shell">
+    <div className={`shell ${nav.pinned ? 'nav-pinned' : ''}`}>
       {navOpen && <div className="sidebar-scrim" onClick={() => setNavOpen(false)} aria-hidden />}
-      <aside className={`sidebar ${navOpen ? 'open' : ''}`} data-tour="nav">
+      {/* On a wide screen the sidebar is a narrow bar of icons that opens
+          while the pointer is over it, and closes again by itself — after a
+          page is picked, or when the pointer leaves. The pin keeps it open,
+          and that choice is remembered on this device. On a narrow screen it
+          is the drawer behind the menu button, as before. */}
+      <aside
+        className={`sidebar ${navOpen ? 'open' : ''} ${nav.expanded ? 'expanded' : ''}`}
+        data-tour="nav"
+        onMouseEnter={nav.enter}
+        onMouseLeave={nav.leave}
+      >
         <div className="sidebar-brand">
           <Brandmark />
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon nav-pin"
+            onClick={nav.togglePinned}
+            aria-pressed={nav.pinned}
+            aria-label={nav.pinned ? 'Unlock the sidebar — let it close by itself' : 'Lock the sidebar open'}
+            title={nav.pinned ? 'Unlock: let the sidebar close by itself' : 'Lock the sidebar open'}
+          >
+            {nav.pinned ? <PinOff size={16} /> : <Pin size={16} />}
+          </button>
         </div>
 
         <nav className="sidebar-nav">
@@ -163,13 +187,20 @@ export function Shell() {
             <div className="nav-group-label eyebrow">Getting started</div>
             <NavLink to="/help" className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`} data-tour="help" onClick={() => setNavOpen(false)}>
               <HelpCircle size={17} />
-              How GCloud works
+              <span className="nav-text">How GCloud works</span>
             </NavLink>
           </div>
         </nav>
 
         <div className="sidebar-foot">
-          <UserMenu name={user?.name ?? ''} role={user?.role ?? ''} onLogout={async () => { await logout(); navigate('/login'); }} />
+          {/* The version, just above whoever is signed in. */}
+          <div className="build-tag" title={`GCloud ${BUILD_TAG}`}>{BUILD_TAG}</div>
+          <UserMenu
+            name={user?.name ?? ''}
+            role={user?.role ?? ''}
+            onOpenChange={nav.hold}
+            onLogout={async () => { await logout(); navigate('/login'); }}
+          />
         </div>
       </aside>
 
@@ -229,8 +260,6 @@ export function Shell() {
             <SyncHistoryPanel status={driveSync} />
           </div>
 
-          <ThemeToggle />
-
           <NotificationBell
             feed={notifications}
             onNavigate={(to) => navigate(to)}
@@ -255,8 +284,6 @@ export function Shell() {
         <ReviewPrompt counts={pending} hidden={location.pathname === '/review' || !can('asset:edit')} onOpen={() => navigate('/review')} />
 
         <Outlet />
-
-        <footer className="build-tag">{BUILD_TAG}</footer>
       </div>
 
       <SyncDock />
@@ -300,7 +327,7 @@ function ReviewPrompt({
   ].filter(Boolean).join(' and ');
 
   return (
-    <div className="note indigo review-prompt" role="status" style={{ margin: '12px clamp(14px, 3vw, 32px) 0' }}>
+    <div className="note indigo review-prompt" role="status">
       <Inbox size={15} />
       <div className="grow">
         <b>Google Drive: {said}.</b>{' '}
@@ -322,8 +349,101 @@ function ReviewPrompt({
   );
 }
 
-function UserMenu({ name, role, onLogout }: { name: string; role: string; onLogout: () => void }) {
+const PIN_KEY = 'gcloud.nav-pinned';
+const readPinned = () => { try { return localStorage.getItem(PIN_KEY) === '1'; } catch { return false; } };
+const writePinned = (on: boolean) => { try { localStorage.setItem(PIN_KEY, on ? '1' : '0'); } catch { /* private mode */ } };
+
+/** How long the pointer rests on the bar before it opens, and is away before it closes. */
+const OPEN_DELAY = 90;
+const CLOSE_DELAY = 260;
+
+/**
+ * The sidebar's open and closed, on a wide screen.
+ *
+ * Closed to a bar of icons unless it is locked open. It opens when the pointer
+ * rests on it, and closes when the pointer leaves — or as soon as a page is
+ * picked, and then stays closed until the pointer has left, so the click that
+ * chose the page does not open it straight back up. It is held open while the
+ * profile menu is, because that menu lives inside it.
+ */
+function useAutoNav() {
+  const [pinned, setPinned] = useState(readPinned);
+  const [peek, setPeekState] = useState(false);
+  const [held, setHeld] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  const suppressed = useRef(false);
+  const peeking = useRef(false);
+  const setPeek = useCallback((on: boolean) => { peeking.current = on; setPeekState(on); }, []);
+
+  const clear = () => { if (timer.current) window.clearTimeout(timer.current); timer.current = undefined; };
+  useEffect(() => clear, []);
+
+  const enter = useCallback(() => {
+    clear();
+    if (suppressed.current) return;
+    timer.current = window.setTimeout(() => setPeek(true), OPEN_DELAY);
+  }, [setPeek]);
+  const leave = useCallback(() => {
+    clear();
+    suppressed.current = false;
+    timer.current = window.setTimeout(() => setPeek(false), CLOSE_DELAY);
+  }, [setPeek]);
+  /** A page was picked: close now, and stay closed until the pointer leaves. */
+  const settle = useCallback(() => {
+    clear();
+    if (peeking.current) suppressed.current = true;
+    setPeek(false);
+  }, [setPeek]);
+  const togglePinned = useCallback(() => {
+    setPinned((on) => { writePinned(!on); return !on; });
+    // Unlocked with the pointer still on it: it stays open until the pointer
+    // leaves, rather than snapping shut under the cursor.
+    setPeek(true);
+  }, [setPeek]);
+  const hold = useCallback((on: boolean) => setHeld(on), []);
+
+  return { pinned, expanded: pinned || peek || held, enter, leave, settle, togglePinned, hold };
+}
+
+const THEMES: { value: ThemePref; label: string; icon: typeof Sun }[] = [
+  { value: 'light', label: 'Light', icon: Sun },
+  { value: 'dark', label: 'Dark', icon: Moon },
+  { value: 'system', label: 'System', icon: Monitor },
+];
+
+/** Light, dark or the system's, in the profile menu. */
+function ThemeChoice() {
+  const { pref, resolved, set } = useTheme();
+  return (
+    <div className="theme-choice">
+      <span className="theme-choice-label">
+        Theme
+        {pref === 'system' && <span className="t-small"> · {resolved} now</span>}
+      </span>
+      <div className="seg" role="radiogroup" aria-label="Theme">
+        {THEMES.map(({ value, label, icon: Icon }) => (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={pref === value}
+            className={pref === value ? 'on' : ''}
+            onClick={() => set(value)}
+            title={value === 'system' ? 'Match this device’s setting' : `${label} theme`}
+          >
+            <Icon size={14} /> {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function UserMenu({
+  name, role, onLogout, onOpenChange,
+}: { name: string; role: string; onLogout: () => void; onOpenChange?: (open: boolean) => void }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => { onOpenChange?.(open); }, [open, onOpenChange]);
   const ref = useClickOutside<HTMLDivElement>(() => setOpen(false));
   const navigate = useNavigate();
   const toast = useToast();
@@ -331,7 +451,8 @@ function UserMenu({ name, role, onLogout }: { name: string; role: string; onLogo
   return (
     <div ref={ref} style={{ position: 'relative' }}>
       {open && (
-        <div className="panel" style={{ position: 'absolute', bottom: 'calc(100% + 8px)', left: 0, right: 0, padding: 6, zIndex: 40 }}>
+        <div className="panel user-menu" style={{ position: 'absolute', bottom: 'calc(100% + 8px)', left: 0, right: 0, padding: 6, zIndex: 40 }}>
+          <ThemeChoice />
           <button className="nav-item" onClick={() => { navigate('/profile'); setOpen(false); }}>
             <UserCircle2 size={16} /> View profile
           </button>
@@ -349,7 +470,13 @@ function UserMenu({ name, role, onLogout }: { name: string; role: string; onLogo
           </button>
         </div>
       )}
-      <button className="nav-item" onClick={() => setOpen((v) => !v)} style={{ padding: 8 }}>
+      <button
+        className="nav-item user-button"
+        onClick={() => setOpen((v) => !v)}
+        style={{ padding: 8 }}
+        aria-expanded={open}
+        aria-label={`${name} — profile, theme and sign out`}
+      >
         <span
           style={{
             width: 30, height: 30, borderRadius: 9, background: 'var(--indigo-soft)', color: 'var(--indigo-deep)',
@@ -358,7 +485,7 @@ function UserMenu({ name, role, onLogout }: { name: string; role: string; onLogo
         >
           {initials(name)}
         </span>
-        <span className="grow truncate" style={{ textAlign: 'left' }}>
+        <span className="grow truncate nav-text" style={{ textAlign: 'left' }}>
           <span style={{ display: 'block', fontSize: 15, fontWeight: 600, color: 'var(--ink)' }}>{name}</span>
           <span className="t-small" style={{ fontSize: 13.5 }}>{role}</span>
         </span>
