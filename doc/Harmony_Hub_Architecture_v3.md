@@ -1165,13 +1165,16 @@ REST over HTTPS. All `/api` routes require a valid JWT except `/api/auth/*`, `/a
 | `DELETE` | `/api/folders/{id}` | Editor+ | Release files to the root, then trash the folder |
 | `POST` | `/api/folders/{id}/assets` | Editor+ | Move files in or out in bulk |
 | `GET` | `/api/folders/lookup/tree` | any | The whole tree, for the sidebar |
-| `GET` | `/api/search` | any | Universal search with facets, incl. `availability` |
+| `GET` | `/api/search` | any | Universal search with facets, incl. `availability` and `artistTag`. `q` takes `and` `+` `,` `&` (all), `or` `\|` (any) and `"quotes"` (exact phrase); `parsed` says how it was read. `match=all` makes several `tags` or `artistTag` values all required |
 | `GET` | `/api/search/facets` | any | Facet values and counts for the current query |
 | `GET` | `/api/search/quick` | any | Command-palette source |
+| `GET` | `/api/search/inventory` | any | What a search found before its files: matching folders, a count per family, every asset type marked available or missing, and matches in the Drive bin |
 | **`GET`** | **`/api/search/drive`** | **any** | **Query Drive directly; marks what is uncatalogued — §10.6** |
 | `GET` | `/api/tags` | any | Controlled and custom tag list |
 | `POST` | `/api/tags` | Editor+ | Create a custom tag |
 | `PATCH` | `/api/tags/{id}/promote` | Admin | Promote a custom tag to controlled |
+| `GET` | `/api/tags/export.xlsx` | any | Tags spreadsheet: asset name, file type, Drive link, location (`A > B > C`), one column per tag category. `folderId` (that folder and everything below it), `order` (`location`, `locationDesc`, `name`, `nameDesc`, `type`), `include` (`all`, `files`, `folders`), `types` (`mp3,mp4`; `folder` adds folder rows, `*` every file), `tagged=1` |
+| `GET` | `/api/tags/export/types` | any | The file types in the library, or under `folderId`, with counts — what the download dialog offers |
 | **`GET`** | **`/api/master-log`** | **any** | **The register of record: rows, column registry, facets, roll-up — §10.6** |
 | **`GET`/`POST`** | **`/api/master-log/export.xlsx`** | **any** | **Six-sheet workbook: register, summary, three roll-ups, provenance** |
 | **`GET`/`POST`** | **`/api/master-log/export.csv`** | **any** | **RFC 4180, BOM-prefixed, the chosen columns only** |

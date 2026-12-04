@@ -71,7 +71,62 @@ const FIXTURES = {
     { _id: 'fo3', name: '2024', path: 'Masters / 2024', depth: 1, assetCount: 4 },
   ],
   '/folders': { data: [folder('fo1', 'Masters'), { ...folder('fo2', 'Artwork'), origin: 'DRIVE', awaitingReview: true }] },
-  '/tags': { languages: ['Hindi'], moods: [], data: [] },
+  '/tags': { languages: ['Hindi'], moods: [], data: [], sections: [
+    { group: 'Mood / theme', names: ['Romantic', 'Sad'], searchable: false, fileable: true },
+    { group: 'Song', names: ['Aaona', 'Ankahee Baatein', 'Awargi', 'Beghar', 'Bemazaa', 'Chamkila Chand', 'Dil Se', 'Kabira', 'Zara Zara'], searchable: false, fileable: true },
+    { group: 'Event', names: ['Zed Launch Week', 'NMACC Launch event'], searchable: false, fileable: true },
+    { group: 'Artist', names: ['Raju Singh', 'Sonu Nigam', 'Hariharan'], searchable: false, fileable: true },
+    { group: 'Custom', names: ['Old label'], searchable: false, fileable: false },
+  ], categories: ['Mood / theme', 'Artist', 'Event', 'Recording', 'Custom'] },
+  '/tags/export/types': { folders: 3, files: 12, types: [{ type: 'mp3', count: 7 }, { type: 'mp4', count: 4 }, { type: 'wav', count: 1 }] },
+  '/tags/similar': { exact: null, suggestions: [] },
+  '/tags/manage': {
+    sections: [{ group: 'Artist', tags: [{ _id: null, key: 'raju', name: 'Raju', group: 'Artist', controlled: true, variants: ['Raju'], fileCount: 3, folderCount: 0 }] }],
+    totals: { tags: 1, unused: 0 },
+  },
+  '/search/inventory': {
+    q: 'dil', total: 5, gone: 2,
+    families: [
+      { key: 'Audio', label: 'Audio', count: 3, bytes: 3e7 },
+      { key: 'Video', label: 'Video', count: 2, bytes: 9e7 },
+      { key: 'Image', label: 'Images', count: 0, bytes: 0 },
+      { key: 'Document', label: 'Documents', count: 0, bytes: 0 },
+    ],
+    types: {
+      available: 2, expected: 4,
+      rows: [
+        { type: 'Master Audio', family: 'Audio', custom: false, count: 3, status: 'available' },
+        { type: 'Reel - BTS/MV', family: 'Video', custom: false, count: 2, status: 'available' },
+        { type: 'Song Cover', family: 'Image', custom: false, count: 0, status: 'missing' },
+        { type: 'Lyrics', family: 'Document', custom: false, count: 0, status: 'missing' },
+      ],
+    },
+    folders: {
+      total: 2,
+      data: [
+        { _id: 'fo1', name: 'Dil Goongoonaye', path: '', tags: [], matchedBy: 'name', matchedFiles: 3, fileCount: 12, subfolderCount: 2, driveWebViewLink: null },
+        { _id: 'fo3', name: 'Reels', path: 'Dil Goongoonaye > Promo', tags: [], matchedBy: 'files', matchedFiles: 2, fileCount: 2, subfolderCount: 0, driveWebViewLink: null },
+      ],
+    },
+  },
+  '/search/grouped': {
+    groups: [{ key: 'Audio', label: 'Songs & audio', total: 1, hasMore: false, filterable: true, data: [] }],
+    facets: {
+      tags: [
+        ['Romantic', 9], ['Dil Se', 8], ['Beghar', 7], ['Bemazaa', 6], ['Zara Zara', 5], ['Zed Launch Week', 5],
+        ['Awargi', 4], ['Aaona', 3], ['Ankahee Baatein', 2], ['NMACC Launch event', 2], ['Chamkila Chand', 1],
+        ['Kabira', 1], ['Sad', 1], ['Unfiled thing', 1], ['Raju Singh', 6],
+      ].map(([value, count]) => ({ value, count })),
+      year: [['2026', 5], ['2024', 3], ['2025', 1]].map(([value, count]) => ({ value, count })),
+      artistTag: [['Raju Singh', 6], ['Sonu Nigam', 4], ['Hariharan', 2]].map(([value, count]) => ({ value, count })),
+      family: [], type: [], availability: [], folder: [], artist: [], language: [], mood: [], version: [], review: [],
+    },
+    sort: 'relevance', total: 1, perSection: 12, q: 'dil',
+    parsed: { groups: [['raju singh', 'sonu nigam'], ['event']] },
+  },
+  '/dashboard': { counts: { assets: 1, artists: 0, songs: 0, activeShares: 0, needsReview: 0, openFindings: 0 }, health: { totalBytes: 0 }, recent: [], artists: [], activity: [], canSeeStorage: false, greetingName: 'Test' },
+  '/review/count': { newFiles: 0, changedFiles: 0, newFolders: 0, changedFolders: 0, files: 0, folders: 0, total: 0, driveUrl: null },
+  '/notifications': { data: [], unread: 0, counts: {}, tabs: [{ key: 'all', label: 'All' }] },
   '/admin/activity': {
     data: [{
       _id: 'e1', userId: 'u1', userName: 'Tester', userRole: 'Admin', action: 'ASSET_UPLOAD',
@@ -260,6 +315,12 @@ const { SyncHistoryPanel } = await server.ssrLoadModule('/src/components/SyncHis
 const { useDriveSync, useSyncStore } = await server.ssrLoadModule('/src/lib/sync.ts');
 const { ToastHost } = await server.ssrLoadModule('/src/components/ui.tsx');
 const { useSession } = await server.ssrLoadModule('/src/app/session.ts');
+const { ManageTags } = await server.ssrLoadModule('/src/features/admin/ManageTags.tsx');
+const { Dashboard } = await server.ssrLoadModule('/src/features/home/Dashboard.tsx');
+const { Shell } = await server.ssrLoadModule('/src/components/Shell.tsx');
+const { BUILD_TAG } = await server.ssrLoadModule('/src/lib/version.ts');
+const { useTheme } = await server.ssrLoadModule('/src/app/theme.ts');
+const { TagPicker } = await server.ssrLoadModule('/src/features/tagging/TagPicker.tsx');
 
 useSession.setState({
   loading: false,
@@ -364,7 +425,8 @@ await mount(el(FolderList));
 
 await press(rowNamed('Masters').querySelector('.row-menu-trigger'), 'folder menu trigger');
 const entries = [...document.querySelectorAll('.row-menu-item')].map((b) => b.textContent.trim());
-check('the menu opens with all five verbs', entries.length === 5, entries.join(', '));
+check('the menu opens with all six verbs', entries.length === 6, entries.join(', '));
+check('one of them downloads the folder’s tags', entries.includes('Download tags (Excel)'), entries.join(', '));
 
 const shareEntry = menuItem('Share folder');
 check('Share is offered on a folder whose files are all in subfolders', shareEntry && !shareEntry.disabled);
@@ -887,6 +949,287 @@ check('a set date offers an inline clear', !!clearBtn);
 await press(clearBtn, 'clear');
 check('clearing empties the field', dateTriggers()[0].textContent.includes('Any date'),
   dateTriggers()[0].textContent);
+
+// ── Downloads: the blob URL and the click on it are browser-only, so both are
+// recorded instead of performed.
+const downloads = [];
+URL.createObjectURL = () => 'blob:mock';
+URL.revokeObjectURL = () => {};
+dom.window.HTMLAnchorElement.prototype.click = function click() { downloads.push(this.download); };
+const exportCalls = () => calls.filter((c) => c.path === '/tags/export.xlsx');
+
+console.log('\nTags spreadsheet, from a folder menu');
+await mount(el(FolderList));
+await press(rowNamed('Masters').querySelector('.row-menu-trigger'), 'folder menu trigger');
+await press(menuItem('Download tags (Excel)'), 'Download tags (Excel)');
+check('it opens the download dialog', /Download tags as Excel/.test(modalTitle()), modalTitle());
+check('with the folder already chosen', /Masters/.test(document.querySelector('.modal')?.textContent ?? ''));
+const columnChips = [...document.querySelectorAll('.modal [aria-label="Columns in the spreadsheet"] .tag')].map((t) => t.textContent.trim());
+check('it lists the columns, one per tag category', ['Asset name', 'File type', 'Drive link', 'Location', 'Artist tags', 'Recording tags', 'Custom tags']
+  .every((c) => columnChips.includes(c)), columnChips.join(' | '));
+await press(document.querySelector('#tag-export-order'), 'order');
+await pickOption('Folder — Z to A');
+await press(footBtn(/Download/), 'Download .xlsx');
+await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+const folderExport = exportCalls().at(-1);
+check('it asks for that folder’s spreadsheet, Z to A, everything in it',
+  /folderId=fo1/.test(folderExport?.raw ?? '') && /order=locationDesc/.test(folderExport?.raw ?? '') && !/types=/.test(folderExport?.raw ?? ''),
+  folderExport?.raw);
+check('and the browser is handed a file', downloads.length === 1, downloads.join(', '));
+check('the dialog closes once it is done', !document.querySelector('.scrim'));
+
+console.log('\nTags spreadsheet, from Manage tags');
+await mount(el(ManageTags));
+const downloadBtn = [...document.querySelectorAll('.btn')].find((b) => /Download Excel/.test(b.textContent));
+check('Manage tags has a Download Excel button', !!downloadBtn);
+await press(downloadBtn, 'Download Excel');
+check('it opens on the whole library', /The whole library/.test(document.querySelector('.modal')?.textContent ?? ''));
+const typeChip = (label) => [...document.querySelectorAll('.modal .type-chips .chip')].find((c) => c.textContent.trim().startsWith(label));
+check('it offers the file types there are, with counts',
+  /mp3\s*7/.test(typeChip('mp3')?.textContent ?? '') && /mp4\s*4/.test(typeChip('mp4')?.textContent ?? '') && !!typeChip('Folders') && !!typeChip('All files'),
+  [...document.querySelectorAll('.modal .type-chips .chip')].map((c) => c.textContent).join(' | '));
+check('everything is chosen to start with', typeChip('Everything')?.getAttribute('aria-pressed') === 'true'
+  && /Download 15 rows/.test(footBtn(/Download/)?.textContent ?? ''), footBtn(/Download/)?.textContent);
+await press(typeChip('mp3'), 'mp3');
+await press(typeChip('mp4'), 'mp4');
+check('picking mp3 and mp4 says so, and counts their rows', /Only mp3 and mp4 files\./.test(document.querySelector('.modal')?.textContent ?? '')
+  && /Download 11 rows/.test(footBtn(/Download/)?.textContent ?? ''), footBtn(/Download/)?.textContent);
+check('and Everything is no longer chosen', typeChip('Everything')?.getAttribute('aria-pressed') === 'false');
+const onlyTagged = document.querySelector('.modal input[type="checkbox"]');
+await press(onlyTagged, 'only rows with tags');
+await press(footBtn(/Download/), 'Download');
+await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+const libraryExport = exportCalls().at(-1);
+check('it asks for the whole library, mp3 and mp4 only, tagged only',
+  !/folderId=/.test(libraryExport?.raw ?? '') && /types=mp3%2Cmp4/.test(libraryExport?.raw ?? '') && /tagged=1/.test(libraryExport?.raw ?? ''),
+  libraryExport?.raw);
+await press(downloadBtn, 'Download Excel');
+await press(typeChip('mp3'), 'mp3');
+await press(typeChip('All files'), 'All files');
+check('All files replaces the single types', typeChip('mp3')?.getAttribute('aria-pressed') === 'false'
+  && typeChip('All files')?.getAttribute('aria-pressed') === 'true' && /Download 12 rows/.test(footBtn(/Download/)?.textContent ?? ''));
+await press(typeChip('Folders'), 'Folders');
+await press(footBtn(/Download/), 'Download');
+await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+check('every file and the folders', /types=%2A%2Cfolder|types=\*%2Cfolder/.test(exportCalls().at(-1)?.raw ?? ''), exportCalls().at(-1)?.raw);
+
+console.log('\nSearch: the inventory first, then the files');
+await mount(el(Dashboard), '/?q=dil');
+await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+const inventory = () => document.querySelector('.inventory');
+check('a search opens with the content inventory', !!inventory() && /Content inventory/.test(inventory()?.textContent ?? ''));
+check('above the files', !!inventory() && !!document.querySelector('.search-section')
+  && (inventory().compareDocumentPosition(document.querySelector('.search-section')) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING) > 0);
+check('it says how many kinds of file are there', /2\/4/.test(document.querySelector('.inventory-score')?.textContent ?? ''),
+  document.querySelector('.inventory-score')?.textContent);
+const tile = (label) => [...document.querySelectorAll('.inv-tile')].find((t) => t.querySelector('.inv-tile-label')?.textContent === label);
+check('folders, audio, video, images and documents each have a tile',
+  ['Folders', 'Audio', 'Video', 'Images', 'Documents'].every((l) => !!tile(l)));
+check('an empty kind is marked Missing', /Missing/.test(tile('Documents')?.textContent ?? ''), tile('Documents')?.textContent);
+check('and cannot be picked', tile('Documents')?.disabled === true);
+check('the matching folders are listed, with where they sit',
+  /Dil Goongoonaye/.test(document.querySelector('.inventory-folders')?.textContent ?? '')
+  && /Dil Goongoonaye > Promo/.test(document.querySelector('.inventory-folders')?.textContent ?? ''));
+const typeRow = (name) => [...document.querySelectorAll('.inv-type')].find((b) => b.querySelector('.inv-type-name')?.textContent === name);
+check('each kind of file says Available or Missing',
+  /3 available/.test(typeRow('Master Audio')?.textContent ?? '') && /Missing/.test(typeRow('Lyrics')?.textContent ?? ''));
+check('the files gone from Drive are counted', /2 matching files are in the Drive bin/.test(inventory()?.textContent ?? ''));
+await press([...document.querySelectorAll('.inventory-seg button')].find((b) => /Missing only/.test(b.textContent)), 'Missing only');
+check('Missing only hides what is there', !typeRow('Master Audio') && !!typeRow('Lyrics'));
+await press([...document.querySelectorAll('.inventory-seg button')].find((b) => b.textContent.trim() === 'All'), 'All');
+await press(tile('Video'), 'Video tile');
+check('a kind’s tile narrows the search to it', /family=Video/.test(document.body.dataset.where ?? ''), document.body.dataset.where);
+await mount(el(Dashboard), '/?q=dil');
+await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+await press(typeRow('Master Audio'), 'Master Audio');
+check('a kind of file narrows the search to it', /type=Master\+Audio/.test(document.body.dataset.where ?? ''), document.body.dataset.where);
+const row = document.querySelector('.search-row');
+const rowActions = [...(row?.querySelector('.search-row-actions')?.children ?? [])];
+check('sort, verify and Filters sit on the search box’s line, Filters last',
+  !!row && row.firstElementChild?.classList.contains('searchbar')
+  && rowActions.some((b) => /Verify \d+ in Drive/.test(b.textContent))
+  && rowActions.some((b) => b.classList.contains('select-trigger'))
+  && rowActions.at(-1)?.classList.contains('filters-btn'),
+  rowActions.map((b) => b.textContent.trim()).join(' | '));
+check('nothing of the sort is repeated under it',
+  !document.querySelector('.search-toolbar') && ![...document.querySelectorAll('.home-search > :not(.search-row) .btn')].some((b) => /Filters|Verify/.test(b.textContent)));
+await mount(el(Dashboard), '/');
+await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+check('the shortcut chips under the box are gone — they are all in Filters',
+  !document.querySelector('.quick-filters') && ![...document.querySelectorAll('.home-search .chip')].length);
+check('Home does not repeat the Drive reminder the top of every screen shows',
+  !/Google Drive: .* added/.test(document.querySelector('.page')?.textContent ?? ''));
+
+console.log('\nFilters: every field arranged, tags by category');
+localStorage.removeItem('gcloud.facet-order');
+await mount(el(Dashboard), '/?q=dil');
+await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+await press(document.querySelector('.filters-btn'), 'Filters');
+await press([...document.querySelectorAll('.modal .tab')].find((t) => /^Tags/.test(t.textContent)), 'Tags tab');
+const fields = () => [...document.querySelectorAll('.modal .facet-grid > div')].map((d) => ({
+  label: d.querySelector('.eyebrow')?.textContent ?? '',
+  names: [...d.querySelectorAll('.facet-chip-name')].map((n) => n.textContent),
+  search: d.querySelector('.facet-search input'),
+}));
+const field = (label) => fields().find((f) => f.label === label);
+check('tags come as one field per category', ['Mood / theme tags', 'Song tags', 'Event tags', 'Custom tags'].every((l) => !!field(l)),
+  fields().map((f) => f.label).join(' | '));
+check('a tag sits in its own category', field('Song tags')?.names.includes('Dil Se') && field('Custom tags')?.names.includes('Unfiled thing')
+  && !field('Song tags')?.names.includes('Romantic'));
+check('most files first, to start with', field('Song tags')?.names.slice(0, 3).join() === 'Dil Se,Beghar,Bemazaa', field('Song tags')?.names.join());
+const arrange = (label) => [...document.querySelectorAll('.modal .facet-arrange [role="radio"]')].find((b) => b.textContent === label);
+check('A–Z and Z–A are offered', !!arrange('A–Z') && !!arrange('Z–A') && arrange('Most files')?.getAttribute('aria-checked') === 'true');
+await press(arrange('A–Z'), 'A–Z');
+check('A–Z arranges a field alphabetically', field('Song tags')?.names.slice(0, 4).join() === 'Aaona,Ankahee Baatein,Awargi,Beghar', field('Song tags')?.names.join());
+await press(arrange('Z–A'), 'Z–A');
+check('Z–A the other way', field('Song tags')?.names[0] === 'Zara Zara' && field('Event tags')?.names.join() === 'Zed Launch Week,NMACC Launch event',
+  `${field('Song tags')?.names.join()} / ${field('Event tags')?.names.join()}`);
+check('the choice is remembered on this device', localStorage.getItem('gcloud.facet-order') === 'za');
+const songSearch = field('Song tags')?.search;
+check('a long field can be searched', !!songSearch && /Search song tags/.test(songSearch.placeholder), songSearch?.placeholder);
+await act(async () => {
+  const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
+  setter.call(songSearch, 'kab');
+  songSearch.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+});
+check('searching finds a tag with only one file', field('Song tags')?.names.join() === 'Kabira', field('Song tags')?.names.join());
+await press([...document.querySelectorAll('.modal .tab')].find((t) => /^Release/.test(t.textContent)), 'Release tab');
+await press(arrange('A–Z'), 'A–Z');
+check('every field is arranged, years in number order', field('Release year')?.names.join() === '2024,2025,2026', field('Release year')?.names.join());
+await press([...document.querySelectorAll('.modal .tab')].find((t) => /^Tags/.test(t.textContent)), 'Tags tab');
+check('artist tags are not repeated among the tags', !field('Artist tags') && !fields().some((f) => f.names.includes('Raju Singh')),
+  fields().map((f) => f.label).join(' | '));
+await press([...document.querySelectorAll('.modal .tab')].find((t) => /^Artists/.test(t.textContent)), 'Artists tab');
+check('the Artist field is the artist tags', ['Hariharan', 'Raju Singh', 'Sonu Nigam'].every((n) => field('Artist')?.names.includes(n)),
+  field('Artist')?.names.join());
+const several = (label) => [...document.querySelectorAll('.modal .facet-arrange [role="radio"]')].find((b) => b.textContent === label);
+check('several picked: any of them, to start with', several('Any of them')?.getAttribute('aria-checked') === 'true' && !!several('All of them'));
+const artistChip = (name) => [...document.querySelectorAll('.modal .facet-chip')].find((c) => c.querySelector('.facet-chip-name')?.textContent === name);
+await press(artistChip('Raju Singh'), 'Raju Singh');
+await press(artistChip('Sonu Nigam'), 'Sonu Nigam');
+await press(several('All of them'), 'All of them');
+check('two artists, all of them: the double filter', /artistTag=Raju\+Singh%2CSonu\+Nigam/.test(document.body.dataset.where ?? '') && /match=all/.test(document.body.dataset.where ?? ''),
+  document.body.dataset.where);
+await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
+const lastSearch = calls.filter((c) => c.path === '/search/grouped').at(-1)?.raw ?? '';
+check('and the search asks for it', /artistTag=Raju(\+|%20)Singh%2CSonu(\+|%20)Nigam/.test(lastSearch) && /match=all/.test(lastSearch), lastSearch);
+await press([...document.querySelectorAll('.modal-foot .btn')].find((b) => /Clear all/.test(b.textContent)), 'Clear all');
+check('Clear all takes the artists off and keeps “all of them”', !/artistTag=/.test(document.body.dataset.where ?? '') && /match=all/.test(document.body.dataset.where ?? ''),
+  document.body.dataset.where);
+await press([...document.querySelectorAll('.modal-foot .btn')].find((b) => /Show/.test(b.textContent)), 'close filters');
+localStorage.removeItem('gcloud.facet-order');
+
+console.log('\nSearching for several things at once');
+await mount(el(Dashboard), '/?q=raju+singh+%2B+sonu+nigam+%7C+event');
+await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+const readBack = document.querySelector('.query-read');
+check('the line under the box says how the search was read', !!readBack
+  && [...readBack.querySelectorAll('.query-part')].map((p) => p.textContent).join() === 'raju singh,sonu nigam,event'
+  && /and/i.test(readBack.textContent) && /or/i.test(readBack.textContent), readBack?.textContent);
+await press(document.querySelector('.info-tip[aria-label="About search"]'), 'About search');
+const pop = document.querySelector('.info-pop')?.textContent ?? '';
+check('the “i” explains and, +, comma, or, | and quotes', ['and', '+', 'or', '|', 'quotes', 'Raju Singh and Sonu Nigam'].every((w) => pop.includes(w)), pop.slice(0, 120));
+check('and the box hints at it', /Raju Singh \+ Sonu Nigam/.test(document.querySelector('.searchbar.lg input')?.getAttribute('placeholder') ?? ''));
+
+console.log('\nA file’s tags');
+await mount(el(AssetList, { assets: [{ ...asset, tags: ['Romantic', 'Promo', 'Hindi', 'Launch Week'] }], onOpen: () => {} }));
+const rowTags = [...document.querySelectorAll('.tbl .row-tags .tag')].map((t) => t.textContent);
+check('a file’s row shows its tags', rowTags.slice(0, 3).join() === 'Romantic,Promo,Hindi', rowTags.join());
+check('and how many more there are', rowTags[3] === '+1', rowTags.join());
+await mount(el(AssetList, { assets: [asset], onOpen: () => {} }));
+check('a file with none shows none', !document.querySelector('.tbl .row-tags'));
+
+console.log('\nAdding a tag');
+let picked = [];
+const before = calls.length;
+await mount(el(TagPicker, { value: [], onChange: (v) => { picked = v; } }));
+const customBox = document.querySelector('input[placeholder="e.g. Launch Week"]');
+await act(async () => {
+  const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
+  setter.call(customBox, 'Launch Week');
+  customBox.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+});
+await act(async () => {
+  customBox.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+});
+await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
+const after = calls.slice(before);
+const similarAt = after.findIndex((c) => c.path === '/tags/similar');
+const postAt = after.findIndex((c) => c.path === '/tags' && c.method === 'POST');
+check('Enter straight after typing still checks for near spellings first', similarAt >= 0 && postAt > similarAt,
+  after.map((c) => `${c.method} ${c.path}`).join(', '));
+check('then registers the tag and puts it on the file', after[postAt]?.body?.name === 'Launch Week' && picked.includes('Launch Week'),
+  JSON.stringify(after[postAt]?.body));
+const fileInto = [...document.querySelectorAll('[aria-label="Which section this tag joins"]')][0];
+await press(fileInto, 'section select');
+const sectionChoices = [...document.querySelectorAll('.select-menu .select-option-label')].map((o) => o.textContent);
+check('Custom is not offered as a section to file into', !sectionChoices.includes('Custom') && sectionChoices.includes('Event'), sectionChoices.join(' | '));
+check('tags already added elsewhere are offered as chips', [...document.querySelectorAll('.chip')].some((c) => c.textContent === 'Old label')
+  && [...document.querySelectorAll('.chip')].some((c) => c.textContent === 'Zed Launch Week'));
+await act(async () => { document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+
+console.log('\nSidebar, version and theme');
+localStorage.setItem('gcloud.tour.done', '1');
+localStorage.removeItem('gcloud.nav-pinned');
+const shellAt = async () => {
+  if (root) { await act(async () => { root.unmount(); }); }
+  document.body.innerHTML = '<div id="root"></div>';
+  root = createRoot(document.getElementById('root'));
+  await act(async () => {
+    root.render(el(QueryClientProvider, { client: qc }, el(ToastHost, null,
+      el(MemoryRouter, { initialEntries: ['/'] }, el(Where), el(Routes, null,
+        el(Route, { element: el(Shell) },
+          el(Route, { path: '/', element: el('div', { className: 'page' }, 'Home page') }),
+          el(Route, { path: '/folders', element: el('div', { className: 'page' }, 'Folders page') })))))));
+  });
+  await act(async () => { await new Promise((r) => setTimeout(r, 80)); });
+};
+await shellAt();
+const sidebar = () => document.querySelector('.sidebar');
+const wait = (ms) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+const foot = document.querySelector('.sidebar-foot');
+check('the version is in the sidebar', foot?.querySelector('.build-tag')?.textContent === BUILD_TAG, foot?.textContent);
+check('just above whoever is signed in',
+  !!foot && foot.firstElementChild?.classList.contains('build-tag') && /Test Admin/.test(foot.lastElementChild?.textContent ?? ''));
+check('and no longer at the foot of the page', !document.querySelector('.main > footer'));
+check('the version is the next one', BUILD_TAG === 'SK-V6.2.0', BUILD_TAG);
+check('the sidebar starts closed', !sidebar().classList.contains('expanded'));
+await act(async () => { sidebar().dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body })); });
+await wait(150);
+check('pointing at it opens it', sidebar().classList.contains('expanded'));
+await act(async () => { sidebar().dispatchEvent(new dom.window.MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })); });
+await wait(320);
+check('and it closes by itself when the pointer leaves', !sidebar().classList.contains('expanded'));
+await act(async () => { sidebar().dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body })); });
+await wait(150);
+await press([...document.querySelectorAll('.sidebar .nav-item')].find((a) => /Folders/.test(a.textContent)), 'Folders link');
+await wait(20);
+check('picking a page closes it', document.body.dataset.where === '/folders' && !sidebar().classList.contains('expanded'), document.body.dataset.where);
+const pin = document.querySelector('.nav-pin');
+check('a pin offers to lock it open', pin?.getAttribute('aria-pressed') === 'false');
+await press(pin, 'pin');
+check('locking keeps it open', sidebar().classList.contains('expanded') && document.querySelector('.shell').classList.contains('nav-pinned'));
+check('and is remembered on this device', localStorage.getItem('gcloud.nav-pinned') === '1');
+await act(async () => { sidebar().dispatchEvent(new dom.window.MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })); });
+await wait(320);
+check('locked, it stays open when the pointer leaves', sidebar().classList.contains('expanded'));
+await shellAt();
+check('a reload keeps it locked', document.querySelector('.shell').classList.contains('nav-pinned'));
+await press(document.querySelector('.nav-pin'), 'unpin');
+check('unlocking lets it close again', localStorage.getItem('gcloud.nav-pinned') === '0' && !document.querySelector('.shell').classList.contains('nav-pinned'));
+check('the theme is no longer in the top bar', !document.querySelector('.topbar .theme-toggle'));
+await press(document.querySelector('.user-button'), 'profile');
+const themeRadios = [...document.querySelectorAll('.user-menu [role="radio"]')];
+check('the profile menu offers light, dark and system',
+  themeRadios.map((b) => b.textContent.trim()).join() === 'Light,Dark,System', themeRadios.map((b) => b.textContent.trim()).join());
+check('the menu holds the sidebar open while it is up', sidebar().classList.contains('expanded'));
+await press(themeRadios.find((b) => /Dark/.test(b.textContent)), 'Dark');
+check('choosing Dark paints the page dark', document.documentElement.getAttribute('data-theme') === 'dark'
+  && localStorage.getItem('gcloud.theme') === 'dark' && useTheme.getState().pref === 'dark');
+const darkRadio = [...document.querySelectorAll('.user-menu [role="radio"]')].find((b) => /Dark/.test(b.textContent));
+check('and it shows as chosen', darkRadio?.getAttribute('aria-checked') === 'true');
+await press([...document.querySelectorAll('.user-menu [role="radio"]')].find((b) => /System/.test(b.textContent)), 'System');
+check('System goes back to the device’s setting', localStorage.getItem('gcloud.theme') === 'system');
 
 console.log('\nDismissal');
 await mount(el(AssetList, { assets: [asset], onOpen: () => {} }));

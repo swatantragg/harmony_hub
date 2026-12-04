@@ -28,6 +28,8 @@ export interface TagSection {
   group: string;
   names: string[];
   searchable: boolean;
+  /** False for Custom: where a tag with no section lands, not a section to file a new one into. */
+  fileable?: boolean;
 }
 
 /**

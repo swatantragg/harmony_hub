@@ -3,12 +3,12 @@ import { useNavigate, useSearchParams, Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
   Search, ArrowRight, ExternalLink, Users as UsersIcon, Disc3, Share2, Clock,
-  AlertTriangle, X, Inbox,
+  AlertTriangle, X,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { Skeleton, useDebounced } from '../../components/ui';
 import { Pagination } from '../../components/Pagination';
-import { InfoTip, PageTitle } from '../../components/InfoTip';
+import { PageTitle } from '../../components/InfoTip';
 import { AssetList } from '../assets/AssetCard';
 import { AssetDrawer } from '../assets/AssetDrawer';
 import { bytes, pluralise, relative } from '../../lib/format';
@@ -16,17 +16,9 @@ import { ACTION_COPY } from '../../lib/assetTypes';
 import type { Dashboard as DashboardData } from '../../lib/types';
 import { useSession } from '../../app/session';
 import {
-  FiltersDialog, SearchResults, SearchToolbar, useAssetSearch,
+  FiltersButton, FiltersDialog, SearchActions, SearchResults, SearchStatus, useAssetSearch,
 } from '../search/searchControls';
-
-const QUICK_FILTERS = [
-  { label: 'Master audio', to: '/?type=Master+Audio' },
-  { label: 'Reels', to: '/?type=Reel+-+BTS%2FMV' },
-  { label: 'Cover art', to: '/?family=Image' },
-  { label: 'Added this month', to: '/?sort=newest' },
-  { label: 'Needs checking', to: '/?availability=UNVERIFIED' },
-  { label: 'Needs review', to: '/?review=pending' },
-];
+import { SearchInventory } from '../search/SearchInventory';
 
 const ARTISTS_ON_HOME = 5;
 
@@ -71,10 +63,6 @@ export function Dashboard() {
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   const needsReview = data?.counts.needsReview ?? 0;
-  const fromDrive = data?.counts.fromDrive;
-  const fromDriveNew = (fromDrive?.newFiles ?? 0) + (fromDrive?.newFolders ?? 0);
-  const fromDriveChanged = (fromDrive?.changedFiles ?? 0) + (fromDrive?.changedFolders ?? 0);
-  const fromDriveTotal = fromDriveNew + fromDriveChanged;
 
   return (
     <div className="page stack-5">
@@ -91,8 +79,16 @@ export function Dashboard() {
             info={(
               <>
                 <p>
-                  Search returns individual files, not folders — by name, tag, song, artist, folder or ISRC.
+                  Search returns individual files, not folders — by name, tag, song, artist, folder, event or ISRC.
                 </p>
+                <p><b>Several things at once</b></p>
+                <ul>
+                  <li><b>and</b>, <b>+</b>, a comma <b>( , )</b> or <b>&amp;</b> — files with all of them: <i>Raju Singh and Sonu Nigam</i>, or <i>Raju Singh + Sonu Nigam + NMACC</i> for the two of them at that event.</li>
+                  <li><b>or</b> or <b>|</b> — files with any of them: <i>Raju Singh | Sonu Nigam</i>.</li>
+                  <li><b>"quotes"</b> — exactly that phrase: <i>"rock and roll"</i>.</li>
+                  <li>They combine: <i>Raju Singh + reel or teaser</i> is Raju Singh’s reels, and every teaser. “And” is read first.</li>
+                </ul>
+                <p>Plain words still work as before: <i>dil se reels</i> finds whatever matches any of them, best first. The line under the box says how a search was read.</p>
                 <p>
                   Every file carries a badge saying whether it is genuinely in Google Drive right now. That
                   badge is the heart of GCloud.
@@ -103,48 +99,47 @@ export function Dashboard() {
           />
         </div>
 
-        <form onSubmit={(e) => e.preventDefault()} data-tour="search" style={{ maxWidth: 680 }}>
-          <div className="searchbar lg">
-            <Search size={20} color="var(--ink-3)" />
-            <input
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="Try “dil se reels”, a filename, an artist, or an ISRC"
-              aria-label="Search the library"
-            />
-            {(text || search.isSearching) && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-icon"
-                onClick={clearSearch}
-                aria-label="Clear the search"
-              >
-                <X size={16} />
-              </button>
-            )}
-          </div>
-        </form>
+        {/* One line, the width of the page: the box, then what to do with what
+            it finds — group, check against Drive, sort — and Filters last.
+            Quick shortcuts used to sit under it; every one of them is a filter,
+            so they live in Filters now. */}
+        <div className="home-search">
+          <form className="search-row" onSubmit={(e) => e.preventDefault()} data-tour="search">
+            <div className="searchbar lg">
+              <Search size={20} color="var(--ink-3)" />
+              <input
+                value={text}
+                onChange={(e) => setText(e.target.value)}
+                placeholder="Try “Raju Singh + Sonu Nigam”, a filename, an artist, an event or an ISRC"
+                aria-label="Search the library"
+              />
+              {(text || search.isSearching) && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon"
+                  onClick={clearSearch}
+                  aria-label="Clear the search"
+                >
+                  <X size={16} />
+                </button>
+              )}
+            </div>
+            <div className="search-row-actions">
+              <SearchActions search={search} size="md" />
+              <FiltersButton search={search} onOpen={() => setFiltersOpen(true)} />
+            </div>
+          </form>
 
-        <div style={{ marginTop: 12, maxWidth: search.isSearching ? undefined : 680 }}>
-          <SearchToolbar
-            search={search}
-            onOpenFilters={() => setFiltersOpen(true)}
-            showCount={search.isSearching}
-          />
+          <SearchStatus search={search} showCount={search.isSearching} />
         </div>
-
-        {!search.isSearching && (
-          <div className="wrap-gap" style={{ marginTop: 14 }}>
-            {QUICK_FILTERS.map((f) => (
-              <Link key={f.label} className="chip" to={f.to}>{f.label}</Link>
-            ))}
-          </div>
-        )}
 
       </section>
 
       {search.isSearching ? (
         <section className="stack-4">
+          {/* The shape of what was found — folders, kinds of file, what is
+              missing — and then the files, a section per kind. */}
+          {(search.q.trim() || search.activeCount > 0) && <SearchInventory search={search} />}
           <SearchResults
             search={search}
             openAsset={openAsset}
@@ -199,32 +194,6 @@ export function Dashboard() {
                   <b>{needsReview} {needsReview === 1 ? 'file needs' : 'files need'} review</b>
                 </div>
                 <Link className="btn btn-secondary btn-sm" to="/admin/storage?focus=review">Review</Link>
-              </div>
-            </section>
-          )}
-
-          {fromDriveTotal > 0 && (
-            <section>
-              <div className="note indigo">
-                <Inbox size={15} />
-                <div className="grow">
-                  <b>
-                    Google Drive:{' '}
-                    {[
-                      fromDriveNew ? `${pluralise(fromDriveNew, 'new item')} added` : null,
-                      fromDriveChanged ? `${pluralise(fromDriveChanged, 'item')} renamed, moved or replaced` : null,
-                    ].filter(Boolean).join(' and ')}.
-                  </b>{' '}
-                  <InfoTip label="Why review these" className="sm" size={12}>
-                    <p>
-                      The library has followed. What it cannot do is choose a type and tags — check them so
-                      search keeps finding these. Each one is marked until somebody does.
-                    </p>
-                  </InfoTip>
-                </div>
-                <div className="row-tight" style={{ flexWrap: 'wrap' }}>
-                  <Link className="btn btn-primary btn-sm" to="/review">Review {fromDriveTotal}</Link>
-                </div>
               </div>
             </section>
           )}

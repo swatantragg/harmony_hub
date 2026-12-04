@@ -64,6 +64,24 @@ const FIXTURES = {
     facets: { family: [{ value: 'Audio', count: 3 }], type: [], tags: [{ value: 'Master', count: 3 }], availability: [{ value: 'AVAILABLE', count: 3 }], folder: [], artist: [], language: [], mood: [], version: [], year: [] },
     sort: 'newest', page: 1, limit: 48, total: 3, hasMore: false, verifiedLive: false,
   },
+  '/search/inventory': {
+    q: 'dil se', total: 5, gone: 0,
+    families: [
+      { key: 'Audio', label: 'Audio', count: 3, bytes: 15e6 },
+      { key: 'Video', label: 'Video', count: 2, bytes: 9e7 },
+      { key: 'Image', label: 'Images', count: 0, bytes: 0 },
+      { key: 'Document', label: 'Documents', count: 0, bytes: 0 },
+    ],
+    types: { available: 1, expected: 2, rows: [
+      { type: 'Master Audio', family: 'Audio', custom: false, count: 3, status: 'available' },
+      { type: 'Lyrics', family: 'Document', custom: false, count: 0, status: 'missing' },
+    ] },
+    folders: { total: 1, data: [{ _id: 'fo1', name: 'Masters', path: '', tags: [], matchedBy: 'files', matchedFiles: 3, fileCount: 9, subfolderCount: 0, driveWebViewLink: null }] },
+  },
+  '/tags/manage': {
+    sections: [{ group: 'Artist', tags: [{ _id: null, key: 'raju', name: 'Raju', group: 'Artist', controlled: true, variants: ['Raju'], fileCount: 3, folderCount: 0 }] }],
+    totals: { tags: 1, unused: 0 },
+  },
   '/search/grouped': {
     groups: [
       { key: 'Audio', label: 'Songs & audio', total: 3, hasMore: false, filterable: true, data: [1, 2, 3].map(asset) },
@@ -185,6 +203,7 @@ try {
   const { Dedupe } = await server.ssrLoadModule('/src/features/dedupe/Dedupe.tsx');
   const { ArtistList } = await server.ssrLoadModule('/src/features/artists/Artists.tsx');
   const { Review } = await server.ssrLoadModule('/src/features/review/Review.tsx');
+  const { ManageTags } = await server.ssrLoadModule('/src/features/admin/ManageTags.tsx');
   const { ToastHost } = await server.ssrLoadModule('/src/components/ui.tsx');
   const { useSession } = await server.ssrLoadModule('/src/app/session.ts');
 
@@ -204,7 +223,7 @@ try {
     { name: 'Login', Page: Login, path: '/', at: '/' },
     { name: 'Help', Page: Help, path: '/', at: '/' },
     { name: 'Home (browse)', Page: Dashboard, path: '/', at: '/', expect: /Add files in Google Drive/ },
-    { name: 'Home (searching, by category)', Page: Dashboard, path: '/', at: '/?q=dil+se', expect: /Songs & audio/ },
+    { name: 'Home (searching, by category)', Page: Dashboard, path: '/', at: '/?q=dil+se', expect: /Content inventory[\s\S]*Songs & audio/ },
     { name: 'Home (searching, one list)', Page: Dashboard, path: '/', at: '/?q=dil+se&view=list', expect: /file/i },
     { name: 'Artist · everything', Page: ArtistDetail, path: '/artists/:id', at: '/artists/artist_1', expect: /Releases|Folders/ },
     { name: 'Artist · folders tab', Page: ArtistDetail, path: '/artists/:id', at: '/artists/artist_1?tab=folders', expect: /Masters/ },
@@ -218,6 +237,7 @@ try {
     { name: 'Duplicates', Page: Dedupe, path: '/', at: '/', expect: /Duplicates/ },
     { name: 'Artists', Page: ArtistList, path: '/', at: '/', expect: /Artists/ },
     { name: 'Review', Page: Review, path: '/', at: '/', expect: /Renamed from “old\.wav” to “track_2\.wav”/ },
+    { name: 'Manage tags', Page: ManageTags, path: '/', at: '/', expect: /Download Excel/ },
   ];
 
   for (const { name, Page, path, at, expect } of PAGES) {
