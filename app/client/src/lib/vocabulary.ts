@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { api, qs } from './api';
+import { ApiError, api, qs } from './api';
 import type { AssetTypeDef, Family, FolderOption, TagSuggestion } from './types';
 
 export function useAssetTypes() {
@@ -24,12 +24,29 @@ export const fetchSimilarTags = (name: string) =>
 export const registerTag = (name: string, force = false, group = '') =>
   api<TagSuggestion>('/tags', { method: 'POST', body: { name, force, group } }).catch(() => null);
 
+/**
+ * Adds a tag section for everybody. A name already in use is not an error:
+ * the existing section, spelt as it was created, comes back to be used.
+ */
+export async function createTagSection(name: string): Promise<{ ok: true; section: string } | { ok: false; message: string }> {
+  try {
+    const row = await api<{ group: string }>('/tags/sections', { method: 'POST', body: { name } });
+    return { ok: true, section: row.group };
+  } catch (e) {
+    const existing = e instanceof ApiError ? (e.details?.section as string | undefined) : undefined;
+    if (existing) return { ok: true, section: existing };
+    return { ok: false, message: e instanceof Error ? e.message : 'Could not add the section.' };
+  }
+}
+
 export interface TagSection {
   group: string;
   names: string[];
   searchable: boolean;
   /** False for Custom: where a tag with no section lands, not a section to file a new one into. */
   fileable?: boolean;
+  /** Added by somebody here rather than built in. */
+  added?: boolean;
 }
 
 /**

@@ -7,7 +7,7 @@ import { fileListed } from '../services/listing.js';
 import * as storage from '../services/storage.js';
 import { escapeQuery, listFiles, FOLDER_MIME } from '../storage/drive.js';
 import { ROOTS } from '../config.js';
-import { FAMILIES } from '../catalogue.js';
+import { FAMILIES, validShootDate } from '../catalogue.js';
 import { allTypes } from '../services/vocabulary.js';
 import { folderPaths } from '../services/folder-paths.js';
 import { normalise } from '../services/vocabulary.js';
@@ -17,6 +17,18 @@ import {
 
 export const searchRouter = express.Router();
 searchRouter.use(authenticate);
+
+/** The Content stage filter's value for a file nobody has given a stage. */
+export const NO_STAGE = 'Not set';
+
+/** `shotFrom` / `shotTo`, as days. A value that is not a real day is ignored. */
+export function shootRange(query) {
+  const day = (v) => (typeof v === 'string' && validShootDate(v.trim()) ? v.trim() : null);
+  let from = day(query?.shotFrom);
+  let to = day(query?.shotTo);
+  if (from && to && from > to) [from, to] = [to, from];
+  return { from, to };
+}
 
 const asArray = (v) => (v == null || v === '' ? [] : Array.isArray(v) ? v : String(v).split(',').filter(Boolean));
 
@@ -58,6 +70,11 @@ function searchFields(row, above) {
     [above?.tags, 2],
     [row.asset.type, 3],
     [row.asset.description, 1],
+    // Remarks are notes people write to find a file again — "used in the
+    // Diwali promo", "client approved" — so they count for more than a description.
+    [row.asset.remarks, 3],
+    [row.asset.contentStage, 2],
+    [row.asset.shootDate, 1],
     [languageOf(row), 1],
     [row.song?.mood, 1],
     [row.asset.originalName, 1],
@@ -125,6 +142,7 @@ export function runSearch(query, { withFacets = true } = {}) {
     tags: asArray(query.tags),
     availability: asArray(query.availability),
     version: asArray(query.version),
+    contentStage: asArray(query.contentStage),
     artistId: asArray(query.artistId),
     artistTag: asArray(query.artistTag),
     year: asArray(query.year),
@@ -139,6 +157,17 @@ export function runSearch(query, { withFacets = true } = {}) {
   const hideGone = filters.availability.length === 0;
 
   let rows = allAssets();
+
+  // Shoot date, from one day to another, both included. Either end may be
+  // left open. A file with no shoot date is not in any range.
+  const shot = shootRange(query);
+  if (shot.from || shot.to) {
+    rows = rows.filter(({ asset }) => {
+      const day = asset.shootDate;
+      if (!day || !validShootDate(day)) return false;
+      return (!shot.from || day >= shot.from) && (!shot.to || day <= shot.to);
+    });
+  }
 
   if (terms.length) {
     const ancestry = ancestryIndex();
@@ -165,6 +194,7 @@ export function runSearch(query, { withFacets = true } = {}) {
       tags: () => row.asset.tags,
       availability: () => row.asset.availability?.status ?? 'UNVERIFIED',
       version: () => row.asset.version,
+      contentStage: () => row.asset.contentStage || NO_STAGE,
       artistId: () => row.artist?._id,
       artistTag: () => artistsOf(row),
       year: () => (row.song ? String(new Date(row.song.releaseDate).getFullYear()) : null),
@@ -228,6 +258,7 @@ export function runSearch(query, { withFacets = true } = {}) {
     tags: tally(narrowed('tags'), (r) => r.asset.tags),
     availability: tally(narrowed('availability'), (r) => r.asset.availability?.status ?? 'UNVERIFIED'),
     version: tally(narrowed('version'), (r) => r.asset.version),
+    contentStage: tally(narrowed('contentStage'), (r) => r.asset.contentStage || NO_STAGE),
     artist: tally(narrowed('artistId'), (r) => r.artist?.name),
     // Artists as the files are tagged with them — the Artist field in Filters.
     artistTag: tally(narrowed('artistTag'), artistsOf),
@@ -236,7 +267,7 @@ export function runSearch(query, { withFacets = true } = {}) {
     review: tally(narrowed('review'), (r) => (fileNeedsReview(r.asset) ? 'pending' : null)),
   };
 
-  return { results, facets, sort, gone, terms, parsed: read };
+  return { results, facets, sort, gone, terms, parsed: read, shot };
 }
 
 const updatedAt = (row) => Date.parse(row.asset.updatedAt || row.asset.createdAt);
@@ -445,6 +476,8 @@ function folderScore(folder, terms) {
     [folder.name, 6],
     [(folder.tags ?? []).join(' '), 6],
     [folder.description, 1],
+    // A folder's remarks — "final cut sent to the label", "shot by Ravi" — find it as a file's do.
+    [folder.remarks, 3],
   ];
   let total = 0;
   for (const term of terms) {
@@ -558,6 +591,9 @@ export function searchInventory(query) {
         tags: folder.tags ?? [],
         matchedBy,
         matchedFiles,
+        // Found by what somebody wrote in its remarks, so the card can say so.
+        remarks: folder.remarks ?? '',
+        remarksMatch: terms.length > 0 && terms.some((t) => String(folder.remarks ?? '').toLowerCase().includes(t)),
         fileCount: deepCount(folder._id),
         subfolderCount: tree.childrenOf(folder._id).length,
         driveWebViewLink: folder.driveWebViewLink ?? null,

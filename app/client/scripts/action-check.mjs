@@ -81,8 +81,18 @@ const FIXTURES = {
   '/tags/export/types': { folders: 3, files: 12, types: [{ type: 'mp3', count: 7 }, { type: 'mp4', count: 4 }, { type: 'wav', count: 1 }] },
   '/tags/similar': { exact: null, suggestions: [] },
   '/tags/manage': {
-    sections: [{ group: 'Artist', tags: [{ _id: null, key: 'raju', name: 'Raju', group: 'Artist', controlled: true, variants: ['Raju'], fileCount: 3, folderCount: 0 }] }],
-    totals: { tags: 1, unused: 0 },
+    sections: [
+      { group: 'Mood / theme', tags: [
+        { _id: null, key: 'romantic', name: 'Romantic', group: 'Mood / theme', controlled: true, variants: ['Romantic'], fileCount: 5, folderCount: 0 },
+        { _id: null, key: 'sad', name: 'Sad', group: 'Mood / theme', controlled: true, variants: ['Sad'], fileCount: 0, folderCount: 0 },
+        { _id: null, key: 'party', name: 'Party', group: 'Mood / theme', controlled: true, variants: ['Party'], fileCount: 0, folderCount: 0 },
+      ] },
+      { group: 'Artist', tags: [
+        { _id: null, key: 'raju', name: 'Raju', group: 'Artist', controlled: true, variants: ['Raju'], fileCount: 3, folderCount: 0 },
+        { _id: null, key: 'sonu', name: 'Sonu', group: 'Artist', controlled: true, variants: ['Sonu'], fileCount: 0, folderCount: 2 },
+      ] },
+    ],
+    totals: { tags: 5, inUse: 3, unused: 2 },
   },
   '/search/inventory': {
     q: 'dil', total: 5, gone: 2,
@@ -119,7 +129,8 @@ const FIXTURES = {
       ].map(([value, count]) => ({ value, count })),
       year: [['2026', 5], ['2024', 3], ['2025', 1]].map(([value, count]) => ({ value, count })),
       artistTag: [['Raju Singh', 6], ['Sonu Nigam', 4], ['Hariharan', 2]].map(([value, count]) => ({ value, count })),
-      family: [], type: [], availability: [], folder: [], artist: [], language: [], mood: [], version: [], review: [],
+      family: [], type: [], availability: [], folder: [], artist: [], language: [], mood: [], review: [],
+      contentStage: [{ value: 'Final approved assets', count: 2 }, { value: 'Not set', count: 3 }],
     },
     sort: 'relevance', total: 1, perSection: 12, q: 'dil',
     parsed: { groups: [['raju singh', 'sonu nigam'], ['event']] },
@@ -198,6 +209,27 @@ FIXTURES['/admin/storage/sync/history'] = {
     ],
   }],
 };
+// Where a match found from another folder leads.
+const artworkDetail = {
+  ...folder('fo2', 'Artwork'), breadcrumb: [{ _id: 'fo2', name: 'Artwork' }], subfolders: [], assetCount: 0, assets: [], assetsByFamily: {},
+};
+FIXTURES['/folders/fo1/search'] = {
+  q: 'sunset', folderId: 'fo1', parsed: null,
+  inside: {
+    total: 1,
+    data: [{ ...asset, assetId: 'a9', displayName: 'sunset-master.wav', location: ['2024'] }],
+    folders: [],
+  },
+  elsewhere: {
+    total: 3, folderCount: 2,
+    folders: [
+      { folderId: 'fo2', name: 'Artwork', path: ['Artwork'], count: 2, nameMatch: false,
+        matches: [{ assetId: 'a7', displayName: 'sunset-cover.jpg', family: 'Image' }, { assetId: 'a8', displayName: 'sunset-alt.jpg', family: 'Image' }] },
+      { folderId: null, name: 'Top of the library', path: [], count: 1, nameMatch: false,
+        matches: [{ assetId: 'a6', displayName: 'sunset-loose.mp3', family: 'Audio' }] },
+    ],
+  },
+};
 folderDetail.assets = [asset];
 folderDetail.assetsByFamily = { Audio: [asset] };
 
@@ -269,6 +301,18 @@ globalThis.fetch = async (url, init = {}) => {
       reviewed: { files: body.assetIds?.length ?? 0, folders: body.folderIds?.length ?? 0 },
       counts: reviewQueue.counts,
     }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }
+  if (path === '/tags/sections' && init.method === 'POST') {
+    const body = JSON.parse(init.body);
+    return new Response(JSON.stringify({ _id: 'section_1', name: body.name, group: body.name }), { status: 201, headers: { 'content-type': 'application/json' } });
+  }
+  if (/^\/tags\/manage\/[^/]+\/section$/.test(path) && init.method === 'PATCH') {
+    const body = JSON.parse(init.body);
+    return new Response(JSON.stringify({ name: 'Romantic', from: 'Mood / theme', to: body.group, moved: true }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }
+  if (path === '/assets/durations' && init.method === 'POST') {
+    const body = JSON.parse(init.body);
+    return new Response(JSON.stringify({ durations: Object.fromEntries(body.assetIds.map((id) => [id, 95])) }), { status: 200, headers: { 'content-type': 'application/json' } });
   }
   if (path.endsWith('/assets') && init.method === 'POST') {
     return new Response(JSON.stringify({ ok: true, moved: 1, failed: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -474,7 +518,19 @@ console.log('\nFile list');
 await mount(el(AssetList, { assets: [asset], onOpen: () => { failures.push('the row opened its drawer instead of running the menu entry'); } }));
 await press(document.querySelector('.tbl .row-menu-trigger'), 'file menu trigger');
 const fileEntries = [...document.querySelectorAll('.row-menu-item')].map((b) => b.textContent.trim());
-check('the file menu opens with all five verbs', fileEntries.length === 5, fileEntries.join(', '));
+check('the file menu opens with Drive first, then Edit file and the other verbs',
+  fileEntries.join(' | ') === 'Open in Drive | Show in Drive folder | Edit file | Share file | Move to folder | Rename | Delete',
+  fileEntries.join(', '));
+check('and no separate Edit details entry', !fileEntries.some((t) => /Edit details/.test(t)));
+
+await press(menuItem('Edit file'), 'Edit file');
+check('Edit file opens the details editor', modalTitle() === 'Edit file details', modalTitle());
+const editText = document.querySelector('.modal')?.textContent ?? '';
+for (const field of ['File name', 'Content type', 'Content stage', 'Shoot date', 'Remarks', 'Song', 'Description']) {
+  check(`it has ${field}`, editText.includes(field));
+}
+await press([...document.querySelectorAll('.modal-foot .btn')].find((b) => /Cancel/.test(b.textContent)), 'Cancel');
+await press(document.querySelector('.tbl .row-menu-trigger'), 'file menu trigger');
 
 await press(menuItem('Move to folder'), 'Move to folder');
 check('pressing Move opens the move dialog', /Move “track_1.wav”/.test(modalTitle()), modalTitle());
@@ -608,9 +664,22 @@ await press([...document.querySelectorAll('.modal button.chip')].find((b) => b.t
 check('choosing the files says what each one gets',
   /Each of the 1 file gets\s*Romantic/.test(document.querySelector('.modal .bulk-verdict')?.textContent ?? ''),
   document.querySelector('.modal .bulk-verdict')?.textContent);
+const folderRemarks = document.querySelector('.modal #folder-remarks');
+check('Edit folder has Remarks too', !!folderRemarks && /Remarks/.test(document.querySelector('.modal')?.textContent ?? ''));
+await act(async () => {
+  const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set;
+  setter.call(folderRemarks, 'Sent to the label on 3 Dec');
+  folderRemarks.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+});
 await press(footBtn(/Save changes/), 'Save changes');
 const folderPatch = [...calls].reverse().find((c) => c.method === 'PATCH' && c.path === '/folders/fo1');
 check('the save carries the choice', folderPatch?.body?.tagScope === 'files', JSON.stringify(folderPatch?.body));
+check('and the remarks', folderPatch?.body?.remarks === 'Sent to the label on 3 Dec', JSON.stringify(folderPatch?.body));
+
+folderDetail.remarks = 'Sent to the label on 3 Dec';
+await mount(el(FolderDetail), '/folders/fo1');
+check('the folder page shows its remarks', /Sent to the label on 3 Dec/.test(document.querySelector('.folder-remarks')?.textContent ?? ''));
+delete folderDetail.remarks;
 
 console.log('\nChanged in Drive');
 await mount(el(AssetList, { assets: [asset, changedInDrive], onOpen: () => {} }));
@@ -676,7 +745,7 @@ await press(reviewRows()[0].querySelector('.review-actions .btn-secondary'), 'fo
 const folderDone = [...calls].reverse().find((c) => c.method === 'POST' && c.path === '/review/done');
 check('Looks right on a folder sends the folder', folderDone?.body?.folderIds?.join() === 'fo2', JSON.stringify(folderDone?.body));
 await press([...reviewRows()[1].querySelectorAll('.btn')].find((b) => /Check tags/.test(b.textContent)), 'Check tags');
-check('Check tags opens the details editor for that file', /Edit details/.test(modalTitle()), modalTitle());
+check('Check tags opens the details editor for that file', /Edit file details/.test(modalTitle()), modalTitle());
 await press(footBtn(/Cancel/), 'Cancel');
 
 console.log('\nOne file’s folder and song');
@@ -715,7 +784,7 @@ check('and Enter opens New folder with that name',
   topModal()?.querySelector('.t-h2')?.textContent === 'New folder' && topModal()?.querySelector('input.input')?.value === 'Zeta Masters',
   `${topModal()?.querySelector('.t-h2')?.textContent} / ${topModal()?.querySelector('input.input')?.value}`);
 await press([...(topModal()?.querySelectorAll('.modal-foot .btn') ?? [])].find((b) => /Cancel/.test(b.textContent)), 'Cancel');
-check('cancelling leaves the details editor open', modalTitle() === 'Edit details', modalTitle());
+check('cancelling leaves the details editor open', modalTitle() === 'Edit file details', modalTitle());
 await mount(el(EditMetadataDialog, { asset: fromDrive, onClose: () => {} }));
 const songTrigger = document.querySelector('[aria-label="Song"].select-trigger');
 check('a file can be put on a song', !!songTrigger);
@@ -1013,6 +1082,45 @@ await press(footBtn(/Download/), 'Download');
 await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
 check('every file and the folders', /types=%2A%2Cfolder|types=\*%2Cfolder/.test(exportCalls().at(-1)?.raw ?? ''), exportCalls().at(-1)?.raw);
 
+console.log('\nManage tags: how many are in use');
+await mount(el(ManageTags));
+const totalsLine = document.querySelector('.tag-totals')?.textContent ?? '';
+check('the header counts every tag, the ones in use and the rest', /5 tags · 3 in use · 2 not in use/.test(totalsLine), totalsLine);
+const statusBtn = (label) => [...document.querySelectorAll('[aria-label="Which tags to show"] [role="radio"]')].find((b) => b.textContent.startsWith(label));
+check('each choice says how many', /In use\s*3/.test(statusBtn('In use')?.textContent ?? '') && /Not in use\s*2/.test(statusBtn('Not in use')?.textContent ?? '')
+  && /All\s*5/.test(statusBtn('All')?.textContent ?? ''));
+const shownTags = () => [...document.querySelectorAll('.page .panel button[aria-expanded] span:nth-child(2)')].map((n) => n.textContent);
+check('in use is shown to start with — a folder counts', shownTags().join() === 'Romantic,Raju,Sonu', shownTags().join());
+await press(statusBtn('Not in use'), 'Not in use');
+check('not in use shows only the tags on nothing', shownTags().join() === 'Sad,Party', shownTags().join());
+await press(statusBtn('All'), 'All');
+check('a section says how many of its tags are in use', [...document.querySelectorAll('.page section .t-small')].some((n) => /1 of 3 tags in use/.test(n.textContent)),
+  [...document.querySelectorAll('.page section .t-small')].map((n) => n.textContent).join(' | '));
+
+console.log('\nTag list download, from Manage tags');
+const listCalls = () => calls.filter((c) => c.path === '/tags/list.xlsx');
+await press([...document.querySelectorAll('.btn')].find((b) => /Download Excel/.test(b.textContent)), 'Download Excel');
+const kindBtn = (label) => [...document.querySelectorAll('.modal [aria-labelledby="tag-export-kind"] [role="radio"]')].find((b) => b.textContent === label);
+check('the dialog offers the files sheet or the tag list, files first', kindBtn('Files with tags')?.getAttribute('aria-checked') === 'true' && !!kindBtn('Tag list'));
+await press(kindBtn('Tag list'), 'Tag list');
+check('the tag list counts tags, not rows', /Download 5 tags/.test(footBtn(/Download/)?.textContent ?? ''), footBtn(/Download/)?.textContent);
+const listStatus = (label) => [...document.querySelectorAll('.modal [aria-labelledby="tag-list-status"] [role="radio"]')].find((b) => b.textContent.startsWith(label));
+await press(listStatus('In use'), 'In use');
+check('in use only comes to 3', /Download 3 tags/.test(footBtn(/Download/)?.textContent ?? ''), footBtn(/Download/)?.textContent);
+const groupChip = (label) => [...document.querySelectorAll('.modal [aria-labelledby="tag-list-groups"] .chip')].find((c) => c.textContent.startsWith(label));
+check('each category says how many of its tags are in use', /1\/3/.test(groupChip('Mood / theme')?.textContent ?? '') && /2\/2/.test(groupChip('Artist')?.textContent ?? ''),
+  groupChip('Mood / theme')?.textContent);
+await press(groupChip('Mood / theme'), 'Mood / theme');
+check('a category narrows it', /Download 1 tag$/.test(footBtn(/Download/)?.textContent?.trim() ?? ''), footBtn(/Download/)?.textContent);
+await press(document.querySelector('#tag-list-order'), 'order');
+await pickOption('Tag name — A to Z');
+await press(footBtn(/Download/), 'Download');
+await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+const listCall = listCalls().at(-1)?.raw ?? '';
+check('it asks for the tags in use, in that category, by name',
+  /status=used/.test(listCall) && /order=name/.test(listCall) && /groups=Mood\+%2F\+theme/.test(listCall), listCall);
+check('and the dialog closes', !document.querySelector('.scrim'));
+
 console.log('\nSearch: the inventory first, then the files');
 await mount(el(Dashboard), '/?q=dil');
 await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
@@ -1119,6 +1227,33 @@ check('Clear all takes the artists off and keeps “all of them”', !/artistTag
 await press([...document.querySelectorAll('.modal-foot .btn')].find((b) => /Show/.test(b.textContent)), 'close filters');
 localStorage.removeItem('gcloud.facet-order');
 
+console.log('\nFilters: content stage and shoot date');
+await mount(el(Dashboard), '/?q=dil');
+await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+await press(document.querySelector('.filters-btn'), 'Filters');
+const filterTabs = [...document.querySelectorAll('.modal .tab')].map((t) => t.textContent);
+check('Filters has a Shoot date tab', filterTabs.some((t) => /^Shoot date/.test(t)), filterTabs.join(' | '));
+await press([...document.querySelectorAll('.modal .tab')].find((t) => /^Shoot date/.test(t.textContent)), 'Shoot date tab');
+check('with a calendar for each end of the range', !!document.querySelector('[aria-label="Shot from"]') && !!document.querySelector('[aria-label="Shot until"]'));
+const preset = (label) => [...document.querySelectorAll('.date-presets .facet-chip')].find((b) => b.textContent === label);
+check('and quick ranges', ['Last 7 days', 'Last 30 days', 'This month', 'Last month', 'This year'].every((l) => !!preset(l)));
+await press(preset('This year'), 'This year');
+const year = new Date().getFullYear();
+const pad = (n) => String(n).padStart(2, '0');
+const today = `${year}-${pad(new Date().getMonth() + 1)}-${pad(new Date().getDate())}`;
+check('a quick range goes into the address — this year so far', document.body.dataset.where?.includes(`shotFrom=${year}-01-01`) && document.body.dataset.where?.includes(`shotTo=${today}`), document.body.dataset.where);
+await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
+const rangedSearch = calls.filter((c) => c.path === '/search/grouped').at(-1)?.raw ?? '';
+check('and the search asks for files shot in it', rangedSearch.includes(`shotFrom=${year}-01-01`) && rangedSearch.includes(`shotTo=${today}`), rangedSearch);
+await press([...document.querySelectorAll('.modal .tab')].find((t) => /^Assets/.test(t.textContent)), 'Assets tab');
+const assetFields = [...document.querySelectorAll('.modal .facet-grid > div .eyebrow')].map((e) => e.textContent);
+check('Content stage is a filter, and Version is not', assetFields.includes('Content stage') && !assetFields.includes('Version'), assetFields.join(' | '));
+await press([...document.querySelectorAll('.modal .facet-chip')].find((c) => c.querySelector('.facet-chip-name')?.textContent === 'Final approved assets'), 'Final approved assets');
+check('picking a stage filters by it', /contentStage=Final\+approved\+assets/.test(document.body.dataset.where ?? ''), document.body.dataset.where);
+await press([...document.querySelectorAll('.modal-foot .btn')].find((b) => /Clear all/.test(b.textContent)), 'Clear all');
+check('Clear all clears the range', !/shotFrom=/.test(document.body.dataset.where ?? ''), document.body.dataset.where);
+await press([...document.querySelectorAll('.modal-foot .btn')].find((b) => /Show/.test(b.textContent)), 'close filters');
+
 console.log('\nSearching for several things at once');
 await mount(el(Dashboard), '/?q=raju+singh+%2B+sonu+nigam+%7C+event');
 await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
@@ -1168,6 +1303,110 @@ check('tags already added elsewhere are offered as chips', [...document.querySel
   && [...document.querySelectorAll('.chip')].some((c) => c.textContent === 'Zed Launch Week'));
 await act(async () => { document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
 
+console.log('\nFile list: content stage and duration');
+const staged = { ...asset, assetId: 'a1', contentStage: 'Final approved assets' };
+const untimed = { ...asset, assetId: 'a5', displayName: 'no-length-yet.mp3', durationSec: null, drive: { ...asset.drive, durationSec: null }, contentStage: null };
+const durationAsk = calls.length;
+await mount(el(AssetList, { assets: [staged, untimed], onOpen: () => {} }));
+const heads = [...document.querySelectorAll('.tbl thead th')].map((th) => th.textContent.trim());
+check('the list has Content stage and Duration, and no Version', heads.includes('Content stage') && heads.includes('Duration') && !heads.includes('Version'), heads.join(' | '));
+check('a file’s stage is shown as a chip', [...document.querySelectorAll('.stage-chip')].some((c) => c.textContent === 'Final approved assets'));
+check('a file with no stage says Not set', [...document.querySelectorAll('.stage-chip')].some((c) => c.textContent === 'Not set'));
+const firstRowText = document.querySelector('.tbl tbody tr')?.textContent ?? '';
+check('a file Drive timed shows its length', firstRowText.includes('2:00'), firstRowText);
+await act(async () => { await new Promise((r) => setTimeout(r, 200)); });
+const durationCall = calls.slice(durationAsk).find((c) => c.path === '/assets/durations');
+check('the ones with no length are asked for, together', durationCall?.body?.assetIds?.join() === 'a5', JSON.stringify(durationCall?.body));
+const secondRowText = document.querySelectorAll('.tbl tbody tr')[1]?.textContent ?? '';
+check('and shown once the server answers', secondRowText.includes('1:35'), secondRowText);
+
+console.log('\nSearching inside a folder');
+const folderSearchAt = calls.length;
+await mount(el(FolderDetail), '/folders/fo1?q=sunset');
+await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+const searchBox = document.querySelector('.folder-search input');
+check('the folder has its own search box', searchBox?.getAttribute('placeholder') === 'Search in Masters…', searchBox?.getAttribute('placeholder'));
+check('a search in the address is put in it', searchBox?.value === 'sunset', searchBox?.value);
+check('it asks this folder’s search', calls.slice(folderSearchAt).some((c) => c.path === '/folders/fo1/search' && /q=sunset/.test(c.raw)));
+const folderSearchText = document.querySelector('.page')?.textContent ?? '';
+check('what is in the folder comes first', /In Masters/.test(folderSearchText) && folderSearchText.includes('sunset-master.wav'));
+check('then what matches in other folders', /In other folders/.test(folderSearchText));
+const elsewhereRows = [...document.querySelectorAll('.elsewhere-row')];
+check('one row per folder, with its matches', elsewhereRows.length === 2 && elsewhereRows[0].textContent.includes('sunset-cover.jpg'), String(elsewhereRows.length));
+check('the tabs give way to the results', !document.querySelector('.tab'));
+FIXTURES['/folders/fo2'] = artworkDetail;
+FIXTURES['/assets/a7'] = {
+  ...asset, assetId: 'a7', displayName: 'sunset-cover.jpg', family: 'Image', type: 'Song Cover', folderId: 'fo2', folderName: 'Artwork',
+  drive: { ...asset.drive, fileId: 'file_sunset_cover', parentId: 'd_fo2' },
+  driveWebViewLink: 'https://drive.google.com/file/d/file_sunset_cover/view',
+  driveFolderLink: 'https://drive.google.com/drive/folders/d_fo2',
+  contentStage: 'Published / used assets', shootDate: '2026-03-14', remarks: 'Used on the poster',
+};
+FIXTURES['/folders/fo2/search'] = {
+  q: 'sunset', folderId: 'fo2', parsed: null,
+  inside: { total: 0, data: [], folders: [] },
+  elsewhere: { total: 0, folderCount: 0, folders: [] },
+};
+await press(elsewhereRows[0], 'Artwork row');
+check('clicking a folder goes there with the same search', document.body.dataset.where === '/folders/fo2?q=sunset', document.body.dataset.where);
+await mount(el(FolderDetail), '/folders/fo1?q=sunset');
+await act(async () => { await new Promise((r) => setTimeout(r, 350)); });
+await press(document.querySelector('.elsewhere-match'), 'sunset-cover.jpg');
+check('clicking a file goes to its folder and opens it', document.body.dataset.where === '/folders/fo2?q=sunset&open=a7', document.body.dataset.where);
+check('the file opens there', /sunset-cover\.jpg/.test(document.querySelector('.drawer')?.textContent ?? ''));
+const drawerLink = (re) => [...document.querySelectorAll('.drawer a.btn')].find((a) => re.test(a.textContent));
+check('its details have Open in Drive, to the file itself, in a new tab',
+  drawerLink(/Open in Drive/)?.getAttribute('href') === 'https://drive.google.com/file/d/file_sunset_cover/view' && drawerLink(/Open in Drive/)?.getAttribute('target') === '_blank',
+  drawerLink(/Open in Drive/)?.getAttribute('href'));
+check('and Drive folder, to the folder it is in', drawerLink(/Drive folder/)?.getAttribute('href') === 'https://drive.google.com/drive/folders/d_fo2');
+const matchDrawerText = document.querySelector('.drawer')?.textContent ?? '';
+check('its content stage, shoot date and remarks are shown', matchDrawerText.includes('Published / used assets') && matchDrawerText.includes('Used on the poster') && /Shoot date/.test(matchDrawerText));
+const opened = [];
+const realOpen = dom.window.open;
+dom.window.open = (url) => { opened.push(url); return null; };
+await mount(el(AssetList, { assets: [FIXTURES['/assets/a7']], onOpen: () => {} }));
+await press(document.querySelector('.tbl .row-menu-trigger'), 'file menu trigger');
+await press(menuItem('Open in Drive'), 'Open in Drive');
+check('Open in Drive in the ⋮ menu opens the file itself', opened.at(-1) === 'https://drive.google.com/file/d/file_sunset_cover/view', opened.join());
+await press(document.querySelector('.tbl .row-menu-trigger'), 'file menu trigger');
+await press(menuItem('Show in Drive folder'), 'Show in Drive folder');
+check('Show in Drive folder opens the folder it is in', opened.at(-1) === 'https://drive.google.com/drive/folders/d_fo2', opened.join());
+dom.window.open = realOpen;
+delete FIXTURES['/folders/fo2'];
+delete FIXTURES['/folders/fo2/search'];
+
+console.log('\nTag sections on Manage tags');
+await mount(el(ManageTags));
+await press(statusBtn('All'), 'All');
+const moveSelect = document.querySelector('[aria-label="Section for Romantic"]');
+check('each tag has a menu to move it to another section', !!moveSelect, '');
+await press(moveSelect, 'Romantic section menu');
+const moveChoices = [...document.querySelectorAll('.select-menu .select-option-label')].map((o) => o.textContent);
+check('every section is offered, Custom included', ['Mood / theme', 'Event', 'Artist', 'Custom'].every((n) => moveChoices.includes(n)), moveChoices.join(' | '));
+const moveAt = calls.length;
+await press([...document.querySelectorAll('.select-menu .select-option')].find((o) => o.textContent.includes('Event')), 'Event');
+const moveCall = calls.slice(moveAt).find((c) => c.method === 'PATCH' && /\/tags\/manage\/romantic\/section$/.test(c.path));
+check('choosing one moves the tag there, for everybody', moveCall?.body?.group === 'Event', JSON.stringify(moveCall?.body));
+await press([...document.querySelectorAll('.btn')].find((b) => /New section/.test(b.textContent)), 'New section');
+const sectionInput = document.querySelector('#new-tag-section');
+check('New section asks for a name', !!sectionInput);
+await act(async () => {
+  const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
+  setter.call(sectionInput, 'Shoot location');
+  sectionInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+});
+const createAt = calls.length;
+await press([...document.querySelectorAll('.btn')].find((b) => /Create section/.test(b.textContent)), 'Create section');
+const createCall = calls.slice(createAt).find((c) => c.method === 'POST' && c.path === '/tags/sections');
+check('and creates it', createCall?.body?.name === 'Shoot location', JSON.stringify(createCall?.body));
+
+console.log('\nA new section from the tag picker');
+await mount(el(TagPicker, { value: [], onChange: () => {} }));
+await press([...document.querySelectorAll('[aria-label="Which section this tag joins"]')][0], 'section select');
+const pickerChoices = [...document.querySelectorAll('.select-menu .select-option-label')].map((o) => o.textContent);
+check('adding a tag offers a new section', pickerChoices.some((t) => /New section/.test(t)), pickerChoices.join(' | '));
+await act(async () => { document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+
 console.log('\nSidebar, version and theme');
 localStorage.setItem('gcloud.tour.done', '1');
 localStorage.removeItem('gcloud.nav-pinned');
@@ -1192,7 +1431,7 @@ check('the version is in the sidebar', foot?.querySelector('.build-tag')?.textCo
 check('just above whoever is signed in',
   !!foot && foot.firstElementChild?.classList.contains('build-tag') && /Test Admin/.test(foot.lastElementChild?.textContent ?? ''));
 check('and no longer at the foot of the page', !document.querySelector('.main > footer'));
-check('the version is the next one', BUILD_TAG === 'SK-V6.2.0', BUILD_TAG);
+check('the version is the next one', BUILD_TAG === 'SK-V6.2.2', BUILD_TAG);
 check('the sidebar starts closed', !sidebar().classList.contains('expanded'));
 await act(async () => { sidebar().dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body })); });
 await wait(150);

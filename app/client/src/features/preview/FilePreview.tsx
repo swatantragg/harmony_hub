@@ -19,12 +19,14 @@ export interface PreviewFile {
 }
 
 export function FilePreview({
-  file, url, height = 320, onDownload,
+  file, url, height = 320, onDownload, onDuration,
 }: {
   file: PreviewFile;
   url: string | null;
   height?: number;
   onDownload?: () => void;
+  /** Told how long an audio or video file plays, once the browser has read it. */
+  onDuration?: (seconds: number) => void;
 }) {
   const kind = previewKind(file.mimeType, file.displayName);
 
@@ -44,9 +46,9 @@ export function FilePreview({
         </div>
       );
     case 'audio':
-      return <AudioPreview url={url} file={file} />;
+      return <AudioPreview url={url} file={file} onDuration={onDuration} />;
     case 'video':
-      return <VideoPreview url={url} file={file} />;
+      return <VideoPreview url={url} file={file} onDuration={onDuration} />;
     case 'pdf':
       return <PdfPreview url={url} file={file} height={height} onDownload={onDownload} />;
     case 'text':
@@ -327,7 +329,10 @@ function SlidesPreview({
 }
 
 
-function VideoPreview({ url, file }: { url: string; file: PreviewFile }) {
+/** A media element's duration, when it is a real number of seconds. */
+const mediaSeconds = (el: HTMLMediaElement) => (Number.isFinite(el.duration) && el.duration > 0 ? el.duration : null);
+
+function VideoPreview({ url, file, onDuration }: { url: string; file: PreviewFile; onDuration?: (s: number) => void }) {
   const [broken, setBroken] = useState(false);
 
   if (broken) {
@@ -353,6 +358,7 @@ function VideoPreview({ url, file }: { url: string; file: PreviewFile }) {
         src={url}
         controls
         preload="metadata"
+        onLoadedMetadata={(e) => { const s = mediaSeconds(e.currentTarget); if (s) onDuration?.(s); }}
         onError={() => setBroken(true)}
         style={{ width: '100%', maxHeight: 380, background: '#000', display: 'block' }}
       />
@@ -361,7 +367,7 @@ function VideoPreview({ url, file }: { url: string; file: PreviewFile }) {
 }
 
 
-function AudioPreview({ url, file }: { url: string; file: PreviewFile }) {
+function AudioPreview({ url, file, onDuration }: { url: string; file: PreviewFile; onDuration?: (s: number) => void }) {
   const ref = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [pos, setPos] = useState(0);
@@ -389,7 +395,11 @@ function AudioPreview({ url, file }: { url: string; file: PreviewFile }) {
       <audio
         ref={ref}
         src={url}
-        onLoadedMetadata={(e) => setLen(e.currentTarget.duration || file.durationSec || 0)}
+        onLoadedMetadata={(e) => {
+          const s = mediaSeconds(e.currentTarget);
+          setLen(s || file.durationSec || 0);
+          if (s) onDuration?.(s);
+        }}
         onTimeUpdate={(e) => setPos(e.currentTarget.currentTime)}
         onEnded={() => setPlaying(false)}
         preload="metadata"

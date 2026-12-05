@@ -1,6 +1,10 @@
 import { db, allAssets, live } from '../db.js';
 import { CONTROLLED_TAGS, TAG_SECTIONS } from '../catalogue.js';
 import { normalise } from './vocabulary.js';
+import {
+  CUSTOM, addedSections, allSections, isBuiltIn, sectionResolver,
+} from './tag-sections.js';
+import { uuid } from '../util/crypto.js';
 import * as storage from './storage.js';
 import { HEAD_CONCURRENCY } from '../config.js';
 
@@ -20,7 +24,8 @@ import { HEAD_CONCURRENCY } from '../config.js';
 // point. Those three are one tag that search already treats as three, and
 // unifying them is usually the reason somebody opened this screen.
 
-export const SECTIONS = [...TAG_SECTIONS, 'Custom'];
+/** Every section, built in or added, with Custom last. */
+export const SECTIONS = () => allSections();
 
 /** Every tag array in the library: the assets', and the folders'. */
 function carriers({ includeDeleted = true } = {}) {
@@ -34,13 +39,7 @@ function carriers({ includeDeleted = true } = {}) {
   return out;
 }
 
-const groupOf = (name) => {
-  const key = normalise(name);
-  for (const section of TAG_SECTIONS) {
-    if (CONTROLLED_TAGS[section].some((n) => normalise(n) === key)) return section;
-  }
-  return db.tags.find((t) => normalise(t.name) === key)?.group ?? 'Custom';
-};
+const groupOf = (name) => sectionResolver()(name);
 
 /**
  * Every tag that exists anywhere, with how many files actually carry it.
@@ -52,15 +51,16 @@ const groupOf = (name) => {
  */
 export function inventory() {
   const byKey = new Map();
+  const resolve = sectionResolver();
 
-  const touch = (name, group) => {
+  const touch = (name) => {
     const key = normalise(name);
     if (!key) return null;
     if (!byKey.has(key)) {
       byKey.set(key, {
         key,
         name,
-        group: group ?? groupOf(name),
+        group: resolve(name),
         variants: new Set([name]),
         fileCount: 0,
         folderCount: 0,
@@ -74,9 +74,9 @@ export function inventory() {
   // The controlled lists first, so a name nobody has used yet still appears —
   // with a zero beside it, which is itself worth knowing.
   for (const section of TAG_SECTIONS) {
-    for (const name of CONTROLLED_TAGS[section]) touch(name, section);
+    for (const name of CONTROLLED_TAGS[section]) touch(name);
   }
-  for (const tag of db.tags) touch(tag.name, tag.group ?? 'Custom');
+  for (const tag of db.tags) touch(tag.name);
 
   for (const { asset } of allAssets()) {
     for (const name of asset.tags ?? []) {
@@ -98,9 +98,7 @@ export function inventory() {
       key: entry.key,
       name: registered?.name ?? entry.name,
       group: entry.group,
-      controlled: TAG_SECTIONS.some(
-        (s) => CONTROLLED_TAGS[s].some((n) => normalise(n) === entry.key),
-      ),
+      controlled: isBuiltIn(entry.name),
       // More than one spelling in circulation. Renaming collapses them.
       variants: [...entry.variants].sort(),
       fileCount: entry.fileCount,
@@ -111,17 +109,134 @@ export function inventory() {
 
 export function sections() {
   const all = inventory();
-  return SECTIONS
+  const added = new Set(addedSections());
+  // Every section — built in, added, or a group only the database names — so
+  // no tag drops out of the counts.
+  return SECTIONS()
     .map((group) => ({
       group,
+      // Added by somebody here, so it can be deleted again. The built-in
+      // sections and Custom cannot.
+      added: added.has(group),
       tags: all
         .filter((t) => t.group === group)
         .sort((a, b) => b.fileCount - a.fileCount || a.name.localeCompare(b.name)),
     }))
-    .filter((s) => s.tags.length > 0);
+    // An added section shows while it is still empty, so tags can be moved in.
+    .filter((s) => s.tags.length > 0 || s.added);
+}
+
+/** The built-in section a name is listed in, ignoring any move. */
+const builtInSectionOf = (name) => {
+  const key = normalise(name);
+  return TAG_SECTIONS.find((s) => CONTROLLED_TAGS[s].some((n) => normalise(n) === key)) ?? null;
+};
+
+/**
+ * File a tag under another section, for everybody. The files carrying it are
+ * not touched — a tag's section is about the tag, not about them. A built-in
+ * name is pinned to its new section, so the built-in list no longer claims it.
+ */
+export function move(name, section) {
+  const key = normalise(name);
+  if (!key) return null;
+  const from = groupOf(name);
+  const at = new Date().toISOString();
+  const rows = db.tags.filter((t) => normalise(t.name) === key);
+  if (rows.length === 0) {
+    db.tags.push({
+      _id: uuid(),
+      name: String(name).trim(),
+      group: section,
+      type: section === CUSTOM ? 'custom' : 'controlled',
+      usageCount: 0,
+      createdAt: at,
+      sectionMovedAt: at,
+    });
+  } else {
+    for (const row of rows) {
+      row.group = section;
+      row.type = section === CUSTOM ? 'custom' : 'controlled';
+      row.sectionMovedAt = at;
+    }
+  }
+  return { name: rows[0]?.name ?? String(name).trim(), from, to: section };
+}
+
+/**
+ * Delete a section somebody added. Its tags are not deleted: a built-in name
+ * goes back to its own list, anything else to Custom. Returns how many moved.
+ */
+export function deleteSection(section) {
+  const row = (db.tagSections ?? []).find((s) => !s.deletedAt && s.name === section);
+  if (!row) return null;
+  let moved = 0;
+  for (const tag of db.tags) {
+    if (tag.group !== section) continue;
+    const home = builtInSectionOf(tag.name);
+    tag.group = home ?? CUSTOM;
+    tag.type = home ? 'controlled' : 'custom';
+    delete tag.sectionMovedAt;
+    moved += 1;
+  }
+  db.tagSections.splice(db.tagSections.indexOf(row), 1);
+  return { section, moved };
 }
 
 export const findByKey = (key) => inventory().find((t) => t.key === normalise(key)) ?? null;
+
+/**
+ * On at least one file or folder. The one test of "in use", wherever tags are
+ * counted — the Manage tags header, its filter and the tag list download — so
+ * the three can never disagree about the same tag.
+ */
+export const inUse = (tag) => tag.fileCount > 0 || tag.folderCount > 0;
+
+/** How many tags there are, and how many of them are on something. */
+export function totals(tags) {
+  const used = tags.filter(inUse).length;
+  return { tags: tags.length, inUse: used, unused: tags.length - used };
+}
+
+// ── The tag list download ───────────────────────────────────────────────────
+// One row per tag rather than one per file: its category, whether it is in use,
+// and how many files and folders carry it.
+
+export const TAG_STATUSES = ['all', 'used', 'unused'];
+export const TAG_LIST_ORDERS = ['usage', 'name', 'group'];
+
+const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+const groupKey = (group) => String(group ?? '').trim().toLowerCase();
+
+/**
+ * The tags the list download holds. `status` keeps only the tags in use, or
+ * only the ones on nothing; `groups` keeps only those categories (none given
+ * is all of them). `summary` is per category over every status, so the sheet
+ * says what share of a category is used even when only the unused are listed.
+ */
+export function tagList({ status = 'all', groups = [], order = 'usage' } = {}) {
+  const wanted = new Set(groups.map(groupKey).filter(Boolean));
+  const listed = sections().filter((s) => !wanted.size || wanted.has(groupKey(s.group)));
+  const position = new Map(listed.map((s, i) => [s.group, i]));
+
+  const rows = listed
+    .flatMap((s) => s.tags)
+    .filter((t) => status === 'all' || (status === 'used') === inUse(t));
+
+  const byUsage = (a, b) => b.fileCount - a.fileCount || b.folderCount - a.folderCount;
+  const byName = (a, b) => collator.compare(a.name, b.name);
+  rows.sort(
+    order === 'name' ? (a, b) => byName(a, b) || byUsage(a, b)
+      : order === 'group' ? (a, b) => position.get(a.group) - position.get(b.group) || byUsage(a, b) || byName(a, b)
+        : (a, b) => byUsage(a, b) || byName(a, b),
+  );
+
+  return {
+    rows,
+    summary: listed.map((s) => ({ group: s.group, ...totals(s.tags) })),
+    totals: totals(listed.flatMap((s) => s.tags)),
+  };
+}
 
 /**
  * Replace one tag with another everywhere it appears.

@@ -1,6 +1,7 @@
 import { db } from '../db.js';
 import { CONTROLLED_TAGS } from '../catalogue.js';
 import { normalise } from './vocabulary.js';
+import { sectionResolver } from './tag-sections.js';
 
 // ── Searching for several things at once ────────────────────────────────────
 // The search box takes plain words, as it always has — "dil se reels" ranks
@@ -78,12 +79,15 @@ export const describeQuery = (parsed) => (parsed.boolean
  */
 export function artistTagIndex() {
   const byKey = new Map();
+  // Whichever section a tag is in now: one moved into Artist on Manage tags
+  // counts as an artist, one moved out of it no longer does.
+  const sectionOf = sectionResolver();
   for (const name of CONTROLLED_TAGS.Artist ?? []) {
     const key = normalise(name);
-    if (key && !byKey.has(key)) byKey.set(key, name);
+    if (key && !byKey.has(key) && sectionOf(name) === 'Artist') byKey.set(key, name);
   }
   for (const tag of db.tags) {
-    if (tag.group !== 'Artist') continue;
+    if (sectionOf(tag.name) !== 'Artist') continue;
     const key = normalise(tag.name);
     if (key && !byKey.has(key)) byKey.set(key, tag.name);
   }

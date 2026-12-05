@@ -18,6 +18,7 @@ export const models = {
   folders: mongoose.model('Folder', schema(), 'folders'),
   customTypes: mongoose.model('CustomType', schema(), 'customTypes'),
   tags: mongoose.model('Tag', schema(), 'tags'),
+  tagSections: mongoose.model('TagSection', schema(), 'tagSections'),
   shares: mongoose.model('Share', schema(), 'shares'),
   restoreRequests: mongoose.model('RestoreRequest', schema(), 'restoreRequests'),
   reconciliationRuns: mongoose.model('ReconciliationRun', schema(), 'reconciliationRuns'),
@@ -54,7 +55,7 @@ export async function ensureIndexes() {
   // slow boot. This list has to match the `order` field of COLLECTIONS there.
   for (const model of [
     models.users, models.artists, models.songs, models.unfiled,
-    models.folders, models.customTypes, models.tags,
+    models.folders, models.customTypes, models.tags, models.tagSections,
   ]) {
     await build(model, { _seq: 1 });
   }

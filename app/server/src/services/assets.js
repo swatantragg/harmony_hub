@@ -1,6 +1,7 @@
 import { db, assetContext, folderOf } from '../db.js';
-import { staleness } from './storage.js';
+import { libraryUrl, staleness } from './storage.js';
 import { awaitingReview, reviewReason } from './review.js';
+import { fileFolderLinkOf, fileLinkOf } from './drive-links.js';
 
 export const resolveLanguage = (asset, song) => ({
   language: asset?.language || song?.language || null,
@@ -15,7 +16,12 @@ export function shape({ asset, song, artist, folder }) {
 
     isLinkedCopy: Boolean(asset.linkedTo),
     linkedTo: asset.linkedTo ?? null,
-    driveWebViewLink: asset.drive?.webViewLink ?? null,
+    driveWebViewLink: fileLinkOf(asset) || null,
+    // The Drive folder the file is in, so "Show in Drive folder" lands where it is.
+    driveFolderLink: fileFolderLinkOf(asset, f, libraryUrl()) || null,
+    contentStage: asset.contentStage || null,
+    shootDate: asset.shootDate || null,
+    remarks: asset.remarks ?? '',
     songId: song?._id ?? null,
     songTitle: song?.title ?? null,
     artistId: artist?._id ?? null,

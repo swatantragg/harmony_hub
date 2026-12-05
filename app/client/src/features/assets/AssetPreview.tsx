@@ -3,6 +3,7 @@ import { Archive, CircleAlert } from 'lucide-react';
 import { api } from '../../lib/api';
 import type { Asset } from '../../lib/types';
 import { FilePreview } from '../preview/FilePreview';
+import { reportDuration } from '../../lib/durations';
 
 export function AssetPreview({ asset }: { asset: Asset }) {
   const [url, setUrl] = useState<string | null>(null);
@@ -43,6 +44,8 @@ export function AssetPreview({ asset }: { asset: Asset }) {
         dimensions: asset.dimensions,
         seed: asset.assetId,
       }}
+      // A file Drive gave no length for gets the one the player read.
+      onDuration={(seconds) => reportDuration(asset, seconds)}
     />
   );
 }

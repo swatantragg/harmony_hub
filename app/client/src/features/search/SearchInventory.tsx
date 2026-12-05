@@ -47,11 +47,12 @@ export function SearchInventory({ search }: { search: AssetSearch }) {
     return {
       q: search.q,
       availability: s.availability, family: s.family, type: s.type, artistId: s.artist, artistTag: s.artistTag,
-      language: s.language, mood: s.mood, tags: s.tags, version: s.version, year: s.year,
+      language: s.language, mood: s.mood, tags: s.tags, contentStage: s.contentStage, year: s.year,
       folderId: s.folder, review: s.review,
+      shotFrom: search.shotFrom || undefined, shotTo: search.shotTo || undefined,
       match: search.matchAll ? 'all' : undefined,
     };
-  }, [search.q, search.selected, search.matchAll]);
+  }, [search.q, search.selected, search.matchAll, search.shotFrom, search.shotTo]);
 
   const { data, isLoading } = useQuery({
     queryKey: ['search-inventory', query],
@@ -180,6 +181,11 @@ export function SearchInventory({ search }: { search: AssetSearch }) {
                   <span className="t-small truncate" title={f.path || 'Top level'}>
                     {f.path || 'Top level'}
                   </span>
+                  {f.remarksMatch && f.remarks && (
+                    <span className="t-small truncate inv-folder-remarks" title={f.remarks}>
+                      Remarks: {f.remarks}
+                    </span>
+                  )}
                 </span>
                 <span className="inv-folder-meta">
                   <span>{pluralise(f.fileCount, 'file')}</span>

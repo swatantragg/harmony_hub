@@ -36,6 +36,21 @@ export const CONTROLLED_TAGS: Record<string, string[]> = {
 
 export const VERSION_LABELS = ['V1', 'V2', 'V3', 'Final', 'Final Master'];
 
+/** Where a file is in its life. Shown where the version label used to be. Matches the server. */
+export const CONTENT_STAGES = [
+  'Raw uploaded material',
+  'Cleaned / sorted material',
+  'Final approved assets',
+  'Published / used assets',
+] as const;
+
+/** The Content stage filter's value for a file with none. Matches the server's NO_STAGE. */
+/** How long remarks on a file or folder may run. Matches the server. */
+export const REMARKS_MAX = 2000;
+
+export const NO_STAGE = 'Not set';
+
+
 export const STATUS_COPY: Record<Availability, { label: string; short: string; meaning: string; next: string }> = {
   AVAILABLE: {
     label: 'Available',
@@ -152,6 +167,9 @@ export const ACTION_COPY: Record<string, string> = {
   TAG_PROMOTE: 'promoted tag',
   TAG_RENAME: 'renamed a tag',
   TAG_DELETE: 'deleted a tag',
+  TAG_MOVE: 'moved a tag to another section',
+  TAG_SECTION_CREATE: 'added a tag section',
+  TAG_SECTION_DELETE: 'deleted a tag section',
   TAGS_EXPORT: 'downloaded the tags spreadsheet',
   ACTIVITY_EXPORT: 'exported the activity log',
   USER_CREATE: 'created user',

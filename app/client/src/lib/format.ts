@@ -49,10 +49,21 @@ export function date(iso: string | null | undefined, withTime = false): string {
 }
 
 export function duration(sec: number | null | undefined): string {
-  if (sec == null) return '—';
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  return `${m}:${String(s).padStart(2, '0')}`;
+  if (sec == null || !Number.isFinite(sec) || sec < 0) return '—';
+  const total = Math.round(sec);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const ss = String(s).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+}
+
+/** A YYYY-MM-DD day as "4 Dec 2026", read as a calendar day — never shifted by time zone. */
+export function day(value: string | null | undefined): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value ?? ''));
+  if (!m) return '—';
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
 export function midTruncate(value: string, head = 16, tail = 10): string {

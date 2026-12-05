@@ -8,6 +8,7 @@ import { Select } from '../../components/Select';
 import { TagPicker } from '../tagging/TagPicker';
 import type { Folder } from '../../lib/types';
 import { InfoTip } from '../../components/InfoTip';
+import { REMARKS_MAX } from '../../lib/assetTypes';
 
 const NEW = '__new__';
 
@@ -71,6 +72,32 @@ export function FolderPicker({
   );
 }
 
+/** Optional notes about a folder: who it is for, what is still missing. Search finds folders by them. */
+export function FolderRemarksField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="field">
+      <div className="label-row">
+        <label className="label" htmlFor="folder-remarks">Remarks</label>
+        <span className="hint">Optional</span>
+        <InfoTip label="About folder remarks" className="sm" size={12}>
+          <p>Notes for whoever opens this folder next — who it was made for, what was sent, what is still missing. The search box finds folders by their remarks.</p>
+        </InfoTip>
+      </div>
+      <textarea
+        id="folder-remarks"
+        className="textarea"
+        value={value}
+        maxLength={REMARKS_MAX}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder="e.g. Final cuts sent to the label on 3 Dec · stills still to come"
+      />
+      {value.length > REMARKS_MAX * 0.9 && (
+        <div className="hint" style={{ marginTop: 4 }}>{REMARKS_MAX - value.length} characters left</div>
+      )}
+    </div>
+  );
+}
+
 export function NewFolderDialog({
   onClose, onCreated, defaultName = '', parentId = null, parentName,
 }: {
@@ -82,6 +109,7 @@ export function NewFolderDialog({
 }) {
   const [name, setName] = useState(defaultName);
   const [description, setDescription] = useState('');
+  const [remarks, setRemarks] = useState('');
   const [tags, setTags] = useState<string[]>([]);
   const [allowDuplicateName, setAllowDuplicate] = useState(false);
   const [conflict, setConflict] = useState<string | null>(null);
@@ -92,7 +120,7 @@ export function NewFolderDialog({
     mutationFn: () =>
       api<Folder>('/folders', {
         method: 'POST',
-        body: { name: name.trim(), description, tags, allowDuplicateName, parentId },
+        body: { name: name.trim(), description, remarks: remarks.trim(), tags, allowDuplicateName, parentId },
       }),
     onSuccess: (folder) => {
       qc.invalidateQueries();
@@ -146,6 +174,8 @@ export function NewFolderDialog({
             placeholder="A sentence so the next person knows what belongs in here."
           />
         </div>
+
+        <FolderRemarksField value={remarks} onChange={setRemarks} />
 
         <TagPicker value={tags} onChange={setTags} label="Folder tags" />
       </div>

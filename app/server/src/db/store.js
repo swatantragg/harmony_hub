@@ -9,6 +9,8 @@ const COLLECTIONS = {
   folders: { id: '_id', order: 'seq' },
   customTypes: { id: '_id', order: 'seq' },
   tags: { id: '_id', order: 'seq' },
+  // Sections people added to the tag picker, beside the built-in ones.
+  tagSections: { id: '_id', order: 'seq' },
   shares: { id: '_id', order: { field: 'createdAt', dir: -1 } },
   restoreRequests: { id: '_id', order: { field: 'requestedAt', dir: -1 } },
   dedupeIgnores: { id: '_id', order: { field: 'ignoredAt', dir: -1 } },

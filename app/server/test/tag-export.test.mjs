@@ -55,7 +55,10 @@ before(async () => {
         folder('fx_other', 'Other'),
       ],
       unfiled: [
-        asset('fx_a', 'songa.mp3', 'fx_reels', ['Romantic', 'Studio Session']),
+        asset('fx_a', 'songa.mp3', 'fx_reels', ['Romantic', 'Studio Session'], {
+          durationSec: 245, contentStage: 'Final approved assets', shootDate: '2026-03-14', remarks: 'Used in the teaser',
+          drive: { ...asset('x', 'songa.mp3').drive, fileId: 'drive_fx_a', sizeBytes: 3_500_000, parentId: 'drv_fx_reels' },
+        }),
         asset('fx_b', 'teaser.mp4', 'fx_top', [], { family: 'Video', type: 'Reel - BTS/MV', mimeType: 'video/mp4' }),
         asset('fx_c', 'elsewhere.wav', 'fx_other', ['Party']),
         asset('fx_t', 'binned.mp3', 'fx_reels', ['Romantic'], { availability: { status: 'TRASHED' } }),
@@ -70,6 +73,21 @@ before(async () => {
 });
 
 after(async () => { await stop(); });
+
+/**
+ * The Tags sheet read back: two header rows — "Tags" over the category
+ * columns, each category's name under it — then the rows. `header` is the
+ * name each column goes by: its category under "Tags", its own name elsewhere.
+ */
+function tagSheet(book) {
+  const [top, sub, ...rows] = book.sheets.Tags;
+  const header = top.map((h, i) => sub[i] || h);
+  return { top, sub, header, rows };
+}
+const names = (book) => tagSheet(book).rows.map((r) => r[0]);
+
+/** The columns every file and folder row starts with, before the tag categories. */
+const LEAD = ['Asset name', 'File type', 'Content type', 'Content stage', 'Duration', 'Size', 'Shoot date', 'Drive link', 'Location'];
 
 describe('GET /api/tags/export.xlsx', () => {
   test('refuses anybody not signed in', async () => {
@@ -92,29 +110,54 @@ describe('GET /api/tags/export.xlsx', () => {
     const book = readWorkbook(body);
     assert.deepEqual(Object.keys(book.sheets), ['Tags', 'Export details']);
 
-    const [header, ...rows] = book.sheets.Tags;
-    assert.deepEqual(header.slice(0, 4), ['Asset name', 'File type', 'Drive link', 'Location']);
-    assert.ok(header.includes('Artist tags') && header.includes('Mood / theme tags') && header.includes('Event tags'));
-    assert.ok(header.includes('Recording tags'), 'a category added since is a column of its own');
-    assert.equal(header.at(-1), 'Custom tags');
+    const { top, sub, header, rows } = tagSheet(book);
+    assert.deepEqual(header.slice(0, LEAD.length), LEAD);
+    assert.ok(header.includes('Artist') && header.includes('Mood / theme') && header.includes('Event'));
+    assert.ok(header.includes('Recording'), 'a category added since is a column of its own');
+    assert.equal(header.at(-1), 'Remarks', 'remarks come last');
+    assert.equal(header.at(-2), 'Custom', 'Custom is the last tag column');
+
+    // "Tags" heads the category columns, and only those.
+    const firstTag = LEAD.length;
+    assert.equal(top[firstTag], 'Tags');
+    assert.equal(sub[firstTag - 1], '', 'a column outside the group has one header, merged down');
+    assert.equal(sub.at(-1), '');
+    assert.match(book.xml.Tags, new RegExp(`<mergeCell ref="J1:${String.fromCharCode(64 + header.length - 1)}1"/>`), 'Tags spans its columns');
+    assert.match(book.xml.Tags, /<mergeCell ref="A1:A2"\/>/, 'Asset name spans both header rows');
+    assert.match(book.xml.Tags, /<pane xSplit="1" ySplit="2" topLeftCell="B3"[^>]*state="frozen"/, 'the asset column and both header rows stay put');
 
     const at = (name) => rows.find((r) => r[0] === name);
+    const cell = (row, column) => row[header.indexOf(column)] ?? '';
     const song = at('songa.mp3');
-    assert.equal(song[1], 'mp3');
-    assert.equal(song[2], 'https://drive.google.com/file/d/drive_fx_a/view');
-    assert.equal(song[3], 'GG Launch Event > Reels');
-    assert.equal(song[header.indexOf('Mood / theme tags')], 'Romantic');
-    assert.equal(song[header.indexOf('Recording tags')], 'Studio Session');
-    assert.equal(song[header.indexOf('Event tags')] ?? '', '', 'an empty category is an empty cell');
+    assert.equal(cell(song, 'File type'), 'mp3');
+    assert.equal(cell(song, 'Content type'), 'Master Audio');
+    assert.equal(cell(song, 'Content stage'), 'Final approved assets');
+    assert.equal(cell(song, 'Duration'), '4:05');
+    assert.equal(cell(song, 'Size'), '3.3 MB');
+    assert.equal(cell(song, 'Shoot date'), '2026-03-14');
+    assert.equal(cell(song, 'Remarks'), 'Used in the teaser');
+    assert.equal(cell(song, 'Drive link'), 'https://drive.google.com/file/d/drive_fx_a/view');
+    assert.equal(cell(song, 'Location'), 'GG Launch Event > Reels');
+    assert.equal(cell(song, 'Mood / theme'), 'Romantic');
+    assert.equal(cell(song, 'Recording'), 'Studio Session');
+    assert.equal(cell(song, 'Event'), '', 'an empty category is an empty cell');
 
-    assert.equal(at('Reels')[1], 'Folder');
-    assert.equal(at('Reels')[3], 'GG Launch Event');
-    assert.equal(at('GG Launch Event')[3], 'Top level');
+    const teaser = at('teaser.mp4');
+    assert.equal(cell(teaser, 'Duration'), '', 'a file nobody has timed has no duration yet');
+    assert.equal(cell(teaser, 'Content stage'), '');
+
+    const reels = at('Reels');
+    assert.equal(cell(reels, 'File type'), 'Folder');
+    assert.equal(cell(reels, 'Content type'), '', 'a folder has no content type');
+    assert.equal(cell(reels, 'Size'), '3.3 MB', 'a folder is as big as everything in it');
+    assert.equal(cell(reels, 'Location'), 'GG Launch Event');
+    assert.equal(cell(at('GG Launch Event'), 'Location'), 'Top level');
     assert.equal(at('binned.mp3'), undefined, 'a file in the Drive bin is not in the sheet');
 
     const links = sheetLinks(book.files);
     const songRow = book.sheets.Tags.findIndex((r) => r[0] === 'songa.mp3') + 1;
-    assert.equal(links[`C${songRow}`], 'https://drive.google.com/file/d/drive_fx_a/view', 'the Drive link is clickable');
+    const linkColumn = String.fromCharCode(65 + header.indexOf('Drive link'));
+    assert.equal(links[`${linkColumn}${songRow}`], 'https://drive.google.com/file/d/drive_fx_a/view', 'the Drive link is clickable');
 
     const details = Object.fromEntries(book.sheets['Export details'].slice(1));
     assert.equal(details.Folder, 'The whole library');
@@ -126,19 +169,18 @@ describe('GET /api/tags/export.xlsx', () => {
     const res = await download('/api/tags/export.xlsx?folderId=fx_top');
     assert.equal(res.status, 200);
     assert.match(res.headers.get('content-disposition'), /gcloud-tags-GG-Launch-Event-/);
-    const names = readWorkbook(res.body).sheets.Tags.slice(1).map((r) => r[0]);
-    assert.deepEqual(names, ['GG Launch Event', 'teaser.mp4', 'Reels', 'songa.mp3']);
+    assert.deepEqual(names(readWorkbook(res.body)), ['GG Launch Event', 'teaser.mp4', 'Reels', 'songa.mp3']);
   });
 
   test('order, rows and tagged-only are honoured', async () => {
     const za = readWorkbook((await download('/api/tags/export.xlsx?order=locationDesc&include=folders')).body);
-    assert.deepEqual(za.sheets.Tags.slice(1).map((r) => r[0]), ['Other', 'GG Launch Event', 'Reels']);
+    assert.deepEqual(names(za), ['Other', 'GG Launch Event', 'Reels']);
 
     const files = readWorkbook((await download('/api/tags/export.xlsx?include=files&order=name')).body);
-    assert.deepEqual(files.sheets.Tags.slice(1).map((r) => r[0]), ['elsewhere.wav', 'songa.mp3', 'teaser.mp4']);
+    assert.deepEqual(names(files), ['elsewhere.wav', 'songa.mp3', 'teaser.mp4']);
 
     const tagged = readWorkbook((await download('/api/tags/export.xlsx?tagged=1')).body);
-    assert.deepEqual(tagged.sheets.Tags.slice(1).map((r) => r[0]).sort(), ['Reels', 'elsewhere.wav', 'songa.mp3']);
+    assert.deepEqual(names(tagged).sort(), ['Reels', 'elsewhere.wav', 'songa.mp3']);
   });
 
   test('only the file types asked for: mp3 and mp4, or mp4 and the folders', async () => {
@@ -146,12 +188,12 @@ describe('GET /api/tags/export.xlsx', () => {
     assert.equal(both.status, 200);
     assert.match(both.headers.get('content-disposition'), /gcloud-tags-library-mp3-mp4-/);
     const book = readWorkbook(both.body);
-    assert.deepEqual(book.sheets.Tags.slice(1).map((r) => r[0]).sort(), ['songa.mp3', 'teaser.mp4']);
+    assert.deepEqual(names(book).sort(), ['songa.mp3', 'teaser.mp4']);
     const details = Object.fromEntries(book.sheets['Export details'].slice(1));
     assert.equal(details['File types'], 'mp3, mp4 files');
 
     const withFolders = readWorkbook((await download('/api/tags/export.xlsx?types=mp4,folder&folderId=fx_top')).body);
-    assert.deepEqual(withFolders.sheets.Tags.slice(1).map((r) => r[0]), ['GG Launch Event', 'teaser.mp4', 'Reels']);
+    assert.deepEqual(names(withFolders), ['GG Launch Event', 'teaser.mp4', 'Reels']);
 
     assert.equal((await download(`/api/tags/export.xlsx?types=${'x'.repeat(31)}`)).status, 422);
   });
@@ -187,5 +229,85 @@ describe('GET /api/tags/export.xlsx', () => {
     assert.ok(Array.isArray(res.body.categories));
     assert.equal(res.body.categories.at(-1), 'Custom');
     assert.ok(res.body.categories.includes('Recording'));
+  });
+});
+
+// ── The tag list: one row per tag, not per file ─────────────────────────────
+// In use here: Romantic (two files — one in the Drive bin, which still carries
+// it), Party and Studio Session (one file each), Promo (one folder). Every
+// other built-in tag is on nothing.
+
+describe('GET /api/tags/list.xlsx', () => {
+  const names = (book) => book.sheets.Tags.slice(1).map((r) => r[0]);
+
+  test('refuses anybody not signed in', async () => {
+    assert.equal((await download('/api/tags/list.xlsx', { token: null })).status, 401);
+  });
+
+  test('Manage tags counts what is in use, and the counts add up', async () => {
+    const res = await admin.send('/api/tags/manage');
+    const flat = res.body.sections.flatMap((s) => s.tags);
+    assert.equal(res.body.totals.tags, flat.length);
+    assert.equal(res.body.totals.inUse, 4);
+    assert.equal(res.body.totals.inUse + res.body.totals.unused, res.body.totals.tags);
+    assert.ok(res.body.sections.some((s) => s.group === 'Recording' && s.tags.some((t) => t.name === 'Studio Session')),
+      'a group outside the built-in sections still has a section');
+  });
+
+  test('every tag, with its category, status and carriers, and a sheet per category', async () => {
+    const res = await download('/api/tags/list.xlsx');
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-disposition'), /^attachment; filename="gcloud-tag-list-[\d-]+\.xlsx"/);
+    const book = readWorkbook(res.body);
+    assert.deepEqual(Object.keys(book.sheets), ['Tags', 'By category', 'Export details']);
+
+    const [header, ...rows] = book.sheets.Tags;
+    assert.deepEqual(header, ['Tag', 'Category', 'Status', 'Files', 'Folders', 'Built-in', 'Other spellings']);
+    const manage = (await admin.send('/api/tags/manage')).body;
+    assert.equal(rows.length, manage.totals.tags, 'one row per tag Manage tags lists');
+
+    const at = (name) => rows.find((r) => r[0] === name);
+    assert.deepEqual(at('Romantic').slice(0, 6), ['Romantic', 'Mood / theme', 'In use', 2, 0, 'Yes']);
+    assert.deepEqual(at('Promo').slice(0, 6), ['Promo', 'Format / use', 'In use', 0, 1, 'Yes']);
+    assert.deepEqual(at('Studio Session').slice(0, 6), ['Studio Session', 'Recording', 'In use', 1, 0, 'No']);
+    assert.deepEqual(at('Sad').slice(0, 5), ['Sad', 'Mood / theme', 'Not in use', 0, 0]);
+    assert.equal(rows[0][0], 'Romantic', 'most used first');
+
+    const total = book.sheets['By category'].find((r) => r[0] === 'Total');
+    assert.deepEqual(total, ['Total', manage.totals.tags, 4, manage.totals.tags - 4]);
+  });
+
+  test('only the tags in use, most used first', async () => {
+    const book = readWorkbook((await download('/api/tags/list.xlsx?status=used')).body);
+    assert.deepEqual(names(book), ['Romantic', 'Party', 'Studio Session', 'Promo']);
+    assert.match(Object.fromEntries(book.sheets['Export details'].slice(1)).Tags, /in use/);
+  });
+
+  test('only the unused, in chosen categories — names with slashes in them', async () => {
+    const res = await download(`/api/tags/list.xlsx?status=unused&groups=${encodeURIComponent('Mood / theme|Recording')}`);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-disposition'), /gcloud-tag-list-not-in-use-/);
+    const book = readWorkbook(res.body);
+    assert.deepEqual(names(book), ['Acoustic', 'Devotional', 'Festive', 'Sad', 'Viral']);
+    assert.deepEqual(book.sheets['By category'].slice(1), [
+      ['Mood / theme', 7, 2, 5],
+      ['Recording', 1, 1, 0],
+      ['Total', 8, 3, 5],
+    ], 'the category sheet counts every status of the chosen categories');
+  });
+
+  test('ordered by name, or by category', async () => {
+    assert.deepEqual(names(readWorkbook((await download('/api/tags/list.xlsx?status=used&order=name')).body)),
+      ['Party', 'Promo', 'Romantic', 'Studio Session']);
+    const byGroup = readWorkbook((await download('/api/tags/list.xlsx?status=used&order=group')).body);
+    assert.deepEqual(byGroup.sheets.Tags.slice(1).map((r) => r[1]), ['Mood / theme', 'Mood / theme', 'Format / use', 'Recording']);
+  });
+
+  test('a bad option is a 422, and the download is in the activity log', async () => {
+    assert.equal((await download('/api/tags/list.xlsx?status=sometimes')).status, 422);
+    assert.equal((await download('/api/tags/list.xlsx?order=sideways')).status, 422);
+    const res = await admin.send('/api/admin/activity?action=TAGS_EXPORT');
+    const rows = res.body.data ?? res.body.entries ?? [];
+    assert.ok(rows.some((e) => /list of \d+ tags/.test(e.label)), 'the tag list is in the log');
   });
 });

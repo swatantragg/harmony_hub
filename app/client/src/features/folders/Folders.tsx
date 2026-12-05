@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Folder as FolderIcon, FolderPlus, ArrowLeft, AlertTriangle, FolderInput,
   Pencil, Trash2, Search, Music2, Film, Image as ImageIcon, FileText, Share2, ExternalLink,
-  Inbox, Loader2, X, Files, FolderTree, Tag as TagIcon, FileSpreadsheet,
+  Inbox, Loader2, X, Files, FolderTree, Tag as TagIcon, FileSpreadsheet, ArrowRight,
 } from 'lucide-react';
 import { TagExportDialog } from '../tagging/TagExportDialog';
 import { api } from '../../lib/api';
@@ -16,7 +16,7 @@ import { LIST_PAGE_SIZES, Pagination, usePaged } from '../../components/Paginati
 import type { RowAction } from '../../components/RowMenu';
 import { AssetList } from '../assets/AssetCard';
 import { AssetDrawer } from '../assets/AssetDrawer';
-import { NewFolderDialog } from './FolderPicker';
+import { FolderRemarksField, NewFolderDialog } from './FolderPicker';
 import { MoveDialog } from './MoveDialog';
 import { ShareDialog } from '../shares/ShareDialog';
 import { TagPicker } from '../tagging/TagPicker';
@@ -351,7 +351,7 @@ export function FolderList() {
       <div className="toolbar">
         <div className="searchbar" style={{ maxWidth: 400, flex: '1 1 260px' }}>
           <Search size={17} color="var(--ink-3)" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by name, description or tag" aria-label="Filter folders" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by name, description, remarks or tag" aria-label="Filter folders" />
         </div>
         {!isLoading && (
           <span className="t-small">
@@ -382,7 +382,7 @@ export function FolderList() {
           title={q ? 'No folder matches that' : pendingOnly ? 'Nothing new from Drive' : 'No folders yet'}
           body={
             q
-              ? 'Folders can be searched by name, description or tag. Try a shorter term.'
+              ? 'Folders can be searched by name, description, remarks or tag. Try a shorter term.'
               : pendingOnly
                 ? 'Every folder added or changed in Google Drive has been reviewed.'
                 : 'Folders come from Google Drive. Make one there — or here — and whatever is put in it in Drive shows up inside it within a couple of minutes.'
@@ -422,12 +422,195 @@ export function FolderList() {
   );
 }
 
+/** What GET /folders/:id/search answers. */
+interface FolderSearchResult {
+  q: string;
+  folderId: string;
+  inside: {
+    total: number;
+    data: (Asset & { location?: string[] })[];
+    folders: { _id: string; name: string; path: string[]; tags: string[] }[];
+  };
+  elsewhere: {
+    total: number;
+    folderCount?: number;
+    folders: {
+      folderId: string | null;
+      name: string;
+      path: string[];
+      count: number;
+      nameMatch: boolean;
+      matches: { assetId: string; displayName: string; family: Family }[];
+    }[];
+  };
+}
+
+/**
+ * A search inside one folder. What it holds — in it or in any folder below —
+ * comes first, as files. Then where else in the library the same words turn
+ * up, folder by folder: a click goes to that folder with the search still on.
+ */
+function FolderSearchResults({
+  folderId, folderName, q, openAsset, onOpenAsset,
+}: {
+  folderId: string;
+  folderName: string;
+  q: string;
+  openAsset: string | null;
+  onOpenAsset: (assetId: string) => void;
+}) {
+  const navigate = useNavigate();
+  const { data, isLoading, isFetching } = useQuery({
+    queryKey: ['folder-search', folderId, q],
+    queryFn: () => api<FolderSearchResult>(`/folders/${folderId}/search?q=${encodeURIComponent(q)}&limit=200`),
+    placeholderData: (prev) => (prev?.folderId === folderId ? prev : undefined),
+  });
+
+  if (isLoading || !data) return <RowSkeletons n={3} />;
+
+  const goTo = (target: string | null, assetId?: string) => {
+    if (!target) {
+      // The top of the library is not a folder page: search there instead.
+      if (assetId) { onOpenAsset(assetId); return; }
+      navigate(`/?q=${encodeURIComponent(q)}&folderId=none`);
+      return;
+    }
+    navigate(`/folders/${target}?q=${encodeURIComponent(q)}${assetId ? `&open=${encodeURIComponent(assetId)}` : ''}`);
+  };
+
+  const { inside, elsewhere } = data;
+  const nothing = inside.total === 0 && inside.folders.length === 0 && elsewhere.folders.length === 0;
+
+  return (
+    <div className="stack-5" aria-busy={isFetching}>
+      {nothing && (
+        <EmptyState
+          icon={<Search size={26} />}
+          title={`Nothing matches “${q}”`}
+          body="Not in this folder, and not anywhere else in the library either. Try a shorter word, a tag, a song or an artist."
+        />
+      )}
+
+      {!nothing && (
+        <section className="stack-3">
+          <SectionHead title={`In ${folderName}`} count={inside.total + inside.folders.length} />
+          {inside.folders.length > 0 && (
+            <div className="panel rows">
+              {inside.folders.map((f) => (
+                <div
+                  key={f._id}
+                  className="row-item"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => navigate(`/folders/${f._id}`)}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); navigate(`/folders/${f._id}`); } }}
+                >
+                  <span className="row-icon info"><FolderIcon size={20} /></span>
+                  <span className="row-main">
+                    <span className="row-title">{f.name}</span>
+                    <span className="row-sub">{f.path.length ? `in ${f.path.join(' › ')}` : `directly in ${folderName}`}</span>
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          {inside.total > 0 ? (
+            <>
+              <AssetList assets={inside.data} selectedId={openAsset} onOpen={(a) => onOpenAsset(a.assetId)} />
+              {inside.total > inside.data.length && (
+                <div className="t-small">
+                  Showing the best {inside.data.length} of {inside.total}.{' '}
+                  <Link to={`/?q=${encodeURIComponent(q)}`}>See them all in search</Link>
+                </div>
+              )}
+            </>
+          ) : inside.folders.length === 0 && (
+            <div className="note neutral">
+              <Search size={15} />
+              <div>Nothing in this folder matches “{q}”{elsewhere.folders.length ? ' — but it turned up elsewhere, below.' : '.'}</div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {elsewhere.folders.length > 0 && (
+        <section className="stack-3">
+          <SectionHead title="In other folders" count={elsewhere.total} />
+          <div className="panel rows">
+            {elsewhere.folders.map((g) => (
+              <div
+                key={g.folderId ?? 'root'}
+                className="row-item elsewhere-row"
+                role="button"
+                tabIndex={0}
+                onClick={() => goTo(g.folderId)}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goTo(g.folderId); }
+                }}
+                title={g.folderId ? `Open ${g.name} with this search` : 'Search the top of the library'}
+              >
+                <span className="row-icon info"><FolderIcon size={20} /></span>
+                <span className="row-main">
+                  <span className="name-line">
+                    <span className="row-title">{g.name}</span>
+                    {g.nameMatch && <span className="tag">Folder name matches</span>}
+                  </span>
+                  <span className="elsewhere-path">
+                    {g.folderId ? (g.path.length > 1 ? g.path.slice(0, -1).join(' › ') : 'Top level') : 'Files not in any folder'}
+                  </span>
+                  {g.matches.length > 0 && (
+                    <span className="elsewhere-matches">
+                      {g.matches.map((m) => (
+                        <button
+                          key={m.assetId}
+                          type="button"
+                          className="elsewhere-match"
+                          title={`Open ${m.displayName} in its folder`}
+                          onClick={(e) => { e.stopPropagation(); goTo(g.folderId, m.assetId); }}
+                        >
+                          {m.displayName}
+                        </button>
+                      ))}
+                      {g.count > g.matches.length && <span className="t-small">+{g.count - g.matches.length} more</span>}
+                    </span>
+                  )}
+                </span>
+                <span className="row-meta">
+                  <span>{g.count > 0 ? pluralise(g.count, 'match', 'matches') : 'folder'}</span>
+                  <b>Go <ArrowRight size={12} style={{ verticalAlign: -1 }} /></b>
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
+
 type FolderTab = 'all' | 'folders' | Family;
 
 export function FolderDetail() {
   const { id } = useParams();
-  const [openAsset, setOpenAsset] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
+  const [openAsset, setOpenAsset] = useState<string | null>(params.get('open'));
   const [tab, setTab] = useState<FolderTab>('all');
+  // Search inside this folder. Kept in the address, so a match found from
+  // another folder lands here with the same search on.
+  const [term, setTerm] = useState(params.get('q') ?? '');
+  const searched = useDebounced(term.trim(), 250);
+  useEffect(() => {
+    setTerm(params.get('q') ?? '');
+    const open = params.get('open');
+    if (open) setOpenAsset(open);
+  }, [id]);
+  useEffect(() => {
+    const next = new URLSearchParams(params);
+    if (searched) next.set('q', searched); else next.delete('q');
+    next.delete('open');
+    if (next.toString() !== params.toString()) setParams(next, { replace: true });
+  }, [searched]);
   const [folderSort, setFolderSort] = useFolderSort();
   const [fileSort, setFileSort] = useFileSort();
   const navigate = useNavigate();
@@ -546,6 +729,13 @@ export function FolderDetail() {
               <span className="pill"><b>Updated</b> · {relative(data.updatedAt)}</span>
             </div>
 
+            {data.remarks?.trim() && (
+              <div className="folder-remarks">
+                <span className="eyebrow">Remarks</span>
+                <p className="t-body remarks-text">{data.remarks}</p>
+              </div>
+            )}
+
             {data.tags.length > 0 && (
               <div className="wrap-gap" style={{ marginTop: 10 }}>
                 {data.tags.map((t) => (
@@ -660,7 +850,37 @@ export function FolderDetail() {
         </div>
       )}
 
-      {tabs.length === 0 ? (
+      <div className="folder-search">
+        <div className="searchbar">
+          <Search size={17} color="var(--ink-3)" />
+          <input
+            value={term}
+            onChange={(e) => setTerm(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape' && term) { e.preventDefault(); setTerm(''); } }}
+            placeholder={`Search in ${data.name}…`}
+            aria-label={`Search in ${data.name}`}
+          />
+          {term && (
+            <button type="button" className="btn btn-ghost btn-icon" onClick={() => setTerm('')} aria-label="Clear the search">
+              <X size={14} />
+            </button>
+          )}
+        </div>
+        <InfoTip label="About searching a folder" className="sm" size={12}>
+          <p>Finds files in this folder and every folder inside it — by name, tag, song, artist, remarks or type. &ldquo;and&rdquo;, &ldquo;or&rdquo; and &ldquo;quotes&rdquo; work as in the main search.</p>
+          <p>Matches in other folders are listed under it: click one to go there with the same search.</p>
+        </InfoTip>
+      </div>
+
+      {searched ? (
+        <FolderSearchResults
+          folderId={data._id}
+          folderName={data.name}
+          q={searched}
+          openAsset={openAsset}
+          onOpenAsset={setOpenAsset}
+        />
+      ) : tabs.length === 0 ? (
         <EmptyState
           icon={<FolderIcon size={26} />}
           title="This folder is empty"
@@ -724,6 +944,7 @@ function EditFolderDialog({
 }: { folder: Folder; onClose: () => void; defaultScope?: TagScope }) {
   const [name, setName] = useState(folder.name);
   const [description, setDescription] = useState(folder.description);
+  const [remarks, setRemarks] = useState(folder.remarks ?? '');
   const [tags, setTags] = useState<string[]>(folder.tags);
 
   const direct = folder.assetCount ?? 0;
@@ -757,7 +978,7 @@ function EditFolderDialog({
   const save = useMutation({
     mutationFn: () => api<Folder & { filesTagged: number }>(`/folders/${folder._id}`, {
       method: 'PATCH',
-      body: { name, description, tags, tagScope: scope },
+      body: { name, description, remarks: remarks.trim(), tags, tagScope: scope },
     }),
     onSuccess: (r) => {
       qc.invalidateQueries();
@@ -777,7 +998,7 @@ function EditFolderDialog({
   return (
     <Modal
       title="Edit folder"
-      info={<p>Name, description and tags. Tags can be added at any time, including now.</p>}
+      info={<p>Name, description, remarks and tags. Tags can be added at any time, including now.</p>}
       onClose={onClose}
       footer={
         <>
@@ -802,6 +1023,7 @@ function EditFolderDialog({
           <label className="label">Description</label>
           <textarea className="textarea" value={description} onChange={(e) => setDescription(e.target.value)} />
         </div>
+        <FolderRemarksField value={remarks} onChange={setRemarks} />
         <TagPicker value={tags} onChange={setTags} label="Folder tags" />
 
         {scopes.length > 1 ? (

@@ -11,6 +11,7 @@ import {
   AvailabilityBadge, CardSkeletons, EmptyState, HelpTip, Modal, useToast,
 } from '../../components/ui';
 import { Select, pairs } from '../../components/Select';
+import { DateField, fromISO, toISO } from '../../components/DateField';
 import { pluralise } from '../../lib/format';
 import { normaliseTag, useTagSections } from '../../lib/vocabulary';
 import type {
@@ -31,7 +32,7 @@ export const FACETS: { key: string; label: string; hint?: string }[] = [
   { key: 'artist', label: 'Release artist' },
   { key: 'language', label: 'Language' },
   { key: 'mood', label: 'Mood' },
-  { key: 'version', label: 'Version' },
+  { key: 'contentStage', label: 'Content stage', hint: 'Raw uploaded, cleaned / sorted, final approved or published / used. “Not set” is the files nobody has given a stage yet.' },
   { key: 'year', label: 'Release year' },
   { key: 'review', label: 'New from Drive', hint: 'Added straight to Google Drive and not reviewed by anybody yet' },
 ];
@@ -39,7 +40,9 @@ export const FACETS: { key: string; label: string; hint?: string }[] = [
 const REVIEW_LABEL: Record<string, string> = { pending: 'New — needs review' };
 
 const FILTER_TABS: { id: string; label: string; facets: string[] }[] = [
-  { id: 'assets', label: 'Assets', facets: ['family', 'type', 'version'] },
+  { id: 'assets', label: 'Assets', facets: ['family', 'type', 'contentStage'] },
+  // Not a list of values: a range of days, picked on a calendar.
+  { id: 'shoot', label: 'Shoot date', facets: [] },
   { id: 'tags', label: 'Tags', facets: ['tags'] },
   { id: 'availability', label: 'Availability', facets: ['availability', 'review'] },
   { id: 'folders', label: 'Folders', facets: ['folder'] },
@@ -143,7 +146,14 @@ export interface AssetSearch {
   setMatchAll: (on: boolean) => void;
   /** How a search with operators was read; null for plain words. */
   parsed: ParsedQuery | null;
+  /** The shoot-date range, as YYYY-MM-DD days; '' for an open end. */
+  shotFrom: string;
+  shotTo: string;
+  setShootRange: (from: string, to: string) => void;
 }
+
+/** A YYYY-MM-DD day from the address, or '' when it is not one. */
+const validDay = (v: string | null) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) && fromISO(v) ? v : '');
 
 export function useAssetSearch(
   params: URLSearchParams,
@@ -163,9 +173,13 @@ export function useAssetSearch(
     return out;
   }, [params]);
 
+  // The shoot-date range counts as one filter, whether one end is set or both.
+  const shotFrom = validDay(params.get('shotFrom'));
+  const shotTo = validDay(params.get('shotTo'));
   const activeCount = FACETS
     .filter(({ key }) => !pinnedKeys.includes(paramFor(key)))
-    .reduce((n, { key }) => n + selected[key].length, 0);
+    .reduce((n, { key }) => n + selected[key].length, 0)
+    + (shotFrom || shotTo ? 1 : 0);
 
   const q = params.get('q') ?? '';
   const sort = params.get('sort') ?? (q ? 'relevance' : 'newest');
@@ -178,7 +192,8 @@ export function useAssetSearch(
     q,
     availability: selected.availability, family: selected.family, type: selected.type,
     artistId: selected.artist, artistTag: selected.artistTag, language: selected.language, mood: selected.mood,
-    tags: selected.tags, version: selected.version, year: selected.year,
+    tags: selected.tags, contentStage: selected.contentStage, year: selected.year,
+    shotFrom: shotFrom || undefined, shotTo: shotTo || undefined,
     folderId: selected.folder,
     review: selected.review,
     match: params.get('match') === 'all' ? 'all' : undefined,
@@ -297,6 +312,16 @@ export function useAssetSearch(
 
   const nextPage = () => setPage(page + 1);
 
+  const setShootRange = (from: string, to: string) => {
+    const next = new URLSearchParams(params);
+    // Picked the wrong way round is still the range somebody meant.
+    const [a, b] = from && to && from > to ? [to, from] : [from, to];
+    if (a) next.set('shotFrom', a); else next.delete('shotFrom');
+    if (b) next.set('shotTo', b); else next.delete('shotTo');
+    next.delete('page');
+    setParams(next);
+  };
+
   return {
     data,
     groups,
@@ -326,6 +351,9 @@ export function useAssetSearch(
     matchAll,
     setMatchAll,
     parsed: (grouped ? groups?.parsed : data?.parsed) ?? null,
+    shotFrom,
+    shotTo,
+    setShootRange,
   };
 }
 
@@ -373,6 +401,20 @@ export function SearchStatus({
         <button className="btn btn-ghost btn-sm" onClick={clearAll}>
           <X size={13} /> Clear {activeCount} filter{activeCount > 1 ? 's' : ''}
         </button>
+      )}
+      {(search.shotFrom || search.shotTo) && (
+        <span className="query-part" title="Shoot-date range — change it in Filters">
+          {describeShootRange(search.shotFrom, search.shotTo)}
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon"
+            style={{ minWidth: 18, minHeight: 18, padding: 0, marginLeft: 4 }}
+            onClick={() => search.setShootRange('', '')}
+            aria-label="Clear the shoot-date range"
+          >
+            <X size={11} />
+          </button>
+        </span>
       )}
       {search.parsed && <QueryReadBack parsed={search.parsed} />}
       {isFetching && !isLoading && <Loader2 size={14} color="var(--ink-3)" />}
@@ -747,6 +789,81 @@ function FacetGroup({
   );
 }
 
+/** Days as "4 Dec 2026". */
+const readableDay = (iso: string) => fromISO(iso)?.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) ?? iso;
+
+/** "Shot 1 Nov 2026 – 30 Nov 2026", "Shot on or after 1 Nov 2026"… */
+export function describeShootRange(from: string, to: string) {
+  if (from && to) return from === to ? `Shot on ${readableDay(from)}` : `Shot ${readableDay(from)} – ${readableDay(to)}`;
+  if (from) return `Shot on or after ${readableDay(from)}`;
+  if (to) return `Shot on or before ${readableDay(to)}`;
+  return '';
+}
+
+/**
+ * The shoot-date tab of Filters: a range of days, each end picked on a
+ * calendar and either one left open. Only files with a shoot date in the
+ * range are shown — set one in a file's Edit details.
+ */
+function ShootRange({ search }: { search: AssetSearch }) {
+  const { shotFrom, shotTo, setShootRange } = search;
+  const today = new Date();
+  const presets: { label: string; from: string; to: string }[] = [
+    { label: 'Last 7 days', from: toISO(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6)), to: toISO(today) },
+    { label: 'Last 30 days', from: toISO(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29)), to: toISO(today) },
+    { label: 'This month', from: toISO(new Date(today.getFullYear(), today.getMonth(), 1)), to: toISO(today) },
+    { label: 'Last month', from: toISO(new Date(today.getFullYear(), today.getMonth() - 1, 1)), to: toISO(new Date(today.getFullYear(), today.getMonth(), 0)) },
+    { label: 'This year', from: `${today.getFullYear()}-01-01`, to: toISO(today) },
+  ];
+  return (
+    <div className="stack-3">
+      <div className="row-tight">
+        <span className="eyebrow">Shoot date</span>
+        <HelpTip text="Files whose shoot date falls in this range, both days included. Leave an end open for “on or after” or “on or before”. A file with no shoot date is left out while a range is set." />
+      </div>
+      <div className="date-range">
+        <DateField
+          value={shotFrom}
+          onChange={(v) => setShootRange(v, shotTo)}
+          max={shotTo || undefined}
+          ariaLabel="Shot from"
+          placeholder="From — any day"
+        />
+        <span className="t-small">to</span>
+        <DateField
+          value={shotTo}
+          onChange={(v) => setShootRange(shotFrom, v)}
+          min={shotFrom || undefined}
+          ariaLabel="Shot until"
+          placeholder="To — any day"
+        />
+        {(shotFrom || shotTo) && (
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShootRange('', '')}>
+            <X size={13} /> Clear dates
+          </button>
+        )}
+      </div>
+      <div className="date-presets" role="group" aria-label="Quick ranges">
+        {presets.map((p) => {
+          const on = shotFrom === p.from && shotTo === p.to;
+          return (
+            <button
+              key={p.label}
+              type="button"
+              className={`facet-chip ${on ? 'on' : ''}`}
+              aria-pressed={on}
+              onClick={() => (on ? setShootRange('', '') : setShootRange(p.from, p.to))}
+            >
+              <span className="facet-chip-name">{p.label}</span>
+            </button>
+          );
+        })}
+      </div>
+      {(shotFrom || shotTo) && <div className="t-small">{describeShootRange(shotFrom, shotTo)} · {search.total} {search.total === 1 ? 'file' : 'files'}</div>}
+    </div>
+  );
+}
+
 export function FiltersDialog({
   search, onClose, hide = [], resetKey,
 }: {
@@ -786,7 +903,7 @@ export function FiltersDialog({
 
   const tabs = FILTER_TABS
     .map((tab) => ({ ...tab, facets: tab.facets.filter((f) => !hide.includes(f)) }))
-    .filter((tab) => tab.facets.length > 0);
+    .filter((tab) => tab.facets.length > 0 || (tab.id === 'shoot' && !hide.includes('shoot')));
   const [tab, setTab] = useState(tabs[0]?.id ?? '');
 
   const active = tabs.find((t) => t.id === tab) ?? tabs[0];
@@ -809,7 +926,9 @@ export function FiltersDialog({
     >
       <div className="tabs" style={{ marginBottom: 14 }}>
         {tabs.map((t) => {
-          const count = t.facets.reduce((n, key) => n + (selected[key]?.length ?? 0), 0);
+          const count = t.id === 'shoot'
+            ? (search.shotFrom || search.shotTo ? 1 : 0)
+            : t.facets.reduce((n, key) => n + (selected[key]?.length ?? 0), 0);
           return (
             <button key={t.id} className={`tab ${active?.id === t.id ? 'on' : ''}`} onClick={() => setTab(t.id)}>
               {t.label}
@@ -819,6 +938,9 @@ export function FiltersDialog({
         })}
       </div>
 
+      {active?.id === 'shoot' && <ShootRange search={search} />}
+
+      {active?.id !== 'shoot' && (<>
       <div className="facet-arrange">
         <span className="eyebrow">Arrange</span>
         <div className="seg" role="radiogroup" aria-label="Arrange every field">
@@ -888,6 +1010,7 @@ export function FiltersDialog({
           <div className="t-small">Nothing here to filter on for the current results.</div>
         )}
       </div>
+      </>)}
     </Modal>
   );
 }

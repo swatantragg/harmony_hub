@@ -52,6 +52,31 @@ export const LANGUAGES = ['Hindi', 'Punjabi', 'English', 'Tamil', 'Telugu', 'Mar
 export const MOODS = ['Romantic', 'Sad', 'Party', 'Acoustic', 'Festive', 'Devotional', 'Motivational'];
 export const VERSION_LABELS = ['V1', 'V2', 'V3', 'Final', 'Final Master'];
 
+// Where a file is in its life, from the shoot to the post. Shown where the
+// version label used to be: "V1" on every file said nothing, this says what
+// can be done with it. Unset until somebody chooses.
+export const CONTENT_STAGES = [
+  'Raw uploaded material',
+  'Cleaned / sorted material',
+  'Final approved assets',
+  'Published / used assets',
+];
+
+/** A shoot date is a calendar day, written YYYY-MM-DD. */
+export const SHOOT_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+export function validShootDate(value) {
+  const m = SHOOT_DATE.exec(String(value ?? ''));
+  if (!m) return false;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (y < 1900 || y > 2200) return false;
+  const at = new Date(Date.UTC(y, mo - 1, d));
+  return at.getUTCFullYear() === y && at.getUTCMonth() === mo - 1 && at.getUTCDate() === d;
+}
+
+/** How long remarks on one file may run. */
+export const REMARKS_MAX = 2000;
+
 export const AVAILABILITY = ['AVAILABLE', 'UNVERIFIED', 'TRASHED', 'RESTORING', 'MISSING', 'MISMATCH'];
 
 export const FINDING_KINDS = [

@@ -17,6 +17,32 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: 'SK-V6.2.2',
+    date: '2026-12-05',
+    headline: 'Files say where they are in their life and when they were shot, folders can be searched, and tags can be filed under new sections.',
+    highlights: [
+      'Audio and video show how long they play in every file list. Google Drive gives no duration for audio, so the first time a folder is opened a few kilobytes of each file are read to work it out, and the answer is kept; anything still unknown is filled in when the file is played.',
+      'Every folder has its own search box. It finds what is in the folder and its subfolders, saying which subfolder each file is in, and below that what matches in other folders, grouped by folder — click one to go there, or a file to go there and open it.',
+      'A file’s ⋮ menu has Edit file — its name, content type, content stage, shoot date, language, remarks, song, folder, description and tags in one place, the way Edit folder has a folder’s.',
+      'Version is now Content stage: Raw uploaded material, Cleaned / sorted material, Final approved assets or Published / used assets. It shows in the file list and the file’s details, and Filters can pick files by it.',
+      'Shoot date: pick the day a file was shot from a calendar. Filters has a Shoot date tab to show only files shot between two days, with Last 7 days, Last 30 days, This month, Last month and This year a click away.',
+      'Remarks: an optional note on a file or a folder — who approved it, where it was used, what is still missing. Edit file and Edit folder (and New folder) have it, a folder shows its remarks at the top of its page, and search finds files and folders by them — the search results, a folder’s own search box and the folder list filter alike.',
+      'Open in Drive is first in a file’s ⋮ menu and in its details, with Show in Drive folder beside it, which opens the folder the file is actually in.',
+      'Adding a tag offers + New section, which every tag picker shows at once, for everybody. Manage tags has New section too, a menu beside each tag to move it to another section, and Delete section for an added one; its tags go back to where they came from.',
+      'The tags Excel sheet adds Content type, Content stage, Duration, Size, Shoot date and Remarks columns — remarks for folders as well as files. The tag categories sit under one Tags heading, each in its own light colour, and the Asset name column stays in view while scrolling sideways.',
+    ],
+  },
+  {
+    version: 'SK-V6.2.1',
+    date: '2026-12-05',
+    headline: 'Manage tags says how many tags are in use, and the tags themselves can be downloaded as a list.',
+    highlights: [
+      'Manage tags counts the tags at the top — how many there are, how many are in use and how many are on nothing — and each section says how many of its tags are in use. In use means on at least one file or folder.',
+      'Show the tags In use, Not in use or All; each choice says how many that is. It replaces the “In use only” tick box, and a tag only on folders now counts as in use everywhere, as it already did in the list.',
+      'Download Excel on Manage tags now asks what to download. Files with tags is the sheet as before. Tag list is the tags themselves, one row each, with their category, whether they are in use, and how many files and folders carry them — all of them, only those in use or only those not in use, for every category or the ones picked, most used first, A to Z or by category. A second sheet counts each category.',
+    ],
+  },
+  {
     version: 'SK-V6.2.0',
     date: '2026-12-04',
     headline: 'Search shows what a song or event has — and what it is missing — before the files, and every tag can be downloaded as an Excel sheet.',
