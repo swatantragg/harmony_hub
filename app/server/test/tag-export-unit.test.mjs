@@ -17,7 +17,7 @@ process.env.MONGODB_URI ??= 'mongodb://127.0.0.1:27017/tag-export-unit-never-con
 const { db } = await import('../src/db.js');
 const {
   buildTagExport, tagCategories, fileTypeOf, fileLinkOf, folderLinkOf, categoryKey, TOP_LEVEL,
-  exportTypeCounts, typeFilter,
+  exportTypeCounts, typeFilter, readableSize, readableDuration,
 } = await import('../src/services/tag-export.js');
 const { workbook, linkable, MAX_SHEET_LINKS } = await import('../src/util/xlsx.js');
 const { TAG_SECTIONS, CONTROLLED_TAGS } = await import('../src/catalogue.js');
@@ -80,8 +80,10 @@ describe('tag categories', () => {
   test('a category added later becomes a column without any other change', () => {
     db.tags.push({ _id: 't3', name: 'Studio A', group: 'Studio', usageCount: 0 });
     const out = buildTagExport();
-    assert.ok(out.columns.some((c) => c.header === 'Studio tags'), 'the new category is a column');
-    assert.equal(out.columns.at(-1).header, 'Custom tags', 'Custom stays last');
+    assert.ok(out.columns.some((c) => c.header === 'Studio'), 'the new category is a column');
+    const group = out.headerGroups[0];
+    assert.equal(out.columns[group.to].header, 'Custom', 'Custom stays the last tag column');
+    assert.equal(out.columns.at(-1).header, 'Remarks', 'remarks come after the tags');
   });
 });
 
@@ -89,10 +91,15 @@ describe('the rows', () => {
   test('carry name, file type, Drive link, location, and a column per category', () => {
     const out = buildTagExport();
     assert.deepEqual(
-      out.columns.slice(0, 4).map((c) => c.header),
-      ['Asset name', 'File type', 'Drive link', 'Location'],
+      out.columns.slice(0, 9).map((c) => c.header),
+      ['Asset name', 'File type', 'Content type', 'Content stage', 'Duration', 'Size', 'Shoot date', 'Drive link', 'Location'],
     );
-    assert.deepEqual(out.columns.slice(4).map((c) => c.header), tagCategories().map((c) => `${c} tags`));
+    assert.deepEqual(out.columns.slice(9, -1).map((c) => c.header), tagCategories());
+    assert.equal(out.columns.at(-1).header, 'Remarks');
+    assert.deepEqual(out.headerGroups, [{ header: 'Tags', from: 9, to: 9 + tagCategories().length - 1 }]);
+    // Each category its own light colour, so the eye can follow a column down.
+    const tones = out.columns.slice(9, -1).map((c) => c.tone);
+    assert.deepEqual(tones, tones.map((_, i) => i));
 
     const song = out.rows.find((r) => r.name === 'songa.mp3');
     assert.equal(song.fileType, 'mp3');
@@ -103,6 +110,58 @@ describe('the rows', () => {
     assert.equal(song[col(out, 'Language')], 'Hindi');
     assert.equal(song[col(out, 'Event')], '', 'a category with nothing in it is an empty cell');
     assert.equal(song[col(out, 'Custom')], '');
+    assert.equal(song.contentType, 'Master Audio');
+    assert.equal(song.size, '10 B');
+    assert.equal(song.duration, '', 'not timed yet is an empty cell');
+    assert.equal(song.contentStage, '');
+    assert.equal(song.shootDate, '');
+    assert.equal(song.remarks, '');
+  });
+
+  test('carry content stage, duration, size, shoot date and remarks', () => {
+    Object.assign(db.unfiled[0], {
+      contentStage: 'Published / used assets', durationSec: 3725, shootDate: '2026-01-31', remarks: 'Cut for reels',
+    });
+    const MB = 1024 * 1024;
+    db.unfiled.find((a) => a.assetId === 'a').drive.sizeBytes = 5 * MB;
+    db.unfiled.find((a) => a.assetId === 'b').drive.sizeBytes = 2 * MB;
+    db.unfiled.find((a) => a.assetId === 't').drive.sizeBytes = 50 * MB;
+    const out = buildTagExport();
+    const song = out.rows.find((r) => r.name === 'songa.mp3');
+    assert.equal(song.contentStage, 'Published / used assets');
+    assert.equal(song.duration, '1:02:05');
+    assert.equal(song.size, '5.0 MB');
+    assert.equal(song.shootDate, '2026-01-31');
+    assert.equal(song.remarks, 'Cut for reels');
+    const cover = out.rows.find((r) => r.name === 'Cover.JPG');
+    assert.equal(cover.duration, '', 'an image has no duration, whatever it says');
+    const f3 = out.rows.find((r) => r.name === 'Folder 3');
+    assert.equal(f3.contentType, '', 'a folder has no content type');
+    assert.equal(f3.size, '5.0 MB', 'a folder is as big as the files in it; the Drive bin does not count');
+    assert.equal(out.rows.find((r) => r.name === 'Folder 2').size, '7.0 MB', 'its subfolders count too');
+    assert.equal(out.rows.find((r) => r.name === 'Folder 1').size, '7.0 MB', 'all the way down');
+  });
+
+  test('a folder’s remarks go in its Remarks cell', () => {
+    db.folders.find((f) => f._id === 'f2').remarks = 'Waiting on the stills';
+    const out = buildTagExport();
+    assert.equal(out.rows.find((r) => r.name === 'Folder 2').remarks, 'Waiting on the stills');
+    assert.equal(out.rows.find((r) => r.name === 'Folder 1').remarks, '', 'none is an empty cell');
+  });
+
+  test('sizes and durations read the way the app shows them', () => {
+    assert.equal(readableSize(0), '0 B');
+    assert.equal(readableSize(1023), '1023 B');
+    assert.equal(readableSize(1536), '1.5 KB');
+    assert.equal(readableSize(250 * 1024 * 1024), '250 MB');
+    assert.equal(readableSize(3 * 1024 ** 4), '3.0 TB');
+    assert.equal(readableSize(null), '');
+    assert.equal(readableDuration(0), '0:00');
+    assert.equal(readableDuration(7), '0:07');
+    assert.equal(readableDuration(187.4), '3:07');
+    assert.equal(readableDuration(3765), '1:02:45');
+    assert.equal(readableDuration(null), '');
+    assert.equal(readableDuration(-1), '');
   });
 
   test('folders are rows too, located where they sit', () => {

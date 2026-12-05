@@ -1,8 +1,10 @@
 import { db, allAssets } from '../db.js';
-import { CONTROLLED_TAGS, TAG_SECTIONS } from '../catalogue.js';
 import { normalise } from './vocabulary.js';
+import { CUSTOM, allSections, sectionResolver } from './tag-sections.js';
+import { isTimed } from '../util/media-duration.js';
 import { fileListed } from './listing.js';
 import { folderPaths } from './folder-paths.js';
+import { fileLinkOf, folderLinkOf } from './drive-links.js';
 
 // ── The tags spreadsheet ────────────────────────────────────────────────────
 // One row per file (and, unless asked otherwise, per folder): its name, what
@@ -24,41 +26,17 @@ export const TOP_LEVEL = 'Top level';
 /** Between two folders in a Location cell, as the request asked for. */
 export const PATH_SEPARATOR = ' > ';
 
-const CUSTOM = 'Custom';
+/**
+ * Every tag category, in a stable order: the built-in sections, then the ones
+ * people added, then any other group a tag has been filed into, Custom last.
+ */
+export const tagCategories = () => allSections();
 
 /**
- * Every tag category, in a stable order: the built-in sections, then any group
- * a tag has been filed into that is not one of them, then Custom last.
+ * Which category a tag belongs to — the section Manage tags shows it under,
+ * decided in one place (services/tag-sections.js) for every screen.
  */
-export function tagCategories() {
-  const extra = [];
-  for (const tag of db.tags) {
-    const group = typeof tag.group === 'string' ? tag.group.trim() : '';
-    if (!group || group === CUSTOM || TAG_SECTIONS.includes(group) || extra.includes(group)) continue;
-    extra.push(group);
-  }
-  return [...TAG_SECTIONS, ...extra, CUSTOM];
-}
-
-/**
- * Which category a tag belongs to. The built-in lists win, as they do on the
- * Manage tags screen; then whatever section the tag was filed into; anything
- * else is Custom.
- */
-function categoryResolver() {
-  const byKey = new Map();
-  for (const section of TAG_SECTIONS) {
-    for (const name of CONTROLLED_TAGS[section]) {
-      const key = normalise(name);
-      if (key && !byKey.has(key)) byKey.set(key, section);
-    }
-  }
-  for (const tag of db.tags) {
-    const key = normalise(tag.name);
-    if (key && !byKey.has(key)) byKey.set(key, (typeof tag.group === 'string' && tag.group.trim()) || CUSTOM);
-  }
-  return (name) => byKey.get(normalise(name)) ?? CUSTOM;
-}
+const categoryResolver = () => sectionResolver();
 
 const MIME_EXTENSION = {
   'audio/mpeg': 'mp3',
@@ -118,22 +96,7 @@ export function fileTypeOf(asset) {
   return subtype.replace(/^(x-|vnd\.)/, '').slice(0, 20);
 }
 
-const DRIVE_ID = /^[A-Za-z0-9_-]{6,200}$/;
-
-/** A link that opens the file in Google Drive. Only ever an https Drive address. */
-export function fileLinkOf(asset) {
-  const own = String(asset?.drive?.webViewLink ?? '');
-  if (/^https:\/\//i.test(own)) return own;
-  const id = asset?.drive?.fileId;
-  return id && DRIVE_ID.test(id) ? `https://drive.google.com/file/d/${id}/view` : '';
-}
-
-export function folderLinkOf(folder) {
-  const own = String(folder?.driveWebViewLink ?? '');
-  if (/^https:\/\//i.test(own)) return own;
-  const id = folder?.driveFolderId;
-  return id && DRIVE_ID.test(id) ? `https://drive.google.com/drive/folders/${id}` : '';
-}
+export { fileLinkOf, folderLinkOf };
 
 const joinPath = (chain) => (chain.length ? chain.join(PATH_SEPARATOR) : TOP_LEVEL);
 
@@ -178,6 +141,29 @@ function sorter(order) {
     default:
       return (a, b) => byGroup(a, b) || foldersFirst(a, b) || byName(a, b);
   }
+}
+
+/** "36 MB", "231 KB", "1.1 GB" — the way the app shows a size. */
+export function readableSize(n) {
+  if (n == null || !Number.isFinite(Number(n))) return '';
+  const value = Number(n);
+  if (value < 1024) return `${value} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let v = value / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i += 1; }
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
+}
+
+/** "0:23", "3:07", "1:02:45". Empty when there is no duration. */
+export function readableDuration(sec) {
+  if (sec == null || !Number.isFinite(Number(sec)) || Number(sec) < 0) return '';
+  const total = Math.round(Number(sec));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const ss = String(s).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
 }
 
 /** The column key a category's tags are written under. */
@@ -276,6 +262,23 @@ export function buildTagExport({
     return { cells, count };
   };
 
+  // Bytes of every listed file in a folder and the folders below it.
+  const direct = new Map();
+  for (const { asset } of allAssets()) {
+    if (!fileListed(asset) || !asset.folderId || !tree.byId.has(asset.folderId)) continue;
+    direct.set(asset.folderId, (direct.get(asset.folderId) ?? 0) + (Number(asset.drive?.sizeBytes) || 0));
+  }
+  const deep = new Map();
+  const folderBytes = (id, guard = new Set()) => {
+    if (deep.has(id)) return deep.get(id);
+    if (guard.has(id)) return 0;
+    guard.add(id);
+    let total = direct.get(id) ?? 0;
+    for (const child of tree.childrenOf(id)) total += folderBytes(child._id, guard);
+    deep.set(id, total);
+    return total;
+  };
+
   const rows = [];
   let files = 0;
   let folders = 0;
@@ -292,9 +295,16 @@ export function buildTagExport({
       rows.push({
         name: folder.name,
         fileType: 'Folder',
+        contentType: '',
+        contentStage: '',
+        duration: '',
+        // Everything in it, its subfolders included — as the folder pages count it.
+        size: readableSize(folderBytes(folder._id)),
+        shootDate: '',
         link: folderLinkOf(folder),
         location: joinPath(chain.slice(0, -1)),
         ...cells,
+        remarks: folder.remarks ?? '',
         _group: chain,
         _isFolder: true,
       });
@@ -319,9 +329,15 @@ export function buildTagExport({
       rows.push({
         name: asset.displayName,
         fileType,
+        contentType: asset.type ?? '',
+        contentStage: asset.contentStage || '',
+        duration: isTimed(asset) ? readableDuration(asset.durationSec) : '',
+        size: readableSize(asset.drive?.sizeBytes ?? 0),
+        shootDate: asset.shootDate || '',
         link: fileLinkOf(asset),
         location: joinPath(chain),
         ...cells,
+        remarks: asset.remarks ?? '',
         _group: chain,
         _isFolder: false,
       });
@@ -331,21 +347,34 @@ export function buildTagExport({
   rows.sort(sorter(EXPORT_ORDERS.includes(order) ? order : 'location'));
   for (const row of rows) { delete row._group; delete row._isFolder; }
 
+  // The tag columns sit under one "Tags" heading, each category in its own
+  // soft colour, so a wide sheet still reads as file details, then tags.
+  const tagColumns = categories.map((category, i) => ({
+    key: categoryKey(i),
+    header: category,
+    width: Math.max(18, Math.min(40, category.length + 12)),
+    tone: i,
+  }));
   const columns = [
     { key: 'name', header: 'Asset name', width: 46 },
     { key: 'fileType', header: 'File type', width: 13 },
+    { key: 'contentType', header: 'Content type', width: 24 },
+    { key: 'contentStage', header: 'Content stage', width: 26 },
+    { key: 'duration', header: 'Duration', width: 11 },
+    { key: 'size', header: 'Size', width: 11 },
+    { key: 'shootDate', header: 'Shoot date', width: 13 },
     { key: 'link', header: 'Drive link', width: 52, link: true },
     { key: 'location', header: 'Location', width: 48 },
-    ...categories.map((category, i) => ({
-      key: categoryKey(i),
-      header: `${category} tags`,
-      width: Math.max(18, Math.min(40, category.length + 16)),
-    })),
+    ...tagColumns,
+    { key: 'remarks', header: 'Remarks', width: 48 },
   ];
+  const firstTag = columns.indexOf(tagColumns[0]);
+  const headerGroups = [{ header: 'Tags', from: firstTag, to: firstTag + tagColumns.length - 1 }];
 
   const root = folderId ? tree.byId.get(folderId) : null;
   return {
     columns,
+    headerGroups,
     rows,
     categories,
     types: byType.chosen,

@@ -88,6 +88,14 @@ export interface Asset {
   isLinkedCopy?: boolean;
   linkedTo?: string | null;
   driveWebViewLink?: string | null;
+  /** The Google Drive folder the file is in right now. */
+  driveFolderLink?: string | null;
+  /** Raw uploaded material, Cleaned / sorted material, Final approved assets or Published / used assets. */
+  contentStage?: string | null;
+  /** The day it was shot, YYYY-MM-DD. */
+  shootDate?: string | null;
+  /** Notes anyone can search by. */
+  remarks?: string;
   perceptual?: { frames: string[]; sampledFrames: number; computedAt: string } | null;
   songId: string | null;
   songTitle: string | null;
@@ -240,6 +248,8 @@ export interface Folder {
   _id: string;
   name: string;
   description: string;
+  /** Notes about the folder, optional. Search finds folders by them. */
+  remarks?: string;
   tags: string[];
   driveFolderId: string | null;
   driveWebViewLink: string | null;
@@ -384,6 +394,9 @@ export interface InventoryFolder {
   /** 'name' when its own name or tags matched; 'files' when only files in it did. */
   matchedBy: 'name' | 'files';
   matchedFiles: number;
+  /** The folder's remarks, and whether the search words were found in them. */
+  remarks?: string;
+  remarksMatch?: boolean;
   fileCount: number;
   subfolderCount: number;
   driveWebViewLink: string | null;

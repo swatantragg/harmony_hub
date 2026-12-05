@@ -1,15 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Plus, Tag as TagIcon, Lightbulb, Check, CornerDownLeft, Search, ChevronDown, ChevronUp } from 'lucide-react';
+import {
+  Plus, Tag as TagIcon, Lightbulb, Check, CornerDownLeft, Search, ChevronDown, ChevronUp, FolderPlus, X, Loader2,
+} from 'lucide-react';
 import { CONTROLLED_TAGS } from '../../lib/assetTypes';
 import {
-  fetchSimilarTags, registerTag, isNearTag, isSameTag, nearTagConfidence, useTagSections,
+  createTagSection, fetchSimilarTags, registerTag, isNearTag, isSameTag, nearTagConfidence, useTagSections,
 } from '../../lib/vocabulary';
 import { Select } from '../../components/Select';
 import { useDebounced } from '../../components/ui';
 import type { TagMatch, TagSection } from '../../lib/vocabulary';
 import { InfoTip } from '../../components/InfoTip';
+
+/** The section dropdown's "+ New section…" entry. Never a real section name. */
+const NEW_SECTION = '\u0000new-section';
 
 /** Above this many names a section is searched rather than read. Matches the server. */
 const SEARCHABLE_AT = 14;
@@ -266,9 +271,33 @@ export function TagPicker({
     () => [
       { value: '', label: 'No section', hint: 'Stands on its own, as before' },
       ...sections.filter((s) => s.fileable !== false && s.group !== 'Custom').map((s) => ({ value: s.group, label: s.group })),
+      { value: NEW_SECTION, label: '+ New section…', hint: 'Add a heading of your own, for everyone' },
     ],
     [sections],
   );
+
+  // A new section, named here and there for everybody at once.
+  const [naming, setNaming] = useState<string | null>(null);
+  const [sectionError, setSectionError] = useState<string | null>(null);
+  const [creatingSection, setCreatingSection] = useState(false);
+  const pickSection = (value: string) => {
+    if (value === NEW_SECTION) { setNaming(''); setSectionError(null); return; }
+    setSection(value);
+  };
+  const createSection = async () => {
+    const name = (naming ?? '').trim();
+    if (!name) return;
+    setCreatingSection(true);
+    setSectionError(null);
+    const out = await createTagSection(name);
+    setCreatingSection(false);
+    if (!out.ok) { setSectionError(out.message); return; }
+    await qc.invalidateQueries({ queryKey: ['tag-sections'] });
+    void qc.invalidateQueries({ queryKey: ['tag-categories'] });
+    void qc.invalidateQueries({ queryKey: ['tags-manage'] });
+    setSection(out.section);
+    setNaming(null);
+  };
 
   return (
     <div className="stack-3">
@@ -298,7 +327,7 @@ export function TagPicker({
         </div>
       )}
 
-      {sections.map((s) => (
+      {sections.filter((s) => s.names.length > 0).map((s) => (
         <Section key={s.group} section={s} value={value} onToggle={toggle} />
       ))}
 
@@ -320,16 +349,41 @@ export function TagPicker({
           />
           <Select
             value={section}
-            onChange={setSection}
+            onChange={pickSection}
             options={sectionOptions}
             placeholder="No section"
             ariaLabel="Which section this tag joins"
-            style={{ maxWidth: 190 }}
+            style={{ maxWidth: 210 }}
           />
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => void addCustom()} disabled={!term}>
             <Plus size={13} /> Add
           </button>
         </div>
+        {naming !== null && (
+          <div className="section-new" style={{ marginTop: 8 }}>
+            <FolderPlus size={14} color="var(--ink-3)" aria-hidden />
+            <input
+              className="input"
+              value={naming}
+              autoFocus
+              maxLength={40}
+              onChange={(e) => { setNaming(e.target.value); setSectionError(null); }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') { e.preventDefault(); void createSection(); }
+                if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setNaming(null); }
+              }}
+              placeholder="New section, e.g. Location"
+              aria-label="Name of the new section"
+            />
+            <button type="button" className="btn btn-primary btn-sm" disabled={!naming.trim() || creatingSection} onClick={() => void createSection()}>
+              {creatingSection ? <Loader2 size={13} className="spin" /> : <Plus size={13} />} Create section
+            </button>
+            <button type="button" className="btn btn-ghost btn-icon" onClick={() => setNaming(null)} aria-label="Cancel the new section">
+              <X size={14} />
+            </button>
+          </div>
+        )}
+        {sectionError && <div className="hint" role="alert" style={{ color: 'var(--danger-ink)', marginTop: 6 }}>{sectionError}</div>}
         <div className="hint row-tight" style={{ marginTop: 6 }}>
           Section is optional
           <InfoTip label="About sections" className="sm" size={12}>

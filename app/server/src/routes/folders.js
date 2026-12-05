@@ -10,7 +10,11 @@ import { normalise } from '../services/vocabulary.js';
 import { ROOTS } from '../config.js';
 import { fileListed, folderListed } from '../services/listing.js';
 import { uuid } from '../util/crypto.js';
+import { folderPaths } from '../services/folder-paths.js';
+import { groupsMatch, parseQuery } from '../services/search-query.js';
+import { runSearch } from './search.js';
 import { LIMITS, fields, list, oneOf, str } from '../util/validate.js';
+import { REMARKS_MAX } from '../catalogue.js';
 
 export const foldersRouter = express.Router();
 foldersRouter.use(authenticate);
@@ -137,6 +141,7 @@ const decorate = (folder, index = folderIndex()) => {
   const parent = folder.parentId ? index.byId.get(folder.parentId) : null;
   return {
     ...folder,
+    remarks: folder.remarks ?? '',
     songTitle: song?.title ?? null,
     artistName: artist?.name ?? null,
     parentName: parent?.name ?? null,
@@ -187,7 +192,7 @@ foldersRouter.get('/', (req, res) => {
     .filter(listed)
     .filter((f) => !pendingOnly || awaitingReview(f))
     .filter((f) => (parentId === undefined ? true : (f.parentId ?? null) === (parentId ?? null)))
-    .filter((f) => !q || `${f.name} ${f.description} ${f.tags.join(' ')}`.toLowerCase().includes(q))
+    .filter((f) => !q || `${f.name} ${f.description} ${f.remarks ?? ''} ${f.tags.join(' ')}`.toLowerCase().includes(q))
     .filter((f) => tags.length === 0 || tags.every((t) => f.tags.includes(t)))
     .map((f) => decorate(f, index))
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
@@ -215,6 +220,104 @@ foldersRouter.get('/root', (_req, res) => {
     assetCount: assets.length,
     totalBytes: rows.reduce((n, { asset }) => n + (asset.drive?.sizeBytes ?? 0), 0),
     driveWebViewLink: storage.libraryUrl(),
+  });
+});
+
+/**
+ * Search inside one folder — it and every folder below it — and say where else
+ * in the library the same search finds something.
+ *
+ * What is in the folder comes back as files. What is not comes back grouped by
+ * the folder it is in, with how many and the first few names, so the page can
+ * offer "3 in Shoots › Day 2" and take somebody straight there.
+ */
+const FOLDER_SEARCH_MAX = 300;
+const ELSEWHERE_SAMPLE = 3;
+const ELSEWHERE_GROUPS = 40;
+
+foldersRouter.get('/:id/search', (req, res) => {
+  const folder = db.folders.find((f) => f._id === req.params.id && !f.deletedAt);
+  if (!folder) return problem(res, 404, 'Not Found', 'No folder with that id.');
+  const q = String(req.query.q ?? '').trim();
+  if (q.length > LIMITS.query) return problem(res, 422, 'Unprocessable Entity', 'That search term is too long.');
+  const limit = Math.min(FOLDER_SEARCH_MAX, Math.max(1, Number(req.query.limit) || 100));
+
+  const tree = folderPaths();
+  const scope = tree.subtree(folder._id);
+  const scopePath = tree.pathOf(folder._id);
+  const relative = (folderId) => tree.pathOf(folderId).slice(scopePath.length);
+
+  const empty = { total: 0, data: [], folders: [] };
+  if (!q) {
+    return res.json({ q, folderId: folder._id, inside: empty, elsewhere: { total: 0, folders: [] } });
+  }
+
+  // The ordinary search, so "and", "or" and quotes work here the same way,
+  // and remarks, tags, songs and artists all count.
+  const { results, parsed } = runSearch({ q }, { withFacets: false });
+
+  const inside = [];
+  const groups = new Map();
+  let elsewhereTotal = 0;
+  for (const row of results) {
+    const home = row.asset.folderId && tree.byId.has(row.asset.folderId) ? row.asset.folderId : null;
+    if (home && scope.has(home)) { inside.push({ row, home }); continue; }
+    elsewhereTotal += 1;
+    const key = home ?? 'root';
+    const group = groups.get(key) ?? { folderId: home, count: 0, matches: [], nameMatch: false };
+    group.count += 1;
+    if (group.matches.length < ELSEWHERE_SAMPLE) {
+      group.matches.push({ assetId: row.asset.assetId, displayName: row.asset.displayName, family: row.asset.family });
+    }
+    groups.set(key, group);
+  }
+
+  // Folders whose own name, description or tags match.
+  const words = parseQuery(q);
+  const folderHit = (f) => words.groups.length > 0
+    && groupsMatch(`${f.name}\n${f.description ?? ''}\n${f.remarks ?? ''}\n${(f.tags ?? []).join(' ')}`.toLowerCase(), words.groups);
+  const insideFolders = [];
+  for (const f of tree.byId.values()) {
+    if (f._id === folder._id || !folderHit(f)) continue;
+    if (scope.has(f._id)) {
+      insideFolders.push({ _id: f._id, name: f.name, path: relative(f._id).slice(0, -1), tags: f.tags ?? [] });
+    } else {
+      const group = groups.get(f._id) ?? { folderId: f._id, count: 0, matches: [], nameMatch: false };
+      group.nameMatch = true;
+      groups.set(f._id, group);
+    }
+  }
+
+  const elsewhere = [...groups.values()]
+    .map((g) => {
+      const f = g.folderId ? tree.byId.get(g.folderId) : null;
+      return {
+        folderId: g.folderId,
+        name: f?.name ?? 'Top of the library',
+        path: g.folderId ? tree.pathOf(g.folderId) : [],
+        count: g.count,
+        nameMatch: g.nameMatch,
+        matches: g.matches,
+      };
+    })
+    .sort((a, b) => b.count - a.count || Number(b.nameMatch) - Number(a.nameMatch)
+      || a.path.join('/').localeCompare(b.path.join('/')))
+    .slice(0, ELSEWHERE_GROUPS);
+
+  res.json({
+    q,
+    folderId: folder._id,
+    parsed: parsed ?? null,
+    inside: {
+      total: inside.length,
+      data: inside.slice(0, limit).map(({ row, home }) => ({
+        ...shape(row),
+        // Where below this folder it is: [] when it is directly inside.
+        location: home === folder._id ? [] : relative(home),
+      })),
+      folders: insideFolders.sort((a, b) => a.name.localeCompare(b.name)),
+    },
+    elsewhere: { total: elsewhereTotal, folderCount: groups.size, folders: elsewhere },
   });
 });
 
@@ -247,6 +350,7 @@ foldersRouter.post('/', requires('asset:upload'), async (req, res) => {
   const check = fields(req.body || {}, {
     name: (v) => str(v, { max: LIMITS.name, field: 'name', required: true }),
     description: (v) => str(v, { max: LIMITS.description, field: 'description', allowEmpty: true }),
+    remarks: (v) => str(v, { max: REMARKS_MAX, field: 'remarks', allowEmpty: true }),
     tags: (v) => list(v, { max: LIMITS.tags, itemMax: LIMITS.tag, field: 'tags' }),
     parentId: (v) => str(v, { max: 80, field: 'parentId' }),
     songId: (v) => str(v, { max: 80, field: 'songId' }),
@@ -279,6 +383,7 @@ foldersRouter.post('/', requires('asset:upload'), async (req, res) => {
     _id: `folder_${uuid().slice(0, 8)}`,
     name,
     description: check.value.description || '',
+    remarks: check.value.remarks || '',
     tags: check.value.tags || [],
     parentId,
     driveFolderId: driveFolder.fileId,
@@ -309,6 +414,8 @@ foldersRouter.patch('/:id', requires('asset:edit'), async (req, res) => {
   const check = fields(req.body || {}, {
     name: (v) => str(v, { max: LIMITS.name, field: 'name' }),
     description: (v) => str(v, { max: LIMITS.description, field: 'description', allowEmpty: true }),
+    // Notes for whoever opens the folder next. Optional; search finds folders by them.
+    remarks: (v) => str(v, { max: REMARKS_MAX, field: 'remarks', allowEmpty: true }),
     tags: (v) => list(v, { max: LIMITS.tags, itemMax: LIMITS.tag, field: 'tags' }),
     parentId: (v) => str(v, { max: 80, field: 'parentId' }),
     songId: (v) => str(v, { max: 80, field: 'songId' }),
@@ -325,7 +432,9 @@ foldersRouter.patch('/:id', requires('asset:edit'), async (req, res) => {
     return problem(res, 422, 'Unprocessable Entity', 'Folder names cannot contain / or \\.');
   }
 
-  const before = { name: folder.name, tags: [...folder.tags], description: folder.description, parentId: folder.parentId };
+  const before = {
+    name: folder.name, tags: [...folder.tags], description: folder.description, remarks: folder.remarks ?? '', parentId: folder.parentId,
+  };
 
   let renamedInDrive = null;
   let movedInDrive = null;
@@ -375,6 +484,8 @@ foldersRouter.patch('/:id', requires('asset:edit'), async (req, res) => {
   for (const field of ['name', 'description', 'tags', 'songId', 'artistId', 'parentId']) {
     if (field in (req.body || {})) folder[field] = check.value[field] ?? null;
   }
+  // Empty is "no remarks", never null, so a folder always has text to show and search.
+  if ('remarks' in (req.body || {})) folder.remarks = (check.value.remarks ?? '').trim();
   if (movedInDrive === true) {
     const nextParent = folder.parentId ? db.folders.find((f) => f._id === folder.parentId) : null;
     folder.driveParentId = nextParent?.driveFolderId || ROOTS.assets;
@@ -382,7 +493,7 @@ foldersRouter.patch('/:id', requires('asset:edit'), async (req, res) => {
   folder.updatedAt = new Date().toISOString();
   // Editing a folder's details is the review a folder adopted from Drive was
   // waiting for. Moving it is not — that is filing, not tagging.
-  const edited = ['name', 'description', 'tags', 'songId', 'artistId'].some((f) => f in (req.body || {}));
+  const edited = ['name', 'description', 'remarks', 'tags', 'songId', 'artistId'].some((f) => f in (req.body || {}));
   const reviewed = edited && markReviewed(folder, req.user.sub, folder.updatedAt);
 
   const tagScope = check.value.tagScope ?? 'folder';

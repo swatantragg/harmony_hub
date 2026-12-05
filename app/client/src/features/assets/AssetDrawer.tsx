@@ -9,7 +9,10 @@ import {
   AvailabilityBadge, ConfirmDialog, CopyButton, Drawer, ReviewBadge, Skeleton, TagChip, useToast,
 } from '../../components/ui';
 import { api } from '../../lib/api';
-import { bytes, date, duration, relative } from '../../lib/format';
+import { bytes, date, day, duration, relative } from '../../lib/format';
+import { StageChip } from './AssetCard';
+import { driveLinks } from './assetActions';
+import { useDurationStore } from '../../lib/durations';
 import { ACTION_COPY, STATUS_COPY } from '../../lib/assetTypes';
 import { describeChange, ownDescription } from '../../lib/review';
 import type { Asset } from '../../lib/types';
@@ -41,6 +44,8 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
   const qc = useQueryClient();
   const toast = useToast();
   const can = useSession((s) => s.can);
+  // A length read since the record was fetched — by a list, or by the player.
+  const probedSec = useDurationStore((s) => s.known[assetId]);
 
   const { data: asset, isLoading } = useQuery({
     queryKey: ['asset', assetId],
@@ -124,6 +129,7 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
 
   const status = asset.availability.status;
   const copy = STATUS_COPY[status];
+  const drive = driveLinks(asset);
   const canDownload = can('asset:download') && ['AVAILABLE', 'MISMATCH', 'UNVERIFIED'].includes(status);
 
   return (
@@ -134,7 +140,7 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
             <div className="grow" style={{ minWidth: 0 }}>
               <div className="row-tight" style={{ marginBottom: 6 }}>
                 <span className="eyebrow">{asset.type}</span>
-                <span className={`vchip ${asset.isCurrent ? 'current' : ''}`}>{asset.version}</span>
+                <StageChip stage={asset.contentStage} />
                 {asset.awaitingReview && <ReviewBadge reason={asset.reviewReason} changes={asset.driveChanges} long />}
               </div>
               <h2 className="t-h2" style={{ wordBreak: 'break-word' }}>{asset.displayName}</h2>
@@ -240,6 +246,13 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
 
               {ownDescription(asset.description) && <p className="t-body" style={{ margin: 0 }}>{asset.description}</p>}
 
+              {asset.remarks && (
+                <div>
+                  <div className="eyebrow" style={{ marginBottom: 7 }}>Remarks</div>
+                  <p className="t-body remarks-text">{asset.remarks}</p>
+                </div>
+              )}
+
               {asset.tags.length > 0 && (
                 <div>
                   <div className="eyebrow" style={{ marginBottom: 7 }}>Tags</div>
@@ -248,9 +261,13 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
               )}
 
               <dl style={{ margin: 0 }}>
-                <div className="def"><dt>Type</dt><dd>{asset.type} <span className="muted">· {asset.family}</span></dd></div>
+                <div className="def"><dt>Content type</dt><dd>{asset.type} <span className="muted">· {asset.family}</span></dd></div>
+                <div className="def"><dt>Content stage</dt><dd><StageChip stage={asset.contentStage} /></dd></div>
+                <div className="def"><dt>Shoot date</dt><dd>{asset.shootDate ? day(asset.shootDate) : <span className="muted">Not set</span>}</dd></div>
                 <div className="def"><dt>Size</dt><dd>{bytes(asset.drive.sizeBytes)}</dd></div>
-                {asset.durationSec != null && <div className="def"><dt>Duration</dt><dd>{duration(asset.durationSec)}</dd></div>}
+                {(asset.durationSec ?? probedSec) != null && (
+                  <div className="def"><dt>Duration</dt><dd>{duration(asset.durationSec ?? probedSec)}</dd></div>
+                )}
                 {asset.dimensions && <div className="def"><dt>Dimensions</dt><dd>{asset.dimensions}</dd></div>}
                 {asset.format && <div className="def"><dt>Format</dt><dd>{asset.format}</dd></div>}
                 <div className="def">
@@ -441,6 +458,16 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
               </button>
             )}
 
+            {drive.file && (
+              <a className="btn btn-secondary" href={drive.file} target="_blank" rel="noreferrer" title="Opens this file in Google Drive">
+                <ExternalLink size={14} /> Open in Drive
+              </a>
+            )}
+            {drive.folder && (
+              <a className="btn btn-ghost" href={drive.folder} target="_blank" rel="noreferrer" title="Opens the Google Drive folder this file is in">
+                <ExternalLink size={14} /> Drive folder
+              </a>
+            )}
             {can('asset:rename') && (
               <button className="btn btn-secondary" onClick={() => setRenaming(true)}>
                 <Pencil size={14} /> Rename
@@ -465,7 +492,7 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
               </Link>
             ) : asset.folderId ? (
               <Link className="btn btn-ghost" to={`/folders/${asset.folderId}`} onClick={onClose}>
-                <ExternalLink size={14} /> Open folder
+                <FolderIcon size={14} /> Open folder
               </Link>
             ) : null}
             {can('asset:delete') && (

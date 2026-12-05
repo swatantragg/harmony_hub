@@ -3,8 +3,15 @@ import { Link } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Tags, Search, Pencil, Trash2, ExternalLink, Loader2, AlertTriangle, Merge, FileSpreadsheet,
+  FolderPlus, X,
 } from 'lucide-react';
+import { Select } from '../../components/Select';
+import { createTagSection, useTagSections } from '../../lib/vocabulary';
 import { TagExportDialog } from '../tagging/TagExportDialog';
+import {
+  TAG_STATUSES, statusFilter, tagTotals, useManagedTags,
+  type ManagedTag, type TagStatus,
+} from '../tagging/TagListExport';
 import { ApiError, api } from '../../lib/api';
 import { ConfirmDialog, EmptyState, Modal, Skeleton, useToast } from '../../components/ui';
 import { AssetList } from '../assets/AssetCard';
@@ -12,20 +19,6 @@ import { AssetDrawer } from '../assets/AssetDrawer';
 import { pluralise } from '../../lib/format';
 import type { Asset } from '../../lib/types';
 import { InfoTip } from '../../components/InfoTip';
-
-interface ManagedTag {
-  _id: string | null;
-  key: string;
-  name: string;
-  group: string;
-  controlled: boolean;
-  /** Every spelling of this tag currently in circulation. More than one is a problem. */
-  variants: string[];
-  fileCount: number;
-  folderCount: number;
-}
-interface TagSectionRow { group: string; tags: ManagedTag[] }
-interface ManageResponse { sections: TagSectionRow[]; totals: { tags: number; unused: number } }
 
 /** How many files the inline preview pulls before it points at the search page. */
 const PREVIEW = 24;
@@ -185,7 +178,7 @@ function TagFiles({ tag, onOpen }: { tag: ManagedTag; onOpen: (id: string) => vo
 }
 
 function TagRow({
-  tag, open, onToggle, onRename, onDelete, onOpenAsset,
+  tag, open, onToggle, onRename, onDelete, onOpenAsset, sectionOptions, onMove, moving,
 }: {
   tag: ManagedTag;
   open: boolean;
@@ -193,6 +186,9 @@ function TagRow({
   onRename: () => void;
   onDelete: () => void;
   onOpenAsset: (id: string) => void;
+  sectionOptions: { value: string; label: string }[];
+  onMove: (group: string) => void;
+  moving: boolean;
 }) {
   return (
     <div
@@ -223,7 +219,17 @@ function TagRow({
             )}
           </button>
 
-          <div className="row-tight">
+          <div className="row-tight" style={{ flexWrap: 'wrap' }}>
+            <Select
+              className="tag-move"
+              value={tag.group}
+              onChange={(group) => { if (group !== tag.group) onMove(group); }}
+              options={sectionOptions}
+              ariaLabel={`Section for ${tag.name}`}
+              disabled={moving}
+              searchable={sectionOptions.length > 8}
+              searchPlaceholder="Find a section"
+            />
             <button className="btn btn-ghost btn-sm" onClick={onRename}>
               <Pencil size={13} /> Rename
             </button>
@@ -241,18 +247,85 @@ function TagRow({
 
 export function ManageTags() {
   const [term, setTerm] = useState('');
-  const [usedOnly, setUsedOnly] = useState(true);
+  const [status, setStatus] = useState<TagStatus>('used');
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<ManagedTag | null>(null);
   const [deleting, setDeleting] = useState<ManagedTag | null>(null);
   const [openAsset, setOpenAsset] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [addingSection, setAddingSection] = useState(false);
+  const [sectionName, setSectionName] = useState('');
+  const [sectionError, setSectionError] = useState('');
+  const [droppingSection, setDroppingSection] = useState<string | null>(null);
   const qc = useQueryClient();
   const toast = useToast();
 
-  const { data, isPending } = useQuery({
-    queryKey: ['tags-manage'],
-    queryFn: () => api<ManageResponse>('/tags/manage'),
+  const { data, isPending } = useManagedTags();
+  const { data: pickerSections } = useTagSections();
+
+  // Every section a tag can be filed under, Custom included — the picker's
+  // list, plus any the manage list knows of that it does not.
+  const sectionOptions = useMemo(() => {
+    const names: string[] = [];
+    const add = (n: string) => { if (n && !names.includes(n)) names.push(n); };
+    for (const s of pickerSections ?? []) add(s.group);
+    for (const s of data?.sections ?? []) if (s.group !== 'Custom') add(s.group);
+    add('Custom');
+    return names.map((n) => ({ value: n, label: n }));
+  }, [pickerSections, data]);
+
+  const refreshSections = () => {
+    qc.invalidateQueries({ queryKey: ['tags-manage'] });
+    qc.invalidateQueries({ queryKey: ['tag-sections'] });
+    qc.invalidateQueries({ queryKey: ['tag-categories'] });
+    qc.invalidateQueries({ queryKey: ['search'] });
+  };
+
+  const move = useMutation({
+    mutationFn: ({ tag, group }: { tag: ManagedTag; group: string }) =>
+      api<{ name: string; from: string; to: string; moved: boolean }>(
+        `/tags/manage/${encodeURIComponent(tag.key)}/section`, { method: 'PATCH', body: { group } },
+      ),
+    onSuccess: (r) => {
+      refreshSections();
+      if (r.moved) {
+        toast({ kind: 'ok', title: 'Tag moved', body: `${r.name} is now under ${r.to}, for everybody. No file changed.` });
+      }
+    },
+    onError: (e: Error) => toast({ kind: 'danger', title: 'Could not move the tag', body: e.message }),
+  });
+
+  const addSection = useMutation({
+    mutationFn: async () => {
+      const r = await createTagSection(sectionName.trim());
+      if (!r.ok) throw new Error(r.message);
+      return r.section;
+    },
+    onSuccess: (section) => {
+      refreshSections();
+      setAddingSection(false);
+      setSectionName('');
+      setSectionError('');
+      setStatus('all');
+      toast({ kind: 'ok', title: 'Section ready', body: `${section} is in every tag picker now. Move tags into it here, or file new ones into it.` });
+    },
+    onError: (e: Error) => setSectionError(e.message),
+  });
+
+  const dropSection = useMutation({
+    mutationFn: (name: string) =>
+      api<{ section: string; moved: number }>(`/tags/sections/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+    onSuccess: (r) => {
+      refreshSections();
+      toast({
+        kind: 'ok',
+        title: 'Section deleted',
+        body: r.moved
+          ? `${pluralise(r.moved, 'tag')} went back to their own section or Custom. No tag was deleted.`
+          : 'It held no tags.',
+      });
+    },
+    onError: (e: Error) => toast({ kind: 'danger', title: 'Could not delete the section', body: e.message }),
   });
 
   const remove = useMutation({
@@ -278,20 +351,21 @@ export function ManageTags() {
     return (data?.sections ?? [])
       .map((s) => ({
         ...s,
-        tags: s.tags.filter(
-          (t) => (!usedOnly || t.fileCount > 0 || t.folderCount > 0)
-            && (!q || t.name.toLowerCase().includes(q)),
-        ),
+        all: tagTotals([s]),
+        tags: s.tags.filter((t) => statusFilter(status)(t) && (!q || t.name.toLowerCase().includes(q))),
       }))
-      .filter((s) => s.tags.length > 0);
-  }, [data, term, usedOnly]);
+      // An added section shows while empty, so tags can be moved into it.
+      .filter((s) => s.tags.length > 0 || (s.added && !q));
+  }, [data, term, status]);
 
   if (isPending) {
     return <div className="page stack-3"><Skeleton h={32} w="30%" /><Skeleton h={90} /><Skeleton h={260} /></div>;
   }
 
   const shown = sections.reduce((n, s) => n + s.tags.length, 0);
-  const totals = data?.totals ?? { tags: 0, unused: 0 };
+  // Counted here from the tags, the way the filter below counts them.
+  const totals = tagTotals(data?.sections ?? []);
+  const countOf = (value: TagStatus) => (value === 'all' ? totals.tags : value === 'used' ? totals.inUse : totals.unused);
 
   return (
     <div className="page stack-5">
@@ -306,16 +380,21 @@ export function ManageTags() {
                 them — no file is ever deleted, moved or re-uploaded.
               </p>
               <p>The number beside each tag is counted from the files themselves; click it to see them.</p>
+              <p>In use means on at least one file or folder. The built-in lists — Song, Artist, Event and the rest — are listed even when nothing carries them yet.</p>
             </InfoTip>
           </div>
-          <div className="hint" style={{ marginTop: 4 }}>
-            {totals.tags} tags across {(data?.sections ?? []).length} sections
-            {totals.unused > 0 && <> · {totals.unused} on nothing yet</>}
+          <div className="hint tag-totals" style={{ marginTop: 4 }}>
+            <b>{totals.tags.toLocaleString()}</b> tags · <b>{totals.inUse.toLocaleString()}</b> in use
+            {' '}· <b>{totals.unused.toLocaleString()}</b> not in use
+            {' '}<span className="t-small">— across {pluralise((data?.sections ?? []).length, 'section')}</span>
           </div>
         </div>
         <div className="row-tight" style={{ flexWrap: 'wrap' }}>
           <button className="btn btn-primary" onClick={() => setExporting(true)}>
             <FileSpreadsheet size={15} /> Download Excel
+          </button>
+          <button className="btn btn-secondary" onClick={() => { setAddingSection(true); setSectionError(''); }}>
+            <FolderPlus size={15} /> New section
           </button>
           <div className="row-tight">
             <Search size={14} color="var(--ink-3)" />
@@ -328,35 +407,100 @@ export function ManageTags() {
               aria-label="Find a tag"
             />
           </div>
-          <label className="check" style={{ whiteSpace: 'nowrap' }}>
-            <input
-              type="checkbox"
-              checked={usedOnly}
-              onChange={(e) => setUsedOnly(e.target.checked)}
-              style={{ accentColor: 'var(--indigo)' }}
-            />
-            <span className="label" style={{ margin: 0 }}>In use only</span>
-          </label>
+          <div className="seg" role="radiogroup" aria-label="Which tags to show">
+            {TAG_STATUSES.map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={status === value}
+                className={status === value ? 'on' : ''}
+                onClick={() => setStatus(value)}
+              >
+                {label} <span className="count">{countOf(value).toLocaleString()}</span>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {shown === 0 ? (
+      {addingSection && (
+        <div className="panel" style={{ boxShadow: 'none' }}>
+          <div className="panel-body stack-2" style={{ padding: '12px 14px' }}>
+            <label className="label" htmlFor="new-tag-section">New tag section</label>
+            <div className="section-new">
+              <input
+                id="new-tag-section"
+                className="input"
+                value={sectionName}
+                maxLength={40}
+                autoFocus
+                placeholder="e.g. Location"
+                onChange={(e) => { setSectionName(e.target.value); setSectionError(''); }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && sectionName.trim()) addSection.mutate();
+                  if (e.key === 'Escape') setAddingSection(false);
+                }}
+              />
+              <button
+                className="btn btn-primary btn-sm"
+                disabled={!sectionName.trim() || addSection.isPending}
+                onClick={() => addSection.mutate()}
+              >
+                {addSection.isPending ? <Loader2 size={13} className="spin" /> : <FolderPlus size={13} />} Create section
+              </button>
+              <button className="btn btn-ghost btn-sm" onClick={() => setAddingSection(false)} aria-label="Cancel new section">
+                <X size={13} /> Cancel
+              </button>
+            </div>
+            {sectionError
+              ? <div className="hint" style={{ color: 'var(--danger-ink)' }} role="alert">{sectionError}</div>
+              : <div className="hint">Everybody sees it in the tag picker straight away. Move tags into it with the section menu beside each tag.</div>}
+          </div>
+        </div>
+      )}
+
+      {shown === 0 && !sections.some((s) => s.added) ? (
         <EmptyState
           icon={<Tags size={26} />}
-          title={term.trim() ? `Nothing matches “${term.trim()}”` : 'No tags in use yet'}
+          title={term.trim() ? `Nothing matches “${term.trim()}”`
+            : status === 'unused' ? 'Every tag is in use' : 'No tags in use yet'}
           body={
-            usedOnly && totals.unused > 0
-              ? `${totals.unused} tags exist but are not on any file. Untick “In use only” to see them.`
-              : 'Tags are added when a file from Google Drive is reviewed or edited.'
+            status === 'used' && totals.unused > 0
+              ? `${totals.unused} tags exist but are not on any file or folder. Choose “Not in use” or “All” to see them.`
+              : status === 'unused' ? 'Each tag is on at least one file or folder.'
+                : 'Tags are added when a file from Google Drive is reviewed or edited.'
           }
         />
       ) : (
         sections.map((section) => (
           <section key={section.group}>
-            <div className="spread" style={{ marginBottom: 11 }}>
+            <div className="spread" style={{ marginBottom: 11, gap: 10, flexWrap: 'wrap' }}>
               <h2 className="t-h2">{section.group}</h2>
-              <span className="t-small">{pluralise(section.tags.length, 'tag')}</span>
+              <div className="row-tight">
+                <span className="t-small">
+                  {status === 'all' && !term.trim()
+                    ? `${section.all.inUse} of ${pluralise(section.all.tags, 'tag')} in use`
+                    : `${pluralise(section.tags.length, 'tag')} shown · ${section.all.inUse} of ${section.all.tags} in use`}
+                </span>
+                {section.added && (
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => setDroppingSection(section.group)}
+                    aria-label={`Delete the section ${section.group}`}
+                  >
+                    <Trash2 size={13} /> Delete section
+                  </button>
+                )}
+              </div>
             </div>
+            {section.tags.length === 0 && (
+              <div className="hint">
+                {section.all.tags === 0
+                  ? 'No tags yet. Use the section menu beside any tag to move it here, or file a new tag into it from the tag picker.'
+                  : 'None of its tags match what is shown.'}
+              </div>
+            )}
             <div className="stack-2">
               {section.tags.map((tag) => (
                 <TagRow
@@ -367,6 +511,9 @@ export function ManageTags() {
                   onRename={() => setRenaming(tag)}
                   onDelete={() => setDeleting(tag)}
                   onOpenAsset={setOpenAsset}
+                  sectionOptions={sectionOptions}
+                  onMove={(group) => move.mutate({ tag, group })}
+                  moving={move.isPending && move.variables?.tag.key === tag.key}
                 />
               ))}
             </div>
@@ -375,7 +522,7 @@ export function ManageTags() {
       )}
 
       {renaming && <RenameDialog tag={renaming} onClose={() => setRenaming(null)} />}
-      {exporting && <TagExportDialog onClose={() => setExporting(false)} />}
+      {exporting && <TagExportDialog offerTagList onClose={() => setExporting(false)} />}
 
       {deleting && (
         <ConfirmDialog
@@ -397,6 +544,22 @@ export function ManageTags() {
           }
           onConfirm={() => remove.mutate(deleting)}
           onClose={() => setDeleting(null)}
+        />
+      )}
+
+      {droppingSection && (
+        <ConfirmDialog
+          title="Delete this section?"
+          danger
+          confirmLabel="Delete section"
+          body={
+            <>
+              <b>“{droppingSection}”</b> goes from every tag picker. Its tags are kept: each goes back
+              to the section it came from, or to Custom. No file changes.
+            </>
+          }
+          onConfirm={() => dropSection.mutate(droppingSection)}
+          onClose={() => setDroppingSection(null)}
         />
       )}
 

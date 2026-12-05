@@ -4,9 +4,12 @@ import { authenticate, requires, problem } from '../middleware/auth.js';
 import { shape } from '../services/assets.js';
 import { record } from '../services/audit.js';
 import { uuid } from '../util/crypto.js';
-import { CONTROLLED_TAGS, TAG_SECTIONS, SEARCHABLE_TAG_GROUP, LANGUAGES, MOODS, FAMILIES } from '../catalogue.js';
+import { CONTROLLED_TAGS, SEARCHABLE_TAG_GROUP, LANGUAGES, MOODS, FAMILIES } from '../catalogue.js';
 import { similarTags, similarTypes, allTypes, normalise } from '../services/vocabulary.js';
 import * as tagAdmin from '../services/tags.js';
+import {
+  CUSTOM, SECTION_NAME_MAX, addedSections, allSections, findSection, sectionNames, sectionResolver,
+} from '../services/tag-sections.js';
 import {
   buildTagExport, exportTypeCounts, EXPORT_INCLUDES, EXPORT_ORDERS, tagCategories, FOLDER_TOKEN, ALL_FILES_TOKEN,
 } from '../services/tag-export.js';
@@ -312,42 +315,48 @@ songsRouter.patch('/:id', requires('catalogue:edit'), (req, res) => {
  */
 function pickerSections() {
   const inUse = tagAdmin.inventory();
-  const byGroup = new Map();
-  const add = (group, name) => {
-    if (!byGroup.has(group)) byGroup.set(group, { names: [], keys: new Set() });
-    const entry = byGroup.get(group);
-    const key = normalise(name);
-    if (!key || entry.keys.has(key)) return;
-    entry.keys.add(key);
-    entry.names.push(name);
-  };
-  const newestFirst = (rows) => [...rows].sort((a, b) =>
-    String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
+  const resolve = sectionResolver();
+  const custom = CUSTOM;
+  const added = new Set(addedSections());
 
-  for (const group of TAG_SECTIONS) {
-    for (const tag of newestFirst(db.tags.filter((t) => t.group === group))) add(group, tag.name);
-    for (const name of CONTROLLED_TAGS[group]) add(group, name);
+  const out = [];
+  for (const group of allSections()) {
+    if (group === custom) continue;
+    const names = sectionNames(group, resolve);
+    // A section somebody just added is offered even while it is empty, so a
+    // tag can be filed into it.
+    if (!names.length && !added.has(group)) continue;
+    out.push({ group, names, added: added.has(group) });
   }
-  const custom = 'Custom';
-  for (const tag of newestFirst(db.tags.filter((t) => !TAG_SECTIONS.includes(t.group)))) {
-    if (inUse.find((i) => i.key === normalise(tag.name))?.group === custom) add(custom, tag.name);
+
+  const customNames = [];
+  const seen = new Set();
+  const addCustom = (name) => {
+    const key = normalise(name);
+    if (!key || seen.has(key) || resolve(name) !== custom) return;
+    seen.add(key);
+    customNames.push(name);
+  };
+  const newestFirst = [...db.tags].sort((a, b) =>
+    String(b.sectionMovedAt ?? b.createdAt ?? '').localeCompare(String(a.sectionMovedAt ?? a.createdAt ?? '')));
+  for (const tag of newestFirst) {
+    const entry = inUse.find((i) => i.key === normalise(tag.name));
+    if (entry?.group === custom) addCustom(tag.name);
   }
   // Tags on files and folders nobody registered, busiest first.
   for (const tag of inUse
     .filter((t) => t.group === custom && (t.fileCount > 0 || t.folderCount > 0))
     .sort((a, b) => b.fileCount + b.folderCount - (a.fileCount + a.folderCount) || a.name.localeCompare(b.name))) {
-    add(custom, tag.name);
+    addCustom(tag.name);
   }
+  if (customNames.length) out.push({ group: custom, names: customNames, added: false });
 
-  return [...TAG_SECTIONS, custom]
-    .filter((group) => byGroup.get(group)?.names.length)
-    .map((group) => ({
-      group,
-      names: byGroup.get(group).names,
-      searchable: byGroup.get(group).names.length > SEARCHABLE_TAG_GROUP,
-      // Custom is where a tag with no section lands, not a section to file into.
-      fileable: group !== custom,
-    }));
+  return out.map((s) => ({
+    ...s,
+    searchable: s.names.length > SEARCHABLE_TAG_GROUP,
+    // Custom is where a tag with no section lands, not a section to file into.
+    fileable: s.group !== custom,
+  }));
 }
 
 tagsRouter.get('/', (_req, res) => {
@@ -376,11 +385,16 @@ tagsRouter.post('/', requires('asset:upload'), (req, res) => {
 
   // Optional. Blank means the tag stands on its own, which is what the box did
   // before the sections existed and still the right answer for a one-off.
-  const section = oneOf(req.body?.group, TAG_SECTIONS, { field: 'group', fallback: '' });
-  if (req.body?.group && section.problem) {
-    return problem(res, 422, 'Unprocessable Entity', section.problem);
+  // Any section there is — built in, or added by somebody — except Custom,
+  // which is where a tag with no section lands anyway.
+  let group = CUSTOM;
+  if (req.body?.group != null && req.body.group !== '') {
+    const found = typeof req.body.group === 'string' ? findSection(req.body.group) : null;
+    if (!found) {
+      return problem(res, 422, 'Unprocessable Entity', `group must be one of: ${allSections().filter((g) => g !== CUSTOM).join(', ')}.`);
+    }
+    group = found;
   }
-  const group = section.value || 'Custom';
 
   const { exact, suggestions } = similarTags(name);
 
@@ -417,6 +431,81 @@ tagsRouter.post('/', requires('asset:upload'), (req, res) => {
   res.status(201).json(tag);
 });
 
+// ── Sections ────────────────────────────────────────────────────────────────
+// A section added here is in everybody's tag picker at once, and on Manage
+// tags, and becomes a column of the tags spreadsheet.
+
+tagsRouter.post('/sections', requires('asset:upload'), (req, res) => {
+  const check = fields(req.body || {}, {
+    name: (v) => str(v, { max: SECTION_NAME_MAX, field: 'name', required: true }),
+  });
+  if (!check.ok) return problem(res, 422, 'Unprocessable Entity', check.problem);
+  const name = check.value.name.replace(/\s+/g, ' ');
+  if (!normalise(name)) return problem(res, 422, 'Unprocessable Entity', 'A section name needs a letter or a digit.');
+
+  const existing = findSection(name);
+  if (existing) {
+    return res.status(409).type('application/problem+json').json({
+      type: 'https://gcloud.internal/problems/section-exists',
+      title: 'That section exists',
+      status: 409,
+      detail: `There is already a section called “${existing}”. Pick it from the list instead.`,
+      section: existing,
+    });
+  }
+
+  const row = {
+    _id: `section_${uuid().slice(0, 8)}`,
+    name,
+    createdBy: req.user.sub,
+    createdByName: req.user.name ?? null,
+    createdAt: new Date().toISOString(),
+  };
+  db.tagSections.push(row);
+  persist();
+  record(req, {
+    action: 'TAG_SECTION_CREATE', entity: 'tag', entityId: row._id,
+    label: `Added the tag section "${name}"`, after: { name },
+  });
+  res.status(201).json({ ...row, group: name });
+});
+
+tagsRouter.delete('/sections/:name', requires('catalogue:edit'), (req, res) => {
+  const name = findSection(req.params.name);
+  if (!name || !addedSections().includes(name)) {
+    return problem(res, 404, 'Not Found', 'No section by that name that can be deleted. The built-in sections stay.');
+  }
+  const out = tagAdmin.deleteSection(name);
+  persist();
+  record(req, {
+    action: 'TAG_SECTION_DELETE', entity: 'tag', entityId: name,
+    label: `Deleted the tag section "${name}"; ${out.moved} ${out.moved === 1 ? 'tag went' : 'tags went'} back to their own section or Custom`,
+  });
+  res.json(out);
+});
+
+// Move a tag to another section, for everybody. Only the tag's heading
+// changes: every file keeps exactly the tags it has.
+tagsRouter.patch('/manage/:key/section', requires('catalogue:edit'), (req, res) => {
+  const existing = tagAdmin.findByKey(req.params.key);
+  if (!existing) return problem(res, 404, 'Not Found', 'No tag by that name.');
+  const to = typeof req.body?.group === 'string' ? findSection(req.body.group) : null;
+  if (!to) {
+    return problem(res, 422, 'Unprocessable Entity', `group must be one of: ${allSections().join(', ')}.`);
+  }
+  if (to === existing.group) {
+    return res.json({ name: existing.name, from: existing.group, to, moved: false });
+  }
+  const out = tagAdmin.move(existing.name, to);
+  persist();
+  record(req, {
+    action: 'TAG_MOVE', entity: 'tag', entityId: existing._id ?? existing.key,
+    label: `Moved tag "${existing.name}" from ${out.from} to ${to}`,
+    before: { group: out.from }, after: { group: to },
+  });
+  res.json({ name: out.name, from: out.from, to, moved: true });
+});
+
 // ── Managing the vocabulary itself ──────────────────────────────────────────
 // A tag is a string copied onto every file that carries it, so editing one is a
 // bulk operation over the whole catalogue rather than a row update. These three
@@ -426,11 +515,111 @@ tagsRouter.get('/manage', requires('catalogue:edit'), (_req, res) => {
   const sections = tagAdmin.sections();
   res.json({
     sections,
-    totals: {
-      tags: sections.reduce((n, s) => n + s.tags.length, 0),
-      unused: sections.reduce((n, s) => n + s.tags.filter((t) => t.fileCount === 0).length, 0),
-    },
+    totals: tagAdmin.totals(sections.flatMap((s) => s.tags)),
   });
+});
+
+// ── The tag list spreadsheet ────────────────────────────────────────────────
+// The tags themselves, one row each — not the files. Filtered by whether a tag
+// is in use and by category, as Manage tags is.
+
+const TAG_STATUS_LABEL = { all: 'Every tag', used: 'Only tags in use', unused: 'Only tags not on anything' };
+const TAG_LIST_ORDER_LABEL = { usage: 'Most used first', name: 'Tag name, A to Z', group: 'By category, most used first' };
+
+/** `groups=Song|Mood / theme` — category names hold commas and slashes, so a bar between them. */
+function tagListGroups(raw) {
+  if (raw == null || raw === '') return { value: [] };
+  if (typeof raw !== 'string') return { problem: 'groups must be a list separated by |.' };
+  const list = raw.split('|').map((g) => g.trim()).filter(Boolean);
+  if (list.length > 50) return { problem: 'Choose at most 50 categories.' };
+  if (list.some((g) => g.length > 80)) return { problem: 'A category name is at most 80 characters.' };
+  return { value: [...new Set(list)] };
+}
+
+tagsRouter.get('/list.xlsx', requires('catalogue:edit'), (req, res) => {
+  const status = oneOf(req.query.status, tagAdmin.TAG_STATUSES, { field: 'status', fallback: 'all' });
+  if (req.query.status && status.problem) return problem(res, 422, 'Unprocessable Entity', status.problem);
+  const order = oneOf(req.query.order, tagAdmin.TAG_LIST_ORDERS, { field: 'order', fallback: 'usage' });
+  if (req.query.order && order.problem) return problem(res, 422, 'Unprocessable Entity', order.problem);
+  const groups = tagListGroups(req.query.groups);
+  if (groups.problem) return problem(res, 422, 'Unprocessable Entity', groups.problem);
+
+  const out = tagAdmin.tagList({ status: status.value, groups: groups.value, order: order.value });
+  const at = new Date();
+  const stamp = at.toISOString().slice(0, 19).replace(/[:T]/g, '-');
+  const filename = safeFilename(`gcloud-tag-list${status.value === 'all' ? '' : `-${status.value === 'used' ? 'in-use' : 'not-in-use'}`}-${stamp}.xlsx`);
+
+  const tagRows = out.rows.map((t) => ({
+    name: t.name,
+    group: t.group,
+    status: tagAdmin.inUse(t) ? 'In use' : 'Not in use',
+    files: t.fileCount,
+    folders: t.folderCount,
+    builtIn: t.controlled ? 'Yes' : 'No',
+    spellings: t.variants.filter((v) => v !== t.name).join(', '),
+  }));
+
+  const details = [
+    ['Exported at', at.toISOString()],
+    ['Exported by', `${req.user.name} (${req.user.role})`],
+    ['Tags', TAG_STATUS_LABEL[status.value]],
+    ['Categories', groups.value.length ? out.summary.map((s) => s.group).join(', ') || 'None of those exist' : 'Every category'],
+    ['Order', TAG_LIST_ORDER_LABEL[order.value]],
+    ['Rows', tagRows.length],
+    ['Tags in these categories', out.totals.tags],
+    ['In use', out.totals.inUse],
+    ['Not in use', out.totals.unused],
+    ['In use means', 'On at least one file or folder. Files and Folders count what carries the tag now, read from the files themselves.'],
+    ['Built-in', 'Yes for a tag from the fixed lists — Song, Artist, Event and the rest — which is listed even when nothing carries it.'],
+    ['Other spellings', 'Other ways the same tag is written on files — “demo” beside “Demo”. Renaming it on Manage tags settles them on one.'],
+  ];
+
+  const file = workbook([
+    {
+      name: 'Tags',
+      columns: [
+        { key: 'name', header: 'Tag', width: 36 },
+        { key: 'group', header: 'Category', width: 18 },
+        { key: 'status', header: 'Status', width: 13 },
+        { key: 'files', header: 'Files', width: 9 },
+        { key: 'folders', header: 'Folders', width: 9 },
+        { key: 'builtIn', header: 'Built-in', width: 10 },
+        { key: 'spellings', header: 'Other spellings', width: 36 },
+      ],
+      rows: tagRows,
+    },
+    {
+      name: 'By category',
+      columns: [
+        { key: 'group', header: 'Category', width: 22 },
+        { key: 'tags', header: 'Tags', width: 9 },
+        { key: 'inUse', header: 'In use', width: 9 },
+        { key: 'unused', header: 'Not in use', width: 12 },
+      ],
+      rows: [...out.summary, { group: 'Total', ...out.totals }],
+      filter: false,
+    },
+    {
+      name: 'Export details',
+      columns: [{ key: 'setting', header: 'Setting', width: 28 }, { key: 'value', header: 'Value', width: 90 }],
+      rows: details.map(([setting, value]) => ({ setting, value })),
+      filter: false,
+    },
+  ], { createdAt: at });
+
+  record(req, {
+    action: 'TAGS_EXPORT',
+    entity: 'tag',
+    entityId: 'list',
+    label: `Exported a list of ${tagRows.length} ${tagRows.length === 1 ? 'tag' : 'tags'} to Excel`,
+    after: { rows: tagRows.length, status: status.value, groups: groups.value, order: order.value },
+  });
+
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+  res.setHeader('Content-Length', String(file.length));
+  res.setHeader('Cache-Control', 'no-store');
+  res.send(file);
 });
 
 tagsRouter.patch('/manage/:key', requires('catalogue:edit'), (req, res) => {
@@ -582,11 +771,18 @@ tagsRouter.get('/export.xlsx', requires('asset:read'), (req, res) => {
     ['Rows with at least one tag', out.counts.tagged],
     ['Tag categories', out.categories.join(', ')],
     ['Location', 'Where the file or folder sits, folder by folder: Folder 1 > Folder 2 > Folder 3. “Top level” is the top of the library.'],
-    ['Tag columns', 'One per tag category. A cell lists that category’s tags on the row, separated by commas, and is empty when there are none.'],
+    ['Tag columns', 'Under the Tags heading, one per tag category, each in its own colour. A cell lists that category’s tags on the row, separated by commas, and is empty when there are none.'],
+    ['Content type', 'What the file is — Horizontal Video, Master Audio, Banner Image and so on. Empty for a folder.'],
+    ['Content stage', 'Raw uploaded material, Cleaned / sorted material, Final approved assets or Published / used assets. Empty when nobody has set one.'],
+    ['Duration', 'How long an audio or video file plays, as minutes:seconds (hours:minutes:seconds past an hour). Empty for other files, and for one whose length is not known yet.'],
+    ['Size', 'The file’s size; for a folder, everything in it and its subfolders.'],
+    ['Shoot date', 'The day it was shot, as YYYY-MM-DD, when somebody has set one.'],
+    ['Remarks', 'Notes somebody wrote on the file or folder. Empty when there are none.'],
   ];
 
   const file = workbook([
-    { name: 'Tags', columns: out.columns, rows: out.rows },
+    // The asset name stays in view however far right the tags run.
+    { name: 'Tags', columns: out.columns, rows: out.rows, headerGroups: out.headerGroups, freezeColumns: 1 },
     {
       name: 'Export details',
       columns: [{ key: 'setting', header: 'Setting', width: 28 }, { key: 'value', header: 'Value', width: 90 }],

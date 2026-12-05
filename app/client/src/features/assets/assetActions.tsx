@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { FolderInput, Pencil, Share2, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { ExternalLink, FolderInput, FolderOpen, Pencil, Share2, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { ConfirmDialog, useToast } from '../../components/ui';
 import type { RowAction } from '../../components/RowMenu';
@@ -10,6 +10,31 @@ import { EditMetadataDialog } from './EditMetadataDialog';
 import { ShareDialog } from '../shares/ShareDialog';
 import { MoveDialog } from '../folders/MoveDialog';
 import type { Asset } from '../../lib/types';
+
+const DRIVE_ID = /^[A-Za-z0-9_-]{6,200}$/;
+const httpsOnly = (url: string | null | undefined) => (url && /^https:\/\//i.test(url) ? url : null);
+
+/**
+ * Where a file is in Google Drive: the file itself, and the folder it is in.
+ * The server works both out (see services/drive-links.js); these fall back to
+ * the ids for a record shaped before it did.
+ */
+export function driveLinks(asset: Asset): { file: string | null; folder: string | null } {
+  const id = asset.drive?.fileId;
+  const parent = asset.drive?.parentId;
+  return {
+    file: httpsOnly(asset.driveWebViewLink) ?? httpsOnly(asset.drive?.webViewLink)
+      ?? (id && DRIVE_ID.test(id) ? `https://drive.google.com/file/d/${id}/view` : null),
+    folder: httpsOnly(asset.driveFolderLink)
+      ?? (parent && DRIVE_ID.test(parent) ? `https://drive.google.com/drive/folders/${parent}` : null),
+  };
+}
+
+/** Opens a Drive address in a new tab, with no way back into this one. */
+export function openOutside(url: string | null) {
+  if (!url) return;
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
 
 export function useAssetActions(asset: Asset | null, opts: { onDeleted?: () => void } = {}) {
   const [renaming, setRenaming] = useState(false);
@@ -36,8 +61,30 @@ export function useAssetActions(asset: Asset | null, opts: { onDeleted?: () => v
   });
 
   const missing = asset?.availability.status === 'MISSING';
+  const links = asset ? driveLinks(asset) : { file: null, folder: null };
 
   const actions: RowAction[] = asset ? [
+    {
+      // First, so getting to the file in Drive is one click from any list.
+      label: 'Open in Drive',
+      icon: <ExternalLink size={16} />,
+      disabled: !links.file,
+      disabledReason: 'This file has no Google Drive address on record.',
+      onSelect: () => openOutside(links.file),
+    },
+    {
+      label: 'Show in Drive folder',
+      icon: <FolderOpen size={16} />,
+      disabled: !links.folder,
+      disabledReason: 'The Google Drive folder this file is in is not known yet.',
+      onSelect: () => openOutside(links.folder),
+    },
+    {
+      label: 'Edit file',
+      icon: <SlidersHorizontal size={16} />,
+      hidden: !can('asset:edit'),
+      onSelect: () => setEditing(true),
+    },
     {
       label: 'Share file',
       icon: <Share2 size={16} />,
@@ -57,12 +104,6 @@ export function useAssetActions(asset: Asset | null, opts: { onDeleted?: () => v
       icon: <Pencil size={16} />,
       hidden: !can('asset:rename'),
       onSelect: () => setRenaming(true),
-    },
-    {
-      label: 'Edit details',
-      icon: <SlidersHorizontal size={16} />,
-      hidden: !can('asset:edit'),
-      onSelect: () => setEditing(true),
     },
     {
       label: 'Delete',

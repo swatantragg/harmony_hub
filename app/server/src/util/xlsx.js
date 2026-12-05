@@ -106,8 +106,28 @@ const columnName = (index) => {
   }
   return name;
 };
+// Soft fills for header cells that belong together — the tag categories of the
+// tags spreadsheet, each in its own colour. Light enough that black text on any
+// of them reads as easily as on white, printed or on screen.
+export const PASTELS = [
+  'FFFBE0E3', // rose
+  'FFFDEBD3', // peach
+  'FFFFF4C2', // butter
+  'FFD9E8F6', // sky
+  'FFDDF1E4', // mint
+  'FFE8E0F5', // lavender
+  'FFD5EFEE', // aqua
+  'FFF3E3D3', // sand
+  'FFE4E9F0', // mist
+];
+/** Over a group of header cells, such as "Tags". */
+const GROUP_FILL = 'FFFAE8A6';
+
 // Cell styles, as indexes into cellXfs in styles.xml below.
-const STYLE = { plain: 0, header: 1, link: 2 };
+const STYLE = {
+  plain: 0, header: 1, link: 2, group: 3,
+  tone: (i) => 4 + (((i % PASTELS.length) + PASTELS.length) % PASTELS.length),
+};
 
 function cell(ref, value, { header = false, style = header ? STYLE.header : STYLE.plain } = {}) {
   const s = style ? ` s="${style}"` : '';
@@ -142,16 +162,43 @@ export const linkable = (value) => {
  * real hyperlink — the cell shows the address, and a click opens it. Returns
  * the sheet and the relationships the links need.
  */
-function sheetXml({ columns, rows, freezeHeader = true, filter = true }) {
+function sheetXml({
+  columns, rows, freezeHeader = true, filter = true, headerGroups = null, freezeColumns = 0,
+}) {
   const widths = columns
     .map((c, i) => `<col min="${i + 1}" max="${i + 1}" width="${c.width ?? 18}" customWidth="1"/>`)
     .join('');
-  const headerRow = `<row r="1">${columns.map((c, i) => cell(`${columnName(i)}1`, c.header, { header: true })).join('')}</row>`;
+  const headerStyle = (c) => (c.tone != null ? STYLE.tone(c.tone) : STYLE.header);
+
+  // One header row, or two when columns are grouped: the group's name across
+  // its columns on top, each column's own name under it. A column outside any
+  // group has its name in a cell that spans both rows.
+  const groups = (headerGroups ?? [])
+    .filter((g) => Number.isInteger(g.from) && Number.isInteger(g.to) && g.from <= g.to && g.from >= 0 && g.to < columns.length);
+  const headerRows = groups.length ? 2 : 1;
+  const merges = [];
+  let header;
+  if (headerRows === 1) {
+    header = `<row r="1">${columns.map((c, i) => cell(`${columnName(i)}1`, c.header, { style: headerStyle(c) })).join('')}</row>`;
+  } else {
+    const groupAt = (i) => groups.find((g) => i >= g.from && i <= g.to);
+    const top = columns.map((c, i) => {
+      const g = groupAt(i);
+      if (g) return cell(`${columnName(i)}1`, i === g.from ? g.header : '', { style: STYLE.group });
+      return cell(`${columnName(i)}1`, c.header, { style: headerStyle(c) });
+    }).join('');
+    const bottom = columns.map((c, i) => cell(`${columnName(i)}2`, groupAt(i) ? c.header : '', { style: headerStyle(c) })).join('');
+    header = `<row r="1" ht="20" customHeight="1">${top}</row><row r="2" ht="20" customHeight="1">${bottom}</row>`;
+    for (const g of groups) if (g.to > g.from) merges.push(`${columnName(g.from)}1:${columnName(g.to)}1`);
+    columns.forEach((_, i) => { if (!groupAt(i)) merges.push(`${columnName(i)}1:${columnName(i)}2`); });
+  }
+
   const links = [];
   const body = rows
     .map((row, r) => {
+      const n = r + headerRows + 1;
       const cells = columns.map((c, i) => {
-        const ref = `${columnName(i)}${r + 2}`;
+        const ref = `${columnName(i)}${n}`;
         const value = row[c.key];
         if (c.link && links.length < MAX_SHEET_LINKS && linkable(value)) {
           links.push({ ref, target: String(value) });
@@ -159,7 +206,7 @@ function sheetXml({ columns, rows, freezeHeader = true, filter = true }) {
         }
         return cell(ref, value);
       }).join('');
-      return `<row r="${r + 2}">${cells}</row>`;
+      return `<row r="${n}">${cells}</row>`;
     })
     .join('');
   const hyperlinks = links.length
@@ -172,19 +219,29 @@ ${links.map((l, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openx
 </Relationships>`
     : null;
   const lastColumn = columnName(Math.max(0, columns.length - 1));
-  const lastRow = rows.length + 1;
+  const lastRow = rows.length + headerRows;
+
+  // Frozen: the header rows, and the first columns when asked — the file name
+  // stays in view however far right somebody scrolls.
+  const ySplit = freezeHeader ? headerRows : 0;
+  const xSplit = Math.max(0, Math.min(columns.length - 1, Number(freezeColumns) || 0));
+  let view = '>';
+  if (ySplit || xSplit) {
+    const pane = ySplit && xSplit ? 'bottomRight' : ySplit ? 'bottomLeft' : 'topRight';
+    const topLeft = `${columnName(xSplit)}${ySplit + 1}`;
+    view = `><pane${xSplit ? ` xSplit="${xSplit}"` : ''}${ySplit ? ` ySplit="${ySplit}"` : ''} topLeftCell="${topLeft}" activePane="${pane}" state="frozen"/><selection pane="${pane}" activeCell="${topLeft}" sqref="${topLeft}"/>`;
+  }
+
   const xml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
 <sheetPr><outlinePr summaryBelow="1" summaryRight="1"/></sheetPr>
 <dimension ref="A1:${lastColumn}${Math.max(1, lastRow)}"/>
-<sheetViews><sheetView workbookViewId="0"${
-
-    freezeHeader ? '><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/>' : '>'
-  }</sheetView></sheetViews>
+<sheetViews><sheetView workbookViewId="0"${view}</sheetView></sheetViews>
 <sheetFormatPr defaultRowHeight="15"/>
 <cols>${widths}</cols>
-<sheetData>${headerRow}${body}</sheetData>
-${filter && rows.length ? `<autoFilter ref="A1:${lastColumn}${lastRow}"/>` : ''}
+<sheetData>${header}${body}</sheetData>
+${filter && rows.length ? `<autoFilter ref="A${headerRows}:${lastColumn}${lastRow}"/>` : ''}
+${merges.length ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` : ''}
 ${hyperlinks}
 </worksheet>`;
   return { xml, rels };
@@ -224,17 +281,24 @@ ${named.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openx
 <font><b/><sz val="11"/><color rgb="FF1F2430"/><name val="Calibri"/></font>
 <font><u/><sz val="11"/><color rgb="FF3F33C7"/><name val="Calibri"/></font>
 </fonts>
-<fills count="3">
+<fills count="${4 + PASTELS.length}">
 <fill><patternFill patternType="none"/></fill>
 <fill><patternFill patternType="gray125"/></fill>
 <fill><patternFill patternType="solid"><fgColor rgb="FFEDF0F5"/><bgColor indexed="64"/></patternFill></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="${GROUP_FILL}"/><bgColor indexed="64"/></patternFill></fill>
+${PASTELS.map((rgb) => `<fill><patternFill patternType="solid"><fgColor rgb="${rgb}"/><bgColor indexed="64"/></patternFill></fill>`).join('\n')}
 </fills>
-<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
+<borders count="2">
+<border><left/><right/><top/><bottom/><diagonal/></border>
+<border><left style="thin"><color rgb="FFD5DAE1"/></left><right style="thin"><color rgb="FFD5DAE1"/></right><top style="thin"><color rgb="FFD5DAE1"/></top><bottom style="thin"><color rgb="FFD5DAE1"/></bottom><diagonal/></border>
+</borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="3">
+<cellXfs count="${4 + PASTELS.length}">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
-<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>
+<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf>
 <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>
+<xf numFmtId="0" fontId="1" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+${PASTELS.map((_, i) => `<xf numFmtId="0" fontId="1" fillId="${4 + i}" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>`).join('\n')}
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>`,

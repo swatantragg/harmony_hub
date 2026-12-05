@@ -6,11 +6,14 @@ import { markReviewed } from '../services/review.js';
 import { alert, record, notify } from '../services/audit.js';
 import * as storage from '../services/storage.js';
 import { APP_ORIGIN, ROOTS, TRASH_DAYS, TTL, VERIFY_BATCH_MAX } from '../config.js';
-import { VERSION_LABELS, carriesLanguage } from '../catalogue.js';
+import {
+  CONTENT_STAGES, REMARKS_MAX, VERSION_LABELS, carriesLanguage, validShootDate,
+} from '../catalogue.js';
 import { allTypes, resolveFamily } from '../services/vocabulary.js';
 import { uuid } from '../util/crypto.js';
 import { LIMITS, fields, list, str } from '../util/validate.js';
 import { isLiveShare, neverExpires } from '../util/shares.js';
+import { fillDurations, isTimed, setDuration } from '../services/durations.js';
 
 export const assetsRouter = express.Router();
 assetsRouter.use(authenticate);
@@ -51,6 +54,35 @@ assetsRouter.post('/verify-batch', async (req, res) => {
   res.json({ checkedAt: new Date().toISOString(), summary, results });
 });
 
+// How long each of these plays, for the Duration column of a file list. Files
+// that have none yet are read from Drive — a few KB each — and keep it after.
+assetsRouter.post('/durations', async (req, res) => {
+  const idCheck = list(req.body?.assetIds, { max: LIMITS.ids, itemMax: 80, field: 'assetIds' });
+  if (idCheck.problem) return problem(res, 422, 'Unprocessable Entity', idCheck.problem);
+  const assets = (idCheck.value ?? []).map((id) => context(id)?.asset).filter(Boolean);
+  const { durations, probed } = await fillDurations(assets);
+  if (probed) persist();
+  res.json({ durations });
+});
+
+// The player knows how long a file is once it has loaded it. A file Drive gave
+// no duration for, and whose header could not be read, gets it from there.
+assetsRouter.post('/:id/duration', (req, res) => {
+  const ctx = context(req.params.id);
+  if (!ctx) return notFound(res);
+  const seconds = Number(req.body?.durationSec);
+  if (!Number.isFinite(seconds) || seconds < 0 || seconds > 48 * 3600) {
+    return problem(res, 422, 'Unprocessable Entity', 'durationSec must be a number of seconds.');
+  }
+  if (!isTimed(ctx.asset)) return problem(res, 422, 'Unprocessable Entity', 'Only audio and video have a duration.');
+  // Never overwrites one Drive or the header gave: those are read from the file itself.
+  if (ctx.asset.durationSec == null) {
+    setDuration(ctx.asset, seconds, 'PLAYER');
+    persist();
+  }
+  res.json({ assetId: ctx.asset.assetId, durationSec: ctx.asset.durationSec });
+});
+
 // "Looks right as it is" for files new from Drive or changed there — takes the badge off
 // without making anybody open and re-save each one. Editing a file's details
 // clears it too; see PATCH /:id.
@@ -81,7 +113,7 @@ assetsRouter.post('/review', requires('asset:edit'), (req, res) => {
 });
 
 assetsRouter.get('/catalogue', (_req, res) => {
-  res.json({ types: allTypes(), versions: VERSION_LABELS });
+  res.json({ types: allTypes(), versions: VERSION_LABELS, contentStages: CONTENT_STAGES });
 });
 
 assetsRouter.get('/:id', (req, res) => {
@@ -314,7 +346,9 @@ assetsRouter.post('/:id/preview', requires('asset:download'), async (req, res) =
   });
 });
 
-const EDITABLE = ['displayName', 'description', 'type', 'tags', 'version', 'language'];
+const EDITABLE = [
+  'displayName', 'description', 'type', 'tags', 'version', 'language', 'contentStage', 'shootDate', 'remarks',
+];
 
 assetsRouter.patch('/:id', requires('asset:edit'), async (req, res) => {
   const ctx = context(req.params.id);
@@ -328,8 +362,22 @@ assetsRouter.patch('/:id', requires('asset:edit'), async (req, res) => {
     tags: (v) => list(v, { max: LIMITS.tags, itemMax: LIMITS.tag, field: 'tags' }),
     language: (v) => str(v, { max: 60, field: 'language', allowEmpty: true }),
     songId: (v) => str(v, { max: 80, field: 'songId', allowEmpty: true }),
+    contentStage: (v) => str(v, { max: 60, field: 'contentStage', allowEmpty: true }),
+    shootDate: (v) => str(v, { max: 10, field: 'shootDate', allowEmpty: true }),
+    remarks: (v) => str(v, { max: REMARKS_MAX, field: 'remarks', allowEmpty: true }),
   });
   if (!check.ok) return problem(res, 422, 'Unprocessable Entity', check.problem);
+
+  // Blank takes a stage or a shoot date off; anything else has to be one.
+  if (check.value.contentStage && !CONTENT_STAGES.includes(check.value.contentStage)) {
+    return problem(res, 422, 'Unprocessable Entity', `contentStage must be one of: ${CONTENT_STAGES.join(', ')}.`);
+  }
+  if ('contentStage' in check.value) check.value.contentStage = check.value.contentStage || null;
+  if (check.value.shootDate && !validShootDate(check.value.shootDate)) {
+    return problem(res, 422, 'Unprocessable Entity', 'The shoot date must be a real day, written YYYY-MM-DD.');
+  }
+  if ('shootDate' in check.value) check.value.shootDate = check.value.shootDate || null;
+  if ('remarks' in check.value) check.value.remarks = check.value.remarks ?? '';
 
   if (check.value.type != null && !allTypes().some((t) => t.type === check.value.type)) {
     return problem(res, 422, 'Unprocessable Entity', 'That is not an asset type in this library.');
