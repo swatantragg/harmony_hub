@@ -7,7 +7,7 @@ import {
   api, googleSignInUrl, requestResumePasscode, type OtpChallenge,
 } from '../../lib/api';
 import { useSession } from '../../app/session';
-import { BUILD_TAG } from '../../lib/version';
+import { VersionButton } from '../../components/VersionDialog';
 import { PasscodeForm } from './PasscodeForm';
 import { ForgotPassword } from './ForgotPassword';
 import type { AuthProviders } from '../../lib/types';
@@ -234,8 +234,8 @@ export function Login() {
         </>
         )}
 
-        <p className="t-small" style={{ textAlign: 'center', marginTop: 10, fontFamily: 'var(--mono)', letterSpacing: '.1em', opacity: .62 }}>
-          {BUILD_TAG}
+        <p style={{ textAlign: 'center', marginTop: 10 }}>
+          <VersionButton className="build-tag login-version" />
         </p>
       </div>
     </div>
