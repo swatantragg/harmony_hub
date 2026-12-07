@@ -175,8 +175,10 @@ jobs:
           fetch-depth: 0
       # .gitleaks.toml keeps the default rules and names the individual test
       # fixtures that look like credentials but cannot authenticate anything.
+      # Pinned to the commit v2 points at today, for the reason the Trivy step
+      # below is: a third-party action's tag can be moved to other code.
       - name: gitleaks
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_CONFIG: ${{ github.workspace }}/.gitleaks.toml
@@ -215,8 +217,13 @@ jobs:
       # find here is the app's own dependencies. Without that, this job failed on
       # advisories against npm's vendored tree — code the image never executes —
       # and went red again with every new one published.
+      # Pinned to a commit, not a tag. In March 2026 this action's tags were
+      # force-pushed to a credential stealer; afterwards the old tags were
+      # deleted, and `@0.28.0` stopped resolving, which failed this job at
+      # "Set up job" in three seconds. A tag can be moved; a commit cannot.
+      # ed142fd… is v0.36.0 (runs Trivy v0.70.0).
       - name: Trivy
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         env:
           # The vulnerability database comes from a registry that rate-limits
           # anonymous pulls. With no mirror to fall back on, a busy hour fails

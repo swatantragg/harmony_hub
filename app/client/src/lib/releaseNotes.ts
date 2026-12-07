@@ -17,6 +17,15 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: 'SK-V6.2.6',
+    date: '2026-12-07',
+    headline: 'Security updates.',
+    highlights: [
+      'The server and the app run on patched versions of their libraries: Express and the code that reads requests, the MongoDB driver, React Router and the settings checker. Nothing changes in how anything looks or works.',
+      'The container image is rebuilt on the newest Alpine packages, with no known high or critical issue left in it.',
+    ],
+  },
+  {
     version: 'SK-V6.2.5',
     date: '2026-12-07',
     headline: 'Click the version number to see what changed.',

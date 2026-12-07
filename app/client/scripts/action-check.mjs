@@ -1461,16 +1461,16 @@ check('the version is in the sidebar', foot?.querySelector('.build-tag')?.textCo
 check('just above whoever is signed in',
   !!foot && foot.firstElementChild?.classList.contains('build-tag') && /Test Admin/.test(foot.lastElementChild?.textContent ?? ''));
 check('and no longer at the foot of the page', !document.querySelector('.main > footer'));
-check('the version is the next one', BUILD_TAG === 'SK-V6.2.5', BUILD_TAG);
+check('the version is the next one', BUILD_TAG === 'SK-V6.2.6', BUILD_TAG);
 const versionBtn = foot?.querySelector('button.build-tag');
 check('the version is a button', !!versionBtn && versionBtn.getAttribute('aria-haspopup') === 'dialog');
 await press(versionBtn, 'version');
 const versionDialog = document.querySelector('.modal[aria-label="What’s new"]');
 check('clicking it opens What’s new', !!versionDialog);
-check('naming this version and its day', /SK-V6\.2\.5/.test(versionDialog?.querySelector('.modal-head')?.textContent ?? ''), versionDialog?.querySelector('.modal-head')?.textContent);
+check('naming this version and its day', /SK-V6\.2\.6/.test(versionDialog?.querySelector('.modal-head')?.textContent ?? ''), versionDialog?.querySelector('.modal-head')?.textContent);
 check('with what this version changed', /In this version/.test(versionDialog?.textContent ?? '') && versionDialog.querySelectorAll('section:first-of-type .version-notes li').length > 0);
 const earlierVersions = [...(versionDialog?.querySelectorAll('details.version-earlier summary .version-tag') ?? [])].map((n) => n.textContent);
-check('and every version before it, folded', earlierVersions[0] === 'SK-V6.2.4' && earlierVersions.includes('SK-V6.0.0') && !earlierVersions.includes('SK-V6.2.5'), earlierVersions.slice(0, 4).join());
+check('and every version before it, folded', earlierVersions[0] === 'SK-V6.2.5' && earlierVersions.includes('SK-V6.0.0') && !earlierVersions.includes('SK-V6.2.6'), earlierVersions.slice(0, 4).join());
 await act(async () => { document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
 check('Escape closes it', !document.querySelector('.modal[aria-label="What’s new"]'));
 await press(foot?.querySelector('button.build-tag'), 'version');

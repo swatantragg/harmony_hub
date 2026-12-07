@@ -49,7 +49,7 @@ const Env = z.object({
 
   TRUST_PROXY: z.string().default('loopback'),
 
-  JWT_SECRET: blankIsUnset(z.string().min(16, 'JWT_SECRET must be at least 16 characters')),
+  JWT_SECRET: blankIsUnset(z.string({ error: 'JWT_SECRET is required' }).min(16, 'JWT_SECRET must be at least 16 characters')),
   ACCESS_TTL_SEC: int(15 * 60, 60),
   REFRESH_TTL_SEC: int(60 * 60 * 24 * 14, 300),
   SESSION_MAX_SEC: int(60 * 60 * 24 * 30, 3600),
@@ -57,7 +57,7 @@ const Env = z.object({
   BCRYPT_ROUNDS: int(12, 4),
   FILE_TOKEN_SECRET: blankIsUnset(z.string().min(16).optional()),
 
-  MONGODB_URI: blankIsUnset(z.string().min(1, 'MONGODB_URI is required')),
+  MONGODB_URI: blankIsUnset(z.string({ error: 'MONGODB_URI is required' }).min(1, 'MONGODB_URI is required')),
   MONGODB_DB: z.string().default('gcloud'),
 
   GOOGLE_AUTH_MODE: z.enum(['oauth', 'service_account']).default('oauth'),
