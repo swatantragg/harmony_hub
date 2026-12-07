@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Film, Pause, Play, FileSpreadsheet, Presentation, FileArchive,
-  File as FileIcon, Download, Loader2, TriangleAlert,
+  File as FileIcon, Download, Loader2, TriangleAlert, Maximize2,
 } from 'lucide-react';
 import { duration, bytes } from '../../lib/format';
 import { previewKind, isOoxml, extensionOf, KIND_LABEL } from '../../lib/previewKind';
@@ -19,14 +19,18 @@ export interface PreviewFile {
 }
 
 export function FilePreview({
-  file, url, height = 320, onDownload, onDuration,
+  file, url, thumbUrl = null, height = 320, onDownload, onDuration, onMedia,
 }: {
   file: PreviewFile;
   url: string | null;
+  /** A preview-sized picture of an image or a video, shown first while the original loads. */
+  thumbUrl?: string | null;
   height?: number;
   onDownload?: () => void;
   /** Told how long an audio or video file plays, once the browser has read it. */
   onDuration?: (seconds: number) => void;
+  /** Handed the audio or video element, so something else can play it from a point. */
+  onMedia?: (el: HTMLMediaElement | null) => void;
 }) {
   const kind = previewKind(file.mimeType, file.displayName);
 
@@ -40,15 +44,11 @@ export function FilePreview({
 
   switch (kind) {
     case 'image':
-      return (
-        <div className="preview-stage" style={{ maxHeight: height + 60 }}>
-          <img src={url} alt={file.displayName} style={{ maxHeight: height + 40 }} />
-        </div>
-      );
+      return <ImagePreview url={url} thumbUrl={thumbUrl} file={file} height={height} />;
     case 'audio':
-      return <AudioPreview url={url} file={file} onDuration={onDuration} />;
+      return <AudioPreview url={url} file={file} onDuration={onDuration} onMedia={onMedia} />;
     case 'video':
-      return <VideoPreview url={url} file={file} onDuration={onDuration} />;
+      return <VideoPreview url={url} posterUrl={thumbUrl} file={file} onDuration={onDuration} onMedia={onMedia} />;
     case 'pdf':
       return <PdfPreview url={url} file={file} height={height} onDownload={onDownload} />;
     case 'text':
@@ -66,6 +66,37 @@ export function FilePreview({
   }
 }
 
+
+/**
+ * A picture: Google Drive's preview-sized copy first — a few hundred KB, on
+ * screen at once — and the original only if there is none, or when somebody
+ * asks for it full size. A 12 MB photo used to be fetched whole to fill a box
+ * 400 pixels high.
+ */
+function ImagePreview({
+  url, thumbUrl, file, height,
+}: { url: string; thumbUrl: string | null; file: PreviewFile; height: number }) {
+  const [src, setSrc] = useState(thumbUrl || url);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => { setSrc(thumbUrl || url); setLoaded(false); }, [thumbUrl, url]);
+  return (
+    <div className="preview-stage image-stage" style={{ maxHeight: height + 60 }}>
+      {!loaded && <div className="preview-loading row-tight t-small"><Loader2 size={14} /> Loading the picture…</div>}
+      <img
+        src={src}
+        alt={file.displayName}
+        decoding="async"
+        style={{ maxHeight: height + 40, opacity: loaded ? 1 : 0 }}
+        onLoad={() => setLoaded(true)}
+        // No thumbnail after all: the original, which always exists.
+        onError={() => { if (src !== url) setSrc(url); }}
+      />
+      <a className="btn btn-secondary btn-sm preview-full" href={url} target="_blank" rel="noopener noreferrer" title="Opens the original, full size, in a new tab">
+        <Maximize2 size={13} /> Full size
+      </a>
+    </div>
+  );
+}
 
 function Stage({ children, style }: { children: React.ReactNode; style?: React.CSSProperties }) {
   return <div className="preview-stage col" style={{ gap: 10, padding: 24, textAlign: 'center', ...style }}>{children}</div>;
@@ -332,8 +363,17 @@ function SlidesPreview({
 /** A media element's duration, when it is a real number of seconds. */
 const mediaSeconds = (el: HTMLMediaElement) => (Number.isFinite(el.duration) && el.duration > 0 ? el.duration : null);
 
-function VideoPreview({ url, file, onDuration }: { url: string; file: PreviewFile; onDuration?: (s: number) => void }) {
+function VideoPreview({
+  url, posterUrl, file, onDuration, onMedia,
+}: {
+  url: string;
+  posterUrl?: string | null;
+  file: PreviewFile;
+  onDuration?: (s: number) => void;
+  onMedia?: (el: HTMLMediaElement | null) => void;
+}) {
   const [broken, setBroken] = useState(false);
+  useEffect(() => { if (broken) onMedia?.(null); }, [broken, onMedia]);
 
   if (broken) {
     return (
@@ -355,8 +395,12 @@ function VideoPreview({ url, file, onDuration }: { url: string; file: PreviewFil
   return (
     <div className="preview-stage" style={{ padding: 0, alignItems: 'stretch' }}>
       <video
+        ref={onMedia}
         src={url}
+        // Drive's still of the video, on screen while the first frames load.
+        poster={posterUrl ?? undefined}
         controls
+        playsInline
         preload="metadata"
         onLoadedMetadata={(e) => { const s = mediaSeconds(e.currentTarget); if (s) onDuration?.(s); }}
         onError={() => setBroken(true)}
@@ -367,8 +411,17 @@ function VideoPreview({ url, file, onDuration }: { url: string; file: PreviewFil
 }
 
 
-function AudioPreview({ url, file, onDuration }: { url: string; file: PreviewFile; onDuration?: (s: number) => void }) {
-  const ref = useRef<HTMLAudioElement>(null);
+function AudioPreview({
+  url, file, onDuration, onMedia,
+}: {
+  url: string;
+  file: PreviewFile;
+  onDuration?: (s: number) => void;
+  onMedia?: (el: HTMLMediaElement | null) => void;
+}) {
+  const ref = useRef<HTMLAudioElement | null>(null);
+  // Stable, or every render would hand the element over again.
+  const attach = useCallback((el: HTMLAudioElement | null) => { ref.current = el; onMedia?.(el); }, [onMedia]);
   const [playing, setPlaying] = useState(false);
   const [pos, setPos] = useState(0);
   const [len, setLen] = useState(file.durationSec ?? 0);
@@ -393,8 +446,11 @@ function AudioPreview({ url, file, onDuration }: { url: string; file: PreviewFil
   return (
     <div className="preview-stage col" style={{ gap: 12, padding: 18, alignItems: 'stretch' }}>
       <audio
-        ref={ref}
+        ref={attach}
         src={url}
+        // Played or paused from outside — a chapter, the keyboard — the button follows.
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
         onLoadedMetadata={(e) => {
           const s = mediaSeconds(e.currentTarget);
           setLen(s || file.durationSec || 0);
@@ -410,8 +466,8 @@ function AudioPreview({ url, file, onDuration }: { url: string; file: PreviewFil
           style={{ width: 40, height: 40, borderRadius: 12 }}
           onClick={() => {
             if (!ref.current) return;
-            if (playing) { ref.current.pause(); setPlaying(false); }
-            else { void ref.current.play(); setPlaying(true); }
+            if (playing) ref.current.pause();
+            else void ref.current.play().catch(() => setPlaying(false));
           }}
           aria-label={playing ? 'Pause' : 'Play'}
         >

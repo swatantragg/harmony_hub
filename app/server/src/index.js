@@ -38,6 +38,7 @@ import { authRouter, meRouter } from './routes/auth.js';
 import { assetsRouter } from './routes/assets.js';
 import { searchRouter } from './routes/search.js';
 import { artistsRouter, songsRouter, tagsRouter, typesRouter } from './routes/catalogue.js';
+import { directoryRouter } from './routes/directory.js';
 import { foldersRouter } from './routes/folders.js';
 import { reviewRouter } from './routes/review.js';
 import { sharesRouter, publicShareRouter } from './routes/shares.js';
@@ -45,6 +46,7 @@ import { adminRouter, notificationsRouter } from './routes/admin.js';
 import { dashboardRouter } from './routes/dashboard.js';
 import { dedupeRouter } from './routes/dedupe.js';
 import { filesRouter } from './routes/files.js';
+import { clearLeftovers as clearClipLeftovers } from './services/clips.js';
 
 const app = express();
 
@@ -289,7 +291,9 @@ app.use('/api/me', meRouter);
 app.use('/api/dashboard', dashboardRouter);
 app.use('/api/artists', artistsRouter);
 app.use('/api/songs', songsRouter);
+app.use('/api/directory', directoryRouter);
 app.use('/api/assets/:id/download', limiter(env.RATE_LIMIT_HEAVY_MAX));
+app.use('/api/assets/:id/chapters/:chapterId/clip', limiter(env.RATE_LIMIT_HEAVY_MAX));
 app.use('/api/assets/:id/purge', limiter(env.RATE_LIMIT_HEAVY_MAX));
 app.use('/api/assets/:id/restore', limiter(env.RATE_LIMIT_HEAVY_MAX));
 app.use('/api/tags/export.xlsx', limiter(env.RATE_LIMIT_HEAVY_MAX));
@@ -427,6 +431,8 @@ async function main() {
   const meta = await readMeta();
   const assetCount = db.songs.reduce((n, s) => n + s.assets.length, 0) + db.unfiled.length;
 
+  // Chapters cut before a restart: no job points at them any more.
+  void clearClipLeftovers().catch(() => {});
   const server = app.listen(PORT, () => {
     console.log('');
     console.log('  ▁▃▅▂▄  G C L O U D   ·   API');

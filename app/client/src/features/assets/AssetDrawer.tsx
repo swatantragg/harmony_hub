@@ -2,17 +2,20 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import {
-  Download, Pencil, RefreshCw, Share2, Trash2, X, ShieldCheck, Archive,
-  History, Info, ScrollText, Loader2, ExternalLink, Undo2, Folder as FolderIcon, FolderInput, Inbox,
+  Pencil, RefreshCw, X, ShieldCheck, Menu, Undo2,
+  History, Info, ScrollText, Loader2, ExternalLink, Folder as FolderIcon, Inbox, Link2,
 } from 'lucide-react';
 import {
-  AvailabilityBadge, ConfirmDialog, CopyButton, Drawer, ReviewBadge, Skeleton, TagChip, useToast,
+  AvailabilityBadge, CopyButton, Drawer, ReviewBadge, Skeleton, TagChip, useToast,
 } from '../../components/ui';
+import { RowMenu } from '../../components/RowMenu';
 import { api } from '../../lib/api';
 import { bytes, date, day, duration, relative } from '../../lib/format';
 import { StageChip } from './AssetCard';
-import { driveLinks } from './assetActions';
-import { useDurationStore } from '../../lib/durations';
+import { useAssetActions } from './assetActions';
+import { LINK_INFO, siteOf } from './links';
+import { Chapters } from './Chapters';
+import { isTimed, useDurationStore } from '../../lib/durations';
 import { ACTION_COPY, STATUS_COPY } from '../../lib/assetTypes';
 import { describeChange, ownDescription } from '../../lib/review';
 import type { Asset } from '../../lib/types';
@@ -24,23 +27,15 @@ const CHECK_METHOD: Record<string, string> = {
   DRIVE_SYNC: 'Drive sync',
   LIST_RECONCILE: 'nightly reconciliation',
 };
-import { RenameDialog } from './RenameDialog';
-import { AssetPreview } from './AssetPreview';
-import { ShareDialog } from '../shares/ShareDialog';
-import { MoveDialog } from '../folders/MoveDialog';
-import { EditMetadataDialog } from './EditMetadataDialog';
+import { AssetPreview, usePreviewLink } from './AssetPreview';
 import { InfoTip } from '../../components/InfoTip';
 
 type Tab = 'overview' | 'storage' | 'versions' | 'activity';
 
 export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>('overview');
-  const [renaming, setRenaming] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [sharing, setSharing] = useState(false);
-  const [moving, setMoving] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [purging, setPurging] = useState(false);
+  // The player in the preview, once it is on the page: time stamps play through it.
+  const [media, setMedia] = useState<HTMLMediaElement | null>(null);
   const qc = useQueryClient();
   const toast = useToast();
   const can = useSession((s) => s.can);
@@ -52,6 +47,10 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
     queryFn: () => api<Asset>(`/assets/${assetId}`),
     refetchInterval: (q) => ((q.state.data as Asset | undefined)?.availability.status === 'RESTORING' ? 3000 : false),
   });
+  // The preview link is asked for now, beside the details, not after them:
+  // one round trip saved on every file opened.
+  usePreviewLink(assetId);
+  const { actions, dialogs, edit, restore, restoring } = useAssetActions(asset ?? null, { full: true, onDeleted: onClose, onNavigate: onClose });
 
   const verify = useMutation({
     mutationFn: () => api<{ status: string; detail: string | null }>(`/assets/${assetId}/verify`, { method: 'POST' }),
@@ -66,38 +65,6 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
     },
   });
 
-  const download = useMutation({
-    mutationFn: () => api<{ url: string; downloadAs: string }>(`/assets/${assetId}/download`, { method: 'POST' }),
-    onSuccess: (r) => {
-      const a = document.createElement('a');
-      a.href = r.url;
-      a.download = r.downloadAs;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      toast({ kind: 'ok', title: 'Download started', body: `Signed for 5 minutes, straight from storage as ${r.downloadAs}.` });
-    },
-    onError: (e: Error) => toast({ kind: 'danger', title: 'Download blocked', body: e.message }),
-  });
-
-  const restore = useMutation({
-    mutationFn: () => api(`/assets/${assetId}/restore`, { method: 'POST' }),
-    onSuccess: () => {
-      qc.invalidateQueries();
-      toast({ kind: 'ok', title: 'Restored', body: 'Out of the Google Drive bin and downloadable again.' });
-    },
-    onError: (e: Error) => toast({ kind: 'danger', title: 'Could not restore', body: e.message }),
-  });
-
-  const softDelete = useMutation({
-    mutationFn: () => api(`/assets/${assetId}`, { method: 'DELETE' }),
-    onSuccess: () => {
-      qc.invalidateQueries();
-      toast({ kind: 'ok', title: 'Moved to the bin', body: 'Hidden here and trashed in Google Drive. Recoverable from either side for 30 days.' });
-      onClose();
-    },
-  });
-
   const review = useMutation({
     mutationFn: () => api('/assets/review', { method: 'POST', body: { assetIds: [assetId] } }),
     onSuccess: () => {
@@ -105,16 +72,6 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
       toast({ kind: 'ok', title: 'Marked as reviewed', body: 'The New badge is gone. Nothing else about the file changed.' });
     },
     onError: (e: Error) => toast({ kind: 'danger', title: 'Could not mark it reviewed', body: e.message }),
-  });
-
-  const purge = useMutation({
-    mutationFn: () => api(`/assets/${assetId}/purge`, { method: 'DELETE', body: { confirm: asset?.displayName } }),
-    onSuccess: () => {
-      qc.invalidateQueries();
-      toast({ kind: 'warn', title: 'Purged permanently', body: 'Every stored version was destroyed. This cannot be undone.' });
-      onClose();
-    },
-    onError: (e: Error) => toast({ kind: 'danger', title: 'Purge failed', body: e.message }),
   });
 
   if (isLoading || !asset) {
@@ -129,8 +86,7 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
 
   const status = asset.availability.status;
   const copy = STATUS_COPY[status];
-  const drive = driveLinks(asset);
-  const canDownload = can('asset:download') && ['AVAILABLE', 'MISMATCH', 'UNVERIFIED'].includes(status);
+  const links = asset.links ?? [];
 
   return (
     <>
@@ -164,7 +120,21 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
                 )}
               </div>
             </div>
-            <button className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><X size={17} /></button>
+            {/* Everything that can be done to the file, in one menu — it used to
+                be a row of buttons along the bottom, three of them ways into
+                Google Drive. The close button is red and apart from it, so the
+                window is not shut by mistake. */}
+            <div className="drawer-head-actions">
+              <RowMenu
+                actions={actions}
+                label={`Actions for ${asset.displayName}`}
+                triggerClassName="btn btn-secondary drawer-menu-trigger"
+                trigger={<><Menu size={17} /><span className="drawer-menu-label">Actions</span></>}
+              />
+              <button className="btn btn-icon drawer-close" onClick={onClose} aria-label="Close" title="Close">
+                <X size={18} />
+              </button>
+            </div>
           </div>
 
           <div className="tabs" style={{ marginTop: 14, borderBottom: 'none' }}>
@@ -186,9 +156,16 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
             <div className="panel-body" style={{ padding: 15 }}>
               <div className="spread" style={{ marginBottom: 7 }}>
                 <AvailabilityBadge status={status} size="lg" />
-                <button className="btn btn-secondary btn-sm" disabled={verify.isPending} onClick={() => verify.mutate()}>
-                  {verify.isPending ? <Loader2 size={13} /> : <RefreshCw size={13} />} Verify now
-                </button>
+                <div className="row-tight">
+                  {status === 'TRASHED' && can('asset:restore') && (
+                    <button className="btn btn-spark btn-sm" disabled={restoring} onClick={restore}>
+                      {restoring ? <Loader2 size={13} /> : <Undo2 size={13} />} Restore from the Drive bin
+                    </button>
+                  )}
+                  <button className="btn btn-secondary btn-sm" disabled={verify.isPending} onClick={() => verify.mutate()}>
+                    {verify.isPending ? <Loader2 size={13} /> : <RefreshCw size={13} />} Verify now
+                  </button>
+                </div>
               </div>
               <div className="t-small" style={{ color: 'var(--st-ink)', fontWeight: 500 }}>
                 {asset.availability.detail || copy.meaning}
@@ -230,7 +207,7 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
                     )}
                     {can('asset:edit') && (
                       <div className="row-tight" style={{ marginTop: 10, flexWrap: 'wrap' }}>
-                        <button className="btn btn-primary btn-sm" onClick={() => setEditing(true)}>
+                        <button className="btn btn-primary btn-sm" onClick={edit}>
                           <Pencil size={13} /> {asset.reviewReason === 'CHANGED' ? 'Check tags' : 'Review and tag'}
                         </button>
                         <button className="btn btn-secondary btn-sm" disabled={review.isPending} onClick={() => review.mutate()}>
@@ -242,7 +219,9 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
                 </div>
               )}
 
-              <AssetPreview asset={asset} />
+              <AssetPreview asset={asset} onMedia={setMedia} />
+
+              {isTimed(asset) && <Chapters asset={asset} media={media} />}
 
               {ownDescription(asset.description) && <p className="t-body" style={{ margin: 0 }}>{asset.description}</p>}
 
@@ -250,6 +229,23 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
                 <div>
                   <div className="eyebrow" style={{ marginBottom: 7 }}>Remarks</div>
                   <p className="t-body remarks-text">{asset.remarks}</p>
+                </div>
+              )}
+
+              {links.length > 0 && (
+                <div>
+                  <div className="row-tight" style={{ marginBottom: 7 }}>
+                    <span className="eyebrow">Links</span>
+                    <InfoTip label="About links" className="sm" size={12}>{LINK_INFO}</InfoTip>
+                  </div>
+                  <div className="wrap-gap">
+                    {links.filter((l) => /^https?:\/\//i.test(l.url)).map((l) => (
+                      <a key={l.url} className="link-chip" href={l.url} target="_blank" rel="noopener noreferrer" title={l.url}>
+                        <Link2 size={13} /> {l.label || siteOf(l.url)}
+                        {l.label && <span className="muted"> · {siteOf(l.url)}</span>}
+                      </a>
+                    ))}
+                  </div>
                 </div>
               )}
 
@@ -446,128 +442,9 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
           )}
         </div>
 
-        <div className="drawer-foot">
-          <div className="wrap-gap">
-            {status === 'TRASHED' && can('asset:restore') ? (
-              <button className="btn btn-spark" disabled={restore.isPending} onClick={() => restore.mutate()}>
-                <Undo2 size={15} /> Restore from the Drive bin
-              </button>
-            ) : (
-              <button className="btn btn-primary" disabled={!canDownload || download.isPending} onClick={() => download.mutate()}>
-                <Download size={15} /> Download
-              </button>
-            )}
-
-            {drive.file && (
-              <a className="btn btn-secondary" href={drive.file} target="_blank" rel="noreferrer" title="Opens this file in Google Drive">
-                <ExternalLink size={14} /> Open in Drive
-              </a>
-            )}
-            {drive.folder && (
-              <a className="btn btn-ghost" href={drive.folder} target="_blank" rel="noreferrer" title="Opens the Google Drive folder this file is in">
-                <ExternalLink size={14} /> Drive folder
-              </a>
-            )}
-            {can('asset:rename') && (
-              <button className="btn btn-secondary" onClick={() => setRenaming(true)}>
-                <Pencil size={14} /> Rename
-              </button>
-            )}
-            {can('asset:edit') && (
-              <button className="btn btn-secondary" onClick={() => setEditing(true)}>Edit details</button>
-            )}
-            {can('share:create') && (
-              <button className="btn btn-secondary" onClick={() => setSharing(true)} disabled={status === 'MISSING'}>
-                <Share2 size={14} /> Share
-              </button>
-            )}
-            {can('asset:edit') && (
-              <button className="btn btn-secondary" onClick={() => setMoving(true)}>
-                <FolderInput size={14} /> Move
-              </button>
-            )}
-            {asset.songId ? (
-              <Link className="btn btn-ghost" to={`/songs/${asset.songId}`} onClick={onClose}>
-                <ExternalLink size={14} /> Open song
-              </Link>
-            ) : asset.folderId ? (
-              <Link className="btn btn-ghost" to={`/folders/${asset.folderId}`} onClick={onClose}>
-                <FolderIcon size={14} /> Open folder
-              </Link>
-            ) : null}
-            {can('asset:delete') && (
-              <button className="btn btn-ghost" style={{ color: 'var(--danger)' }} onClick={() => setDeleting(true)}>
-                <Trash2 size={14} /> Delete
-              </button>
-            )}
-            {can('asset:purge') && (
-              <button className="btn btn-danger btn-sm" onClick={() => setPurging(true)}>Purge permanently</button>
-            )}
-          </div>
-        </div>
       </Drawer>
 
-      {renaming && <RenameDialog asset={asset} onClose={() => setRenaming(false)} />}
-      {editing && <EditMetadataDialog asset={asset} onClose={() => setEditing(false)} />}
-      {sharing && <ShareDialog asset={asset} onClose={() => setSharing(false)} />}
-      {moving && (
-        <MoveDialog
-          target={{
-            kind: 'asset',
-            id: asset.assetId,
-            name: asset.displayName,
-            currentParentId: asset.folderId ?? null,
-          }}
-          onClose={() => setMoving(false)}
-        />
-      )}
-      {deleting && (
-        <ConfirmDialog
-          title="Move to the recycle bin?"
-          body={
-            <>
-              <b>{asset.displayName}</b> disappears from search, from the song page and from its folder.
-              <ul style={{ margin: '10px 0 0', paddingLeft: 18, lineHeight: 1.7 }}>
-                <li>The object in storage is <b>not</b> touched — same key, same bytes, same cost.</li>
-                <li>The catalogue record keeps everything; only a <span className="t-mono">deletedAt</span> date is set.</li>
-                <li>Anyone with delete rights can put it back for the next 30 days.</li>
-                <li>Existing share links stop resolving while it sits in the bin.</li>
-              </ul>
-            </>
-          }
-          confirmLabel="Move to recycle bin"
-          onConfirm={() => softDelete.mutate()}
-          onClose={() => setDeleting(false)}
-        />
-      )}
-      {purging && (
-        <ConfirmDialog
-          title="Destroy this file permanently?"
-          danger
-          requireTyped={asset.displayName}
-          requirePassword
-          body={
-            <>
-              This is the other delete, and it is the irreversible one.
-              <ul style={{ margin: '10px 0 0', paddingLeft: 18, lineHeight: 1.7 }}>
-                <li>
-                  The Google Drive file <span className="t-mono">{asset.drive.fileId}</span> is deleted
-                  outright — it does not go to the bin, and every revision goes with it.
-                </li>
-                <li>The catalogue record is removed outright, not flagged.</li>
-                <li>Every share link to this file is deleted with it.</li>
-                <li>
-                  Nothing here or in Google Drive brings it back. If you only meant to tidy up, use
-                  Delete instead — that one goes to the bin and is recoverable for 30 days.
-                </li>
-              </ul>
-            </>
-          }
-          confirmLabel="Purge permanently"
-          onConfirm={() => purge.mutate()}
-          onClose={() => setPurging(false)}
-        />
-      )}
+      {dialogs}
     </>
   );
 }

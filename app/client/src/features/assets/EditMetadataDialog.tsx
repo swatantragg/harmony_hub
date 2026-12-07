@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAssetTypes } from '../../lib/vocabulary';
-import { AlertTriangle, Info } from 'lucide-react';
+import { AlertTriangle, Info, Link2, Plus, X } from 'lucide-react';
 import { Modal, useDebounced, useToast } from '../../components/ui';
 import { Select } from '../../components/Select';
 import { DateField } from '../../components/DateField';
@@ -12,6 +12,7 @@ import { LanguagePicker } from '../../components/LanguagePicker';
 import { CONTENT_STAGES, REMARKS_MAX, carriesLanguage, familyOf } from '../../lib/assetTypes';
 import { api } from '../../lib/api';
 import type { Asset } from '../../lib/types';
+import { LINK_INFO, linkProblem, LINKS_MAX } from './links';
 import { InfoTip } from '../../components/InfoTip';
 
 export { REMARKS_MAX };
@@ -38,7 +39,16 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
   const [language, setLanguage] = useState(asset.languageSource === 'file' ? asset.language ?? '' : '');
   const [folderId, setFolderId] = useState(asset.folderId ?? '');
   const [songId, setSongId] = useState(asset.songId ?? '');
+  const [links, setLinks] = useState<{ url: string; label: string }[]>(
+    () => (asset.links ?? []).map((l) => ({ url: l.url, label: l.label ?? '' })),
+  );
   const qc = useQueryClient();
+  const linkProblems = links.map((l) => linkProblem(l.url));
+  const linksBlocked = linkProblems.some(Boolean);
+  const setLink = (i: number, patch: Partial<{ url: string; label: string }>) =>
+    setLinks((prev) => prev.map((l, at) => (at === i ? { ...l, ...patch } : l)));
+  const addLink = () => setLinks((prev) => (prev.length >= LINKS_MAX ? prev : [...prev, { url: '', label: '' }]));
+  const removeLink = (i: number) => setLinks((prev) => prev.filter((_, at) => at !== i));
   const toast = useToast();
 
   const { data: typeData } = useAssetTypes();
@@ -88,6 +98,9 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
           contentStage: contentStage || null,
           shootDate: shootDate || null,
           remarks: remarks.trim(),
+          links: links
+            .filter((l) => l.url.trim())
+            .map((l) => ({ url: l.url.trim(), label: l.label.trim() })),
           description,
           tags,
           language: speaks ? language : '',
@@ -118,12 +131,12 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
     <Modal
       title="Edit file details"
       subtitle={asset.displayName}
-      info={<p>Name, type, content stage, shoot date, remarks, song, folder, tags and description. The file itself is not touched; a new name renames it in Google Drive too.</p>}
+      info={<p>Name, type, content stage, shoot date, remarks, links, song, folder, tags and description. The file itself is not touched; a new name renames it in Google Drive too.</p>}
       onClose={onClose}
       footer={
         <>
           <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" disabled={save.isPending || nameBlocked} onClick={() => save.mutate()}>Save changes</button>
+          <button className="btn btn-primary" disabled={save.isPending || nameBlocked || linksBlocked} onClick={() => save.mutate()}>Save changes</button>
         </>
       }
     >
@@ -211,6 +224,63 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
           {remarks.length > REMARKS_MAX * 0.9 && (
             <div className="hint" style={{ marginTop: 4 }}>{REMARKS_MAX - remarks.length} characters left</div>
           )}
+        </div>
+
+        <div className="field">
+          <div className="label-row">
+            <span className="label" id="edit-links-label">Links</span>
+            <span className="hint">Optional</span>
+            <InfoTip label="About links" className="sm" size={12}>{LINK_INFO}</InfoTip>
+          </div>
+          <div className="stack-2" role="group" aria-labelledby="edit-links-label">
+            {links.map((link, i) => (
+              <div key={i} className="link-row">
+                <Link2 size={15} className="link-row-icon" aria-hidden />
+                <div className="link-row-fields">
+                  <input
+                    className={`input ${linkProblems[i] ? 'invalid' : ''}`}
+                    value={link.url}
+                    onChange={(e) => setLink(i, { url: e.target.value })}
+                    placeholder="https://www.instagram.com/p/…"
+                    aria-label={`Link ${i + 1} address`}
+                    aria-invalid={Boolean(linkProblems[i])}
+                    inputMode="url"
+                    spellCheck={false}
+                    autoFocus={i === links.length - 1 && !link.url}
+                  />
+                  <input
+                    className="input link-row-label"
+                    value={link.label}
+                    maxLength={80}
+                    onChange={(e) => setLink(i, { label: e.target.value })}
+                    placeholder="Label (optional) — e.g. Instagram reel"
+                    aria-label={`Link ${i + 1} label`}
+                  />
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-icon"
+                  onClick={() => removeLink(i)}
+                  aria-label={`Remove link ${i + 1}`}
+                  title="Remove this link"
+                >
+                  <X size={15} />
+                </button>
+                {linkProblems[i] && (
+                  <div className="hint link-row-problem" role="alert">
+                    <AlertTriangle size={13} /> {linkProblems[i]}
+                  </div>
+                )}
+              </div>
+            ))}
+            {links.length < LINKS_MAX && (
+              <div>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={addLink}>
+                  <Plus size={14} /> {links.length ? 'Add another link' : 'Add a link'}
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="field">

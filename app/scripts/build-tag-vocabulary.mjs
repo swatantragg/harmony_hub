@@ -11,6 +11,13 @@
 // XML, so the reader is thirty lines rather than a package. Same approach as
 // client/src/lib/ooxml.ts, which reads these files in the browser.
 //
+// Since SK-V6.2.3 there is a fourth source: the sheet the label lays its tag
+// sections out on (SECTION_SHEET below). Each column is a section and each cell
+// below its heading a tag in it. Columns that name a section the app already
+// has (Song, Artist, Event, Mood) add their names to it; every other column is
+// a section of its own, built in for everybody. A column added to that sheet
+// later becomes a section on the next build, with no code change.
+//
 //   node scripts/build-tag-vocabulary.mjs            # write it
 //   node scripts/build-tag-vocabulary.mjs --check    # fail if it would change
 
@@ -43,6 +50,19 @@ const SOURCES = [
     column: 'Event Name',
   },
 ];
+
+// The sheet of tag sections: one column per section, its tags below the heading.
+const SECTION_SHEET = { file: 'Gcloud Export format.xlsx', sheet: 'Vivek' };
+
+// Columns of SECTION_SHEET that feed a list the app already has, rather than
+// becoming a section of their own. Matched on the cleaned, lower-cased heading.
+// "Mood" feeds the built-in "Mood / theme" section (see server/src/catalogue.js).
+const COLUMN_INTO = {
+  song: 'SONG_TAGS',
+  artist: 'ARTIST_TAGS',
+  event: 'EVENT_TAGS',
+  mood: 'MOOD_TAGS',
+};
 
 // ── A minimal .xlsx reader ──────────────────────────────────────────────────
 
@@ -108,7 +128,7 @@ const columnIndex = (ref) => {
   return n - 1;
 };
 
-async function readSheet(file, wanted) {
+async function readSheet(file, wanted, { strict = false } = {}) {
   const files = await unzip((await readFile(file)).buffer);
 
   const sharedXml = files.get('xl/sharedStrings.xml');
@@ -123,15 +143,31 @@ async function readSheet(file, wanted) {
     .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/.test(k))
     .sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0]));
 
+  // The sheet's own part, through the workbook's relationships: sheet N in
+  // the workbook is not necessarily sheetN.xml.
+  const rels = dec.decode(files.get('xl/_rels/workbook.xml.rels') ?? new Uint8Array());
+  const target = new Map([...rels.matchAll(/<Relationship\b[^>]*>/g)].map(([tag]) => [
+    tag.match(/\bId="([^"]+)"/)?.[1], tag.match(/\bTarget="([^"]+)"/)?.[1],
+  ]));
+  const sheetTags = [...workbook.matchAll(/<sheet\b[^>]*>/g)].map(([tag]) => tag);
   const at = names.indexOf(wanted);
-  const sheetPath = at >= 0 ? paths[at] : paths[0];
+  if (strict && at < 0) throw new Error(`no sheet "${wanted}" in ${path.basename(file)} (it has: ${names.join(', ')})`);
+  const relId = at >= 0 ? sheetTags[at].match(/\br:id="([^"]+)"/)?.[1] : null;
+  const relTarget = relId ? target.get(relId) : null;
+  const viaRels = relTarget ? `xl/${relTarget.replace(/^\/?(xl\/)?/, '')}` : null;
+  const sheetPath = viaRels && files.has(viaRels) ? viaRels : at >= 0 ? paths[at] : paths[0];
   if (!sheetPath) throw new Error(`no worksheet "${wanted}" in ${path.basename(file)}`);
 
   const xml = dec.decode(files.get(sheetPath));
   const rows = [];
-  for (const [, rowXml] of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+  // Lazy attributes, so an empty cell written <c r="B6" s="2"/> ends at its
+  // own "/>". Greedy, the "/" was taken as an attribute and the cell ran on to
+  // the next </c>, taking the next cell's value without its type: a shared
+  // string's index ("89") in place of its text, and every column after it
+  // shifted by one. The same for an empty <row/>.
+  for (const [, , rowXml = ''] of xml.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
     const cells = [];
-    for (const [, attrs, body] of rowXml.matchAll(/<c\b([^>]*)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+    for (const [, attrs, body] of rowXml.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
       const ref = attrs.match(/\br="([A-Z]+\d+)"/)?.[1];
       const type = attrs.match(/\bt="([^"]+)"/)?.[1];
       const inner = body ?? '';
@@ -184,6 +220,44 @@ function namesFrom(rows, header) {
   return out;
 }
 
+/**
+ * Every column of a sheet laid out as sections: its heading, and the names
+ * under it, cleaned and without repeats. Empty columns are left out.
+ */
+function columnsFrom(rows) {
+  const headerAt = rows.findIndex((r) => r.some((c) => clean(c)));
+  if (headerAt < 0) return [];
+  const header = rows[headerAt].map(clean);
+  const out = [];
+  header.forEach((heading, col) => {
+    if (!heading) return;
+    const names = [];
+    const seen = new Set();
+    for (const row of rows.slice(headerAt + 1)) {
+      const name = clean(row[col]);
+      const key = name.toLocaleLowerCase();
+      if (!name || seen.has(key)) continue;
+      seen.add(key);
+      names.push(name);
+    }
+    if (names.length) out.push({ heading, names });
+  });
+  return out;
+}
+
+/** `base`, then anything in `more` it does not already have (case-insensitive). */
+function union(base, more) {
+  const out = [...base];
+  const seen = new Set(base.map((n) => n.toLocaleLowerCase()));
+  for (const name of more) {
+    const key = name.toLocaleLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(name);
+  }
+  return out;
+}
+
 // ── Emit ────────────────────────────────────────────────────────────────────
 
 const HEADER = `// Canonical names lifted from the Goongoonalo content sheets, so a tag for a song,
@@ -198,33 +272,71 @@ const HEADER = `// Canonical names lifted from the Goongoonalo content sheets, s
 // zero-width spaces, non-breaking spaces — and any stray trailing comma. Both split
 // one name into two tags that look identical on screen and never match in a search.
 //
+// The sheet of tag sections (doc/Gcloud Export format.xlsx, sheet "Vivek") has one
+// column per section. Song, Artist, Event and Mood add to the lists the app already
+// had; every other column is a section of its own, in SHEET_SECTIONS.
+//
 // Anything added later through the Custom tag box, with a section chosen, joins the
 // matching list at runtime — see POST /api/tags. These arrays are the starting point,
 // not a closed set.
 `;
 
+const list = (names) => `[\n${names.map((n) => `  ${JSON.stringify(n)},`).join('\n')}\n]`;
+const sheetRef = `doc/${SECTION_SHEET.file}, sheet “${SECTION_SHEET.sheet}”`;
+
 async function build() {
   const blocks = [];
   const counts = {};
 
+  const sectionRows = await readSheet(path.join(DOC, SECTION_SHEET.file), SECTION_SHEET.sheet, { strict: true });
+  const columns = columnsFrom(sectionRows);
+  if (!columns.length) throw new Error(`${SECTION_SHEET.file}: sheet "${SECTION_SHEET.sheet}" has no columns`);
+  const into = new Map();
+  const ownSections = [];
+  for (const column of columns) {
+    const constant = COLUMN_INTO[column.heading.toLocaleLowerCase()];
+    if (constant) into.set(constant, union(into.get(constant) ?? [], column.names));
+    else ownSections.push(column);
+  }
+
   for (const source of SOURCES) {
     const file = path.join(DOC, source.file);
     const rows = await readSheet(file, source.sheet);
-    const names = namesFrom(rows, source.column);
-    if (!names.length) throw new Error(`${source.file}: column "${source.column}" produced nothing`);
+    const fromSheet = namesFrom(rows, source.column);
+    if (!fromSheet.length) throw new Error(`${source.file}: column "${source.column}" produced nothing`);
+    const names = union(fromSheet, into.get(source.constant) ?? []);
+    const added = names.length - fromSheet.length;
 
     counts[source.constant] = names.length;
     blocks.push(
-      `// ${names.length} names — doc/${source.file}, column “${source.column}”.\n`
-      + `export const ${source.constant} = [\n`
-      + names.map((n) => `  ${JSON.stringify(n)},`).join('\n')
-      + '\n];\n',
+      `// ${names.length} names — doc/${source.file}, column “${source.column}”`
+      + (added ? `,\n// and ${added} more from ${sheetRef}.\n` : '.\n')
+      + `export const ${source.constant} = ${list(names)};\n`,
     );
   }
 
-  const sources = SOURCES
-    .map((s) => `//   doc/${s.file}${' '.repeat(Math.max(1, 52 - s.file.length))}column "${s.column}"`)
-    .join('\n');
+  const mood = into.get('MOOD_TAGS') ?? [];
+  counts.MOOD_TAGS = mood.length;
+  blocks.push(
+    `// ${mood.length} names — ${sheetRef}, column “Mood”. They join the built-in\n`
+    + '// "Mood / theme" section (server/src/catalogue.js) rather than starting another.\n'
+    + `export const MOOD_TAGS = ${list(mood)};\n`,
+  );
+
+  counts.SHEET_SECTIONS = ownSections.length;
+  blocks.push(
+    `// ${ownSections.length} sections — ${sheetRef}: one per column, in the sheet's order,\n`
+    + '// each with the tags listed under its heading. Built in, so every picker, Filters,\n'
+    + '// Manage tags and the tags spreadsheet have them for everybody.\n'
+    + 'export const SHEET_SECTIONS = {\n'
+    + ownSections.map((c) => `  // ${c.names.length} names.\n  ${JSON.stringify(c.heading)}: ${list(c.names).replace(/\n/g, '\n  ')},`).join('\n')
+    + '\n};\n',
+  );
+
+  const sources = [
+    ...SOURCES.map((s) => `//   doc/${s.file}${' '.repeat(Math.max(1, 52 - s.file.length))}column "${s.column}"`),
+    `//   doc/${SECTION_SHEET.file}${' '.repeat(Math.max(1, 52 - SECTION_SHEET.file.length))}sheet "${SECTION_SHEET.sheet}", every column`,
+  ].join('\n');
 
   return { text: `${HEADER}//\n// Sources:\n${sources}\n\n${blocks.join('\n')}`, counts };
 }

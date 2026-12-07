@@ -12,6 +12,7 @@ import { Select } from '../../components/Select';
 import { useDebounced } from '../../components/ui';
 import type { TagMatch, TagSection } from '../../lib/vocabulary';
 import { InfoTip } from '../../components/InfoTip';
+import { TagOrderToggle, orderTags, useTagOrder, type TagOrder } from './tagOrder';
 
 /** The section dropdown's "+ New section…" entry. Never a real section name. */
 const NEW_SECTION = '\u0000new-section';
@@ -44,30 +45,42 @@ const FALLBACK_SECTIONS: TagSection[] = Object.entries(CONTROLLED_TAGS).map(([gr
  * scroll out of sight or be hidden behind a search term.
  */
 function Section({
-  section, value, onToggle,
+  section, value, onToggle, order, everywhere,
 }: {
   section: TagSection;
   value: string[];
   onToggle: (tag: string) => void;
+  order: TagOrder;
+  /** What is typed in the search over every section; this one's own box narrows further. */
+  everywhere: string;
 }) {
   const [term, setTerm] = useState('');
   const [openedOut, setOpenedOut] = useState(false);
   const searchable = section.searchable || section.names.length > SEARCHABLE_AT;
 
+  const names = useMemo(() => orderTags(section.names, order), [section.names, order]);
+
   const selected = useMemo(
-    () => section.names.filter((n) => value.some((v) => isSameTag(v, n))),
-    [section.names, value],
+    () => names.filter((n) => value.some((v) => isSameTag(v, n))),
+    [names, value],
   );
+
+  const all = everywhere.trim().toLowerCase();
+  const own = term.trim().toLowerCase();
+  const narrowed = Boolean(all || own);
 
   const rest = useMemo(() => {
     const chosen = new Set(selected.map((s) => s.toLowerCase()));
-    const q = term.trim().toLowerCase();
-    return section.names.filter(
-      (n) => !chosen.has(n.toLowerCase()) && (!q || n.toLowerCase().includes(q)),
-    );
-  }, [section.names, selected, term]);
+    return names.filter((n) => {
+      const low = n.toLowerCase();
+      return !chosen.has(low) && (!all || low.includes(all)) && (!own || low.includes(own));
+    });
+  }, [names, selected, all, own]);
 
-  const truncated = searchable && !openedOut && !term.trim() && rest.length > PREVIEW;
+  // Searching every section, one with nothing to show steps out of the way.
+  if (all && rest.length === 0 && selected.length === 0 && !own) return null;
+
+  const truncated = searchable && !openedOut && !narrowed && rest.length > PREVIEW;
   const shown = truncated ? rest.slice(0, PREVIEW) : rest;
 
   const chip = (t: string) => (
@@ -113,16 +126,16 @@ function Section({
             Show all {rest.length} <ChevronDown size={13} aria-hidden />
           </button>
         )}
-        {openedOut && !term.trim() && (
+        {openedOut && !narrowed && (
           <button type="button" className="chip chip-more" onClick={() => setOpenedOut(false)}>
             Show fewer <ChevronUp size={13} aria-hidden />
           </button>
         )}
       </div>
 
-      {searchable && term.trim() && rest.length === 0 && selected.length === 0 && (
+      {searchable && own && rest.length === 0 && selected.length === 0 && (
         <div className="hint" style={{ marginTop: 7 }}>
-          Nothing in {section.group} matches “{term.trim()}”. Add it below and choose
+          Nothing in {section.group} matches “{[everywhere.trim(), term.trim()].filter(Boolean).join(' + ')}”. Add it below and choose
           {' '}{section.group} as its section, and it joins this list for everyone.
         </div>
       )}
@@ -143,6 +156,8 @@ export function TagPicker({
   summary?: ReactNode;
 }) {
   const [custom, setCustom] = useState('');
+  const [everywhere, setEverywhere] = useState('');
+  const [order, setOrder] = useTagOrder();
   const [section, setSection] = useState('');
   const [libraryExact, setLibraryExact] = useState<string | null>(null);
   const [librarySimilar, setLibrarySimilar] = useState<TagMatch[]>([]);
@@ -265,7 +280,11 @@ export function TagPicker({
     use(term);
   };
 
-  const customTags = value.filter((t) => !controlled.some((c) => isSameTag(c, t)));
+  const customTags = orderTags(value.filter((t) => !controlled.some((c) => isSameTag(c, t))), order);
+
+  const findAll = everywhere.trim().toLowerCase();
+  const anyFound = !findAll || sections.some((s) => s.names.some((n) => n.toLowerCase().includes(findAll)))
+    || value.some((v) => v.toLowerCase().includes(findAll));
 
   const sectionOptions = useMemo(
     () => [
@@ -327,9 +346,38 @@ export function TagPicker({
         </div>
       )}
 
+      {/* One search over every section, beside each section's own, and the order of them all. */}
+      <div className="tag-tools">
+        <div className="searchbar tag-search-all">
+          <Search size={15} color="var(--ink-3)" aria-hidden />
+          <input
+            value={everywhere}
+            onChange={(e) => setEverywhere(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Escape' && everywhere) { e.preventDefault(); e.stopPropagation(); setEverywhere(''); } }}
+            placeholder="Search all tags…"
+            aria-label="Search all tags"
+          />
+          {everywhere && (
+            <button type="button" className="btn btn-ghost btn-icon" onClick={() => setEverywhere('')} aria-label="Clear the search of all tags">
+              <X size={14} />
+            </button>
+          )}
+        </div>
+        <TagOrderToggle order={order} onChange={setOrder} />
+      </div>
+
       {sections.filter((s) => s.names.length > 0).map((s) => (
-        <Section key={s.group} section={s} value={value} onToggle={toggle} />
+        <Section key={s.group} section={s} value={value} onToggle={toggle} order={order} everywhere={everywhere} />
       ))}
+
+      {!anyFound && (
+        <div className="hint row-tight" role="status">
+          No tag matches “{everywhere.trim()}”.
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setCustom(everywhere.trim()); setEverywhere(''); }}>
+            <Plus size={13} /> Make it a tag
+          </button>
+        </div>
+      )}
 
       {sectionsPending && missing.length > 0 && (
         <div className="hint" aria-live="polite">Loading the {missing.join(', ')} lists…</div>

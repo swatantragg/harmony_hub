@@ -181,19 +181,25 @@ to find files that have no catalogue record yet.
 
 ### Where tags come from
 
-Five sections, and the split between them is what is bundled versus what is served:
+Fourteen sections, and the split between them is what is bundled versus what is served:
 
 | Section | Names | Source |
 |---|--:|---|
-| Mood / theme | 7 | Bundled in the client and the server |
+| Mood / theme | 54 | 7 bundled, plus the *Mood* column of the *Vivek* sheet |
 | Format / use | 7 | Bundled in the client and the server |
-| **Song** | 133 | `doc/Goongoonalo_Content_Mgt_Songs_*.xlsx`, column *Song Name* |
-| **Artist** | 98 | `doc/Total Goongoonalo Artist.xlsx`, column *Artist Name* |
-| **Event** | 12 | `doc/Goongoonalo_Content_Mgt_Events_*.xlsx`, column *Event Name* |
+| **Song** | 149 | `doc/Goongoonalo_Content_Mgt_Songs_*.xlsx` *Song Name*, plus *Vivek* |
+| **Artist** | 195 | `doc/Total Goongoonalo Artist.xlsx` *Artist Name*, plus *Vivek* |
+| **Event** | 22 | `doc/Goongoonalo_Content_Mgt_Events_*.xlsx` *Event Name*, plus *Vivek* |
+| Media Format, Genre, Folder Tags, Goongoonalo Category, Orientation, Production Stage, Platform, Theme & Context, Festival | 4–169 | `doc/Gcloud Export format.xlsx`, sheet *Vivek*: each column a section, each cell a tag in it |
 
-The three from the sheets are **generated**, not transcribed — `npm run tags:build` reads
+The ones from the sheets are **generated**, not transcribed — `npm run tags:build` reads
 the workbooks and writes `server/src/tag-vocabulary.js`; `npm run tags:check` fails if the
-two have drifted. Transcribing them by hand is what produced six song titles with a comma
+two have drifted. A tag sits in **one** section: where the sheets list a name twice, the
+first section to claim it keeps it (Mood / theme, Format / use, Song, Artist, Event, then the
+*Vivek* columns in sheet order) and *Theme & Context*, the catch-all, takes only what nobody
+else did — so *Diwali* is a Festival, *Birthday* an Event, *Dance* a mood. A section somebody
+added by hand that the sheet now lists (say *Genre*) becomes the built-in one, with its
+tags. Search finds a file by any of its tags and by the name of the section they are in. Transcribing them by hand is what produced six song titles with a comma
 baked into the string and ten more carrying an invisible U+2060, each of which looked
 correct on screen and matched nothing in a search.
 
@@ -665,6 +671,47 @@ they cannot quietly accumulate.
 the files inside a folder and the files on a release all carry the same control: a
 rows-per-page picker, numbered pages, first/last, and a *go to page* box. **All rows** is
 one of the choices where scrolling really is what you want.
+
+**A file can carry links** — where it was posted or uploaded to share (an Instagram reel, a
+YouTube video). Added in **Edit file**, up to 20, each with an optional label; only http(s)
+addresses, `https://` added when left off. They show in the file's window and at the foot of
+its ⋮ and **Actions** menus, and search finds a file by them.
+
+**Audio and video have time stamps** (chapters): a name, a start and an end, to the
+millisecond. Clicking one plays just that stretch and stops at its end. **Download** beside
+it cuts that stretch out on the server with ffmpeg — re-encoded, never stream-copied, so it
+starts on the exact frame (video) or sample (WAV, FLAC) rather than the keyframe before it;
+MP3 and other compressed audio are decoded from the start and land within a few
+milliseconds. ffmpeg reads the file through the server's own signed link (HTTP Range, from
+`127.0.0.1` only), the cut waits in `CLIP_DIR` for its download link and is deleted after
+`CLIP_KEEP_MIN`. Each person may have three cuts queued at once; `CLIP_CONCURRENCY` cuts run
+side by side. Without ffmpeg (`FFMPEG_PATH`), Download says so and the chapters still play.
+`docker-compose.yml` mounts a `clips` volume at `/app/clips` for this, because the
+container's `/tmp` is a 64 MB tmpfs.
+
+Time stamps are written, shown, copied and pasted in one form: `0:10 : 0:20.5 - Hook`
+(start : end - name). **Copy all** puts every one on the clipboard in that form, a line
+each; **Paste list** takes such a list — or YouTube-style `0:00 Intro` lines, each ending
+where the next begins — and `POST /api/assets/:id/chapters/bulk` adds them in one go, skipping
+any already there and refusing the whole list, by line number, if one line does not fit. A
+time past the end is refused as it is typed. When the catalogue has no length for a file, the
+browser sends the length its player read (`mediaDurationSec`) and the server checks against
+that.
+
+**Artists, Songs and Events are directories of names.** Each lists every tag in that section
+of the tag picker — a tag filed into the Artist section is an artist at once — plus, for
+artists and songs, every release in the catalogue (`GET /api/directory/artists|songs|events`).
+A name's page (`/#/artists/name/<name>`) is a search scoped with `about=<name>`, so it has the
+content inventory, the sections per kind, Filters and a search box of its own. A file is
+*about* a name when it is tagged with it, sits in a folder tagged with it at any depth, is on
+its release, or has the name in its own or a folder's name as whole words (a name of two
+letters is matched by tag only). The folders listed first are the ones tagged with it or
+named for it. A release's own page stays at `/#/artists/<id>` and `/#/songs/<id>`, linked from
+the name's page.
+
+**Dropdowns read A to Z**, the blank choice first and an *Add…* row last; lists of ways to
+sort keep their order (`keepOrder` on `Select`). The tag picker and Manage tags have **A–Z /
+Z–A**, remembered per browser, and **Search all tags** beside each long section's own search.
 
 ---
 

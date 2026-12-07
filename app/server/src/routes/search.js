@@ -11,6 +11,9 @@ import { FAMILIES, validShootDate } from '../catalogue.js';
 import { allTypes } from '../services/vocabulary.js';
 import { folderPaths } from '../services/folder-paths.js';
 import { normalise } from '../services/vocabulary.js';
+import { CUSTOM, sectionResolver } from '../services/tag-sections.js';
+import { linksText } from '../services/links.js';
+import { aboutMatcher, folderAboutMatcher } from '../services/directory.js';
 import {
   artistTagIndex, describeQuery, groupsMatch, parseQuery,
 } from '../services/search-query.js';
@@ -57,11 +60,29 @@ function ancestryIndex() {
   };
 }
 
+/**
+ * The sections a file's tags are in — "Festival", "Platform", "Genre" — so
+ * searching a section's name finds every file with a tag from it. Custom says
+ * nothing about a file, so it is left out.
+ */
+function tagSectionsText(tags, sectionOf) {
+  if (!sectionOf || !tags?.length) return '';
+  const out = new Set();
+  for (const tag of tags) {
+    const section = sectionOf(tag);
+    if (section && section !== CUSTOM) out.add(section);
+  }
+  return [...out].join(' ');
+}
+
 /** Everything a search looks at for one file, with how much a hit in it counts. */
-function searchFields(row, above) {
+function searchFields(row, above, sectionOf = null) {
   return [
     [row.asset.displayName, 6],
     [row.asset.tags.join(' '), 6],
+    // Lowest weight: a section name is a broad match, never a reason to rank
+    // a file above one that matched by its name or its tags.
+    [tagSectionsText(row.asset.tags, sectionOf), 1],
     [row.song?.title, 5],
     [row.artist?.name, 5],
     [row.folder?.name, 4],
@@ -73,6 +94,8 @@ function searchFields(row, above) {
     // Remarks are notes people write to find a file again — "used in the
     // Diwali promo", "client approved" — so they count for more than a description.
     [row.asset.remarks, 3],
+    // Where it was put up: "instagram" finds the files posted there.
+    [linksText(row.asset.links), 1],
     [row.asset.contentStage, 2],
     [row.asset.shootDate, 1],
     [languageOf(row), 1],
@@ -169,11 +192,17 @@ export function runSearch(query, { withFacets = true } = {}) {
     });
   }
 
+  // One artist's, song's or event's page (Artists, Songs, Events): only what
+  // is about that name. A scope, not a filter: it is not counted or cleared.
+  const about = typeof query.about === 'string' ? query.about.trim().slice(0, 200) : '';
+  if (about) rows = rows.filter(aboutMatcher(about));
+
   if (terms.length) {
     const ancestry = ancestryIndex();
+    const sectionOf = sectionResolver();
     rows = rows
       .map((row) => {
-        const fields = searchFields(row, ancestry(row.folder?._id));
+        const fields = searchFields(row, ancestry(row.folder?._id), sectionOf);
         // With "and", "or" or a quote, which files match is decided by the
         // groups; the words still decide the order.
         if (parsed.boolean && !groupsMatch(haystack(fields), parsed.groups)) return { row, s: 0 };
@@ -532,10 +561,20 @@ export function searchInventory(query) {
   // Folders: the ones whose own name or tags match come first, best match
   // first; then the ones that only hold matching files, fullest first.
   const candidates = new Map();
+  // On a name's page, the folders tagged with it or named for it come first.
+  const about = typeof query.about === 'string' ? query.about.trim().slice(0, 200) : '';
+  if (about) {
+    const isAbout = folderAboutMatcher(about);
+    for (const folder of tree.byId.values()) {
+      if (isAbout(folder)) candidates.set(folder._id, { folder, score: 1000, matchedBy: 'name' });
+    }
+  }
   if (terms.length) {
     for (const folder of tree.byId.values()) {
       const s = folderScore(folder, terms);
-      if (s > 0) candidates.set(folder._id, { folder, score: s, matchedBy: 'name' });
+      if (s > 0 && (!about || candidates.has(folder._id))) {
+        candidates.set(folder._id, { folder, score: s + (candidates.get(folder._id)?.score ?? 0), matchedBy: 'name' });
+      }
     }
   }
   for (const [id, count] of holding) {

@@ -17,6 +17,34 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: 'SK-V6.2.4',
+    date: '2026-12-07',
+    headline: 'Artists, Songs and a new Events page list every name tagged in that section and open everything about it; time stamps warn as soon as a time runs past the end, and can be copied and pasted as a list.',
+    highlights: [
+      'Artists lists every tag in the Artist section, and every artist in the catalogue, as a list or as blocks: choose with List and Blocks at the top, and the choice is remembered. A tag added to the Artist section shows up there straight away. Sort A to Z, Z to A, or by how many files, filter by name, and tick Only with files to hide names nothing is tagged with yet.',
+      'Clicking an artist opens everything about them, the way a search does: the folders first, then the audio, video, images and documents. That is every file tagged with the name, every file inside a folder tagged with it (at any depth), every file on their release, and every file or folder with the name in it as whole words. A search box on the page searches within it, and Filters work there too.',
+      'Songs does the same for the Song section, and the new Events page (in the sidebar, under Songs) for the Event section.',
+      'Time stamps read the way they are written: Start at : End at - Chapter name. A start or end past the end of the audio or video is said as soon as it is typed, with how long the file is, even when its length was not known before it was played.',
+      'Copy all puts every time stamp on the clipboard, one a line as 0:10 : 0:20.5 - Hook, to share. Paste list takes a list in the same form (or “0:00 Intro” lines, as in a YouTube description), shows what it read and any line to fix, and adds them all at once. Pasting one such line into the form fills all three boxes.',
+      'Every dropdown lists its choices A to Z (Not set and similar stay at the top, and Add… at the bottom); lists of ways to sort keep their own order.',
+      'The tag picker and Manage tags have A–Z and Z–A, which rearranges every section at once and is remembered, and a Search all tags box that searches every section together. The search box in a long section stays, to narrow that section alone.',
+      'Fixed: in Firefox, the ⋮ on a file in a list could shrink to nothing and could not be seen.',
+    ],
+  },
+  {
+    version: 'SK-V6.2.3',
+    date: '2026-12-07',
+    headline: 'Tags gain the sections from the Vivek sheet, a file has one Actions menu, previews open faster, files can carry links, and audio and video can be split into time stamps.',
+    highlights: [
+      'Every tag picker, Manage tags, Filters and the tags Excel sheet have the sections from the Vivek sheet: Media Format, Genre, Folder Tags, Goongoonalo Category, Orientation, Production Stage, Platform, Theme & Context and Festival, with every tag listed there. A tag sits in one section only. Search finds a file by any of those tags, or by the name of the section its tags are in.',
+      'Every file in a list has a ⋮ menu: open it in Google Drive, show its Drive folder, rename it, edit its details, share it, move it, download it or delete it.',
+      'An open file has one Actions menu at the top right in place of the row of buttons along the bottom. The close button is red, so it is not pressed by mistake, and Escape in a dialog opened from a file closes just that dialog, not the file as well.',
+      'Previews open sooner. A file starts loading when the pointer rests on it, a large picture shows a preview-sized copy first (Full size opens the original), and a video shows a still while it loads.',
+      'Edit file (what Edit details used to open) takes links: where the file was posted or uploaded to share. Add a link, then Add another link. The links show in the file’s details and in its ⋮ and Actions menus, with an ⓘ that says what they are for. Search finds a file by its links too.',
+      'Audio and video have Time stamps: name a chapter, set where it starts and ends (type a time, or press Now at the playing position) and save it. Click a chapter to play just that part; Download cuts that part out as a file of its own, to the frame for video and to the sample for WAV and FLAC.',
+    ],
+  },
+  {
     version: 'SK-V6.2.2',
     date: '2026-12-05',
     headline: 'Files say where they are in their life and when they were shot, folders can be searched, and tags can be filed under new sections.',

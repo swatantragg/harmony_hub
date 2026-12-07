@@ -18,9 +18,19 @@ import { normalise } from './vocabulary.js';
 export const CUSTOM = 'Custom';
 export const SECTION_NAME_MAX = 40;
 
-/** The sections people have added, oldest first. */
+/** Whether a section is one of the built-in ones, whatever its spelling. */
+export const isBuiltInSection = (name) => {
+  const key = normalise(name);
+  return Boolean(key) && TAG_SECTIONS.some((s) => normalise(s) === key);
+};
+
+/**
+ * The sections people have added, oldest first. One somebody added before it
+ * became built in — "Genre", say, before the label's sheet listed it — is not
+ * counted: it is a built-in section now, and cannot be deleted.
+ */
 export const addedSections = () =>
-  (db.tagSections ?? []).filter((s) => !s.deletedAt).map((s) => s.name);
+  (db.tagSections ?? []).filter((s) => !s.deletedAt && !isBuiltInSection(s.name)).map((s) => s.name);
 
 /**
  * Every section, in the order they are shown: the built-in ones, the added

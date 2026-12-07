@@ -522,6 +522,7 @@ check('the file menu opens with Drive first, then Edit file and the other verbs'
   fileEntries.join(' | ') === 'Open in Drive | Show in Drive folder | Edit file | Share file | Move to folder | Rename | Delete',
   fileEntries.join(', '));
 check('and no separate Edit details entry', !fileEntries.some((t) => /Edit details/.test(t)));
+check('no Download for somebody who may not download', !fileEntries.includes('Download'));
 
 await press(menuItem('Edit file'), 'Edit file');
 check('Edit file opens the details editor', modalTitle() === 'Edit file details', modalTitle());
@@ -546,9 +547,24 @@ await press(document.querySelector('.modal-head .btn-icon'), 'close');
 check('the dialog closes', !document.querySelector('.scrim'));
 
 console.log('\nFile drawer');
-await mount(el(AssetDrawer, { assetId: 'a1', onClose: () => {} }));
+let drawerClosed = 0;
+await mount(el(AssetDrawer, { assetId: 'a1', onClose: () => { drawerClosed += 1; } }));
 check('the drawer opens', !!document.querySelector('.drawer'));
-const drawerShare = [...document.querySelectorAll('.drawer-foot .btn')].find((b) => /Share/.test(b.textContent));
+check('no row of buttons along the bottom any more', !document.querySelector('.drawer-foot'));
+const drawerClose = document.querySelector('.drawer .drawer-close');
+check('the close button is its own, red, button', !!drawerClose && drawerClose.getAttribute('aria-label') === 'Close');
+const drawerMenu = document.querySelector('.drawer .drawer-menu-trigger');
+check('one Actions menu at the top right', !!drawerMenu && /Actions/.test(drawerMenu.textContent));
+await press(drawerMenu, 'drawer Actions');
+const drawerEntries = [...document.querySelectorAll('.row-menu-item')].map((b) => b.textContent.trim());
+check('the Actions menu has Drive first, and every verb once',
+  drawerEntries[0] === 'Open in Drive'
+  && ['Show in Drive folder', 'Go to its folder here', 'Edit file', 'Share file', 'Move to folder', 'Rename', 'Delete']
+    .every((l) => drawerEntries.filter((e) => e === l).length === 1),
+  drawerEntries.join(', '));
+check('and no second way to say the same thing',
+  !drawerEntries.some((t) => /^(Drive folder|Open folder|Open in Google Drive|Edit details)$/.test(t)), drawerEntries.join(', '));
+const drawerShare = menuItem('Share file');
 check('the drawer offers Share', !!drawerShare && !drawerShare.disabled);
 await press(drawerShare, 'drawer Share');
 check('the share dialog opens over the drawer', /Share outside/.test(modalTitle()), modalTitle());
@@ -556,7 +572,15 @@ check('the drawer is still behind it', !!document.querySelector('.drawer'));
 await press(document.querySelector('.modal-head .btn-icon'), 'close the dialog');
 check('closing the dialog leaves the drawer open', !document.querySelector('.scrim') && !!document.querySelector('.drawer'));
 check('the page stays locked while the drawer is up', document.body.style.overflow === 'hidden');
-const drawerMove = [...document.querySelectorAll('.drawer-foot .btn')].find((b) => /Move/.test(b.textContent));
+const escape = () => act(async () => { document.body.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+await press(document.querySelector('.drawer .drawer-menu-trigger'), 'drawer Actions');
+await press(menuItem('Share file'), 'drawer Share file');
+await escape();
+check('Escape closes only the dialog on top, not the file window under it', !document.querySelector('.scrim') && drawerClosed === 0, String(drawerClosed));
+await escape();
+check('a second Escape closes the file window', drawerClosed === 1, String(drawerClosed));
+await press(document.querySelector('.drawer .drawer-menu-trigger'), 'drawer Actions');
+const drawerMove = menuItem('Move to folder');
 check('the drawer offers Move, as the folder screens promise it does', !!drawerMove);
 await press(drawerMove, 'drawer Move');
 check('the move dialog opens over the drawer', /Move “track_1.wav”/.test(modalTitle()), modalTitle());
@@ -654,7 +678,8 @@ await mount(el(FolderDetail), '/folders/fo1');
 await press(document.querySelector('.page-head, .spread')?.querySelector('.row-menu-trigger')
   ?? document.querySelector('.row-menu-trigger'), 'folder page menu trigger');
 await press(menuItem('Edit folder'), 'Edit folder');
-const scopeChoices = () => [...document.querySelectorAll('.modal [role="radio"]')];
+// The tag picker's A–Z / Z–A is a pair of radios too; these are the scope's.
+const scopeChoices = () => [...document.querySelectorAll('.modal [role="radio"]')].filter((c) => !c.closest('.tag-order'));
 check('the edit dialog asks where the tags go',
   scopeChoices().map((c) => c.querySelector('.label')?.textContent).join(' | ') === 'Only this folder | This folder and the 1 file in it',
   scopeChoices().map((c) => c.querySelector('.label')?.textContent).join(' | '));
@@ -1092,7 +1117,7 @@ check('each choice says how many', /In use\s*3/.test(statusBtn('In use')?.textCo
 const shownTags = () => [...document.querySelectorAll('.page .panel button[aria-expanded] span:nth-child(2)')].map((n) => n.textContent);
 check('in use is shown to start with — a folder counts', shownTags().join() === 'Romantic,Raju,Sonu', shownTags().join());
 await press(statusBtn('Not in use'), 'Not in use');
-check('not in use shows only the tags on nothing', shownTags().join() === 'Sad,Party', shownTags().join());
+check('not in use shows only the tags on nothing, A to Z', shownTags().join() === 'Party,Sad', shownTags().join());
 await press(statusBtn('All'), 'All');
 check('a section says how many of its tags are in use', [...document.querySelectorAll('.page section .t-small')].some((n) => /1 of 3 tags in use/.test(n.textContent)),
   [...document.querySelectorAll('.page section .t-small')].map((n) => n.textContent).join(' | '));
@@ -1355,15 +1380,20 @@ await press(document.querySelector('.elsewhere-match'), 'sunset-cover.jpg');
 check('clicking a file goes to its folder and opens it', document.body.dataset.where === '/folders/fo2?q=sunset&open=a7', document.body.dataset.where);
 check('the file opens there', /sunset-cover\.jpg/.test(document.querySelector('.drawer')?.textContent ?? ''));
 const drawerLink = (re) => [...document.querySelectorAll('.drawer a.btn')].find((a) => re.test(a.textContent));
-check('its details have Open in Drive, to the file itself, in a new tab',
-  drawerLink(/Open in Drive/)?.getAttribute('href') === 'https://drive.google.com/file/d/file_sunset_cover/view' && drawerLink(/Open in Drive/)?.getAttribute('target') === '_blank',
-  drawerLink(/Open in Drive/)?.getAttribute('href'));
-check('and Drive folder, to the folder it is in', drawerLink(/Drive folder/)?.getAttribute('href') === 'https://drive.google.com/drive/folders/d_fo2');
-const matchDrawerText = document.querySelector('.drawer')?.textContent ?? '';
-check('its content stage, shoot date and remarks are shown', matchDrawerText.includes('Published / used assets') && matchDrawerText.includes('Used on the poster') && /Shoot date/.test(matchDrawerText));
 const opened = [];
 const realOpen = dom.window.open;
 dom.window.open = (url) => { opened.push(url); return null; };
+// SK-V6.2.3: one place for each — the Actions menu — not a link in the
+// details as well as a button along the bottom.
+check('its details do not repeat the Drive buttons', !drawerLink(/Open in Drive|Drive folder/));
+await press(document.querySelector('.drawer .drawer-menu-trigger'), 'drawer Actions');
+await press(menuItem('Open in Drive'), 'Actions → Open in Drive');
+check('Actions → Open in Drive opens the file itself', opened.at(-1) === 'https://drive.google.com/file/d/file_sunset_cover/view', opened.join());
+await press(document.querySelector('.drawer .drawer-menu-trigger'), 'drawer Actions');
+await press(menuItem('Show in Drive folder'), 'Actions → Show in Drive folder');
+check('and Show in Drive folder, the folder it is in', opened.at(-1) === 'https://drive.google.com/drive/folders/d_fo2', opened.join());
+const matchDrawerText = document.querySelector('.drawer')?.textContent ?? '';
+check('its content stage, shoot date and remarks are shown', matchDrawerText.includes('Published / used assets') && matchDrawerText.includes('Used on the poster') && /Shoot date/.test(matchDrawerText));
 await mount(el(AssetList, { assets: [FIXTURES['/assets/a7']], onOpen: () => {} }));
 await press(document.querySelector('.tbl .row-menu-trigger'), 'file menu trigger');
 await press(menuItem('Open in Drive'), 'Open in Drive');
@@ -1431,7 +1461,7 @@ check('the version is in the sidebar', foot?.querySelector('.build-tag')?.textCo
 check('just above whoever is signed in',
   !!foot && foot.firstElementChild?.classList.contains('build-tag') && /Test Admin/.test(foot.lastElementChild?.textContent ?? ''));
 check('and no longer at the foot of the page', !document.querySelector('.main > footer'));
-check('the version is the next one', BUILD_TAG === 'SK-V6.2.2', BUILD_TAG);
+check('the version is the next one', BUILD_TAG === 'SK-V6.2.4', BUILD_TAG);
 check('the sidebar starts closed', !sidebar().classList.contains('expanded'));
 await act(async () => { sidebar().dispatchEvent(new dom.window.MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body })); });
 await wait(150);
@@ -1486,6 +1516,410 @@ check('Escape closes it', !document.querySelector('.row-menu'));
 await press(document.querySelector('.tbl .row-menu-trigger'), 'file menu trigger');
 await press(document.querySelector('.tbl .row-menu-trigger'), 'file menu trigger');
 check('pressing the trigger again closes it', !document.querySelector('.row-menu'));
+
+// ── SK-V6.2.3: links on a file, and time stamps ─────────────────────────────
+// A block of its own, so its names do not collide with the checks above.
+{
+console.log('\nLinks on a file');
+const typeInto = async (node, value, what) => {
+  if (!node) { failures.push(`nothing to type into: ${what}`); throw new Error(`missing element: ${what}`); }
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
+    setter.call(node, value);
+    node.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  });
+};
+const linked = {
+  ...asset, assetId: 'a8', displayName: 'hook.wav', durationSec: 120,
+  drive: { ...asset.drive, fileId: 'f8', name: 'hook.wav' },
+  links: [{ url: 'https://www.instagram.com/p/abc', label: 'Instagram reel', addedAt: new Date().toISOString(), addedBy: 'u1', addedByName: 'Test Admin' }],
+  chapters: [],
+};
+FIXTURES['/assets/a8'] = linked;
+const clicked = [];
+const realAnchorClick = dom.window.HTMLAnchorElement.prototype.click;
+dom.window.HTMLAnchorElement.prototype.click = function click() { clicked.push({ href: this.href, download: this.download }); };
+let clipPolls = 0;
+const baseFetch = globalThis.fetch;
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+globalThis.fetch = async (url, init = {}) => {
+  const path = String(url).replace(/^.*\/api/, '').split('?')[0];
+  const method = init.method || 'GET';
+  const body = init.body ? JSON.parse(init.body) : null;
+  if (path === '/assets/a8/preview' && method === 'POST') {
+    calls.push({ method, path, raw: String(url), body });
+    return json({ url: 'http://localhost:8101/api/files/tok8', thumbUrl: null, expiresIn: 3600 });
+  }
+  if (path === '/assets/a8/chapters' && method === 'POST') {
+    calls.push({ method, path, raw: String(url), body });
+    const chapter = { id: 'ch_1', ...body, createdAt: new Date().toISOString() };
+    linked.chapters = [chapter];
+    return json({ chapter, chapters: [chapter] }, 201);
+  }
+  if (path === '/assets/a8/chapters/bulk' && method === 'POST') {
+    calls.push({ method, path, raw: String(url), body });
+    const fresh = body.chapters.map((c, i) => ({ id: `ch_b${i}`, ...c, createdAt: new Date().toISOString() }));
+    linked.chapters = [...linked.chapters, ...fresh].sort((a, b) => a.startSec - b.startSec);
+    return json({ added: fresh.length, skipped: 0, chapters: linked.chapters }, 201);
+  }
+  if (path === '/assets/a8/chapters/ch_1/clip' && method === 'POST') {
+    calls.push({ method, path, raw: String(url), body });
+    clipPolls = 0;
+    return json({ jobId: 'clip_1', assetId: 'a8', chapterId: 'ch_1', status: 'running', progress: 0.4, filename: 'hook - Hook (0m10s-0m20.5s).wav', sizeBytes: null, error: null, startSec: 10, endSec: 20.5 }, 202);
+  }
+  if (path === '/assets/a8/clips/clip_1') {
+    calls.push({ method, path, raw: String(url), body });
+    clipPolls += 1;
+    return json({
+      jobId: 'clip_1', assetId: 'a8', chapterId: 'ch_1', status: 'ready', progress: 1, filename: 'hook - Hook (0m10s-0m20.5s).wav',
+      sizeBytes: 2_880_000, error: null, startSec: 10, endSec: 20.5, url: 'http://localhost:8101/api/files/cliptok',
+    });
+  }
+  return baseFetch(url, init);
+};
+const before = useSession.getState().user;
+useSession.setState({ user: { ...before, permissions: [...before.permissions, 'asset:download'] } });
+
+await mount(el(AssetList, { assets: [linked], onOpen: () => {} }));
+await press(document.querySelector('.tbl .row-menu-trigger'), 'file menu trigger');
+const linkHeading = document.querySelector('.row-menu .row-menu-heading');
+check('the ⋮ menu lists the file’s link under a heading', /Link/.test(linkHeading?.textContent ?? ''), linkHeading?.textContent);
+check('with an ⓘ that says what the links are', !!linkHeading?.querySelector('button[aria-label="About link"]'));
+const linkItem = document.querySelector('.row-menu a.row-menu-item');
+check('the link opens the address, in a new tab, without handing over this page',
+  linkItem?.getAttribute('href') === 'https://www.instagram.com/p/abc' && linkItem?.getAttribute('target') === '_blank' && /noopener/.test(linkItem?.getAttribute('rel') ?? ''),
+  linkItem?.outerHTML.slice(0, 160));
+check('named by its label, its site beside it', /Instagram reel/.test(linkItem?.textContent ?? '') && /instagram\.com/.test(linkItem?.textContent ?? ''));
+const withDownload = [...document.querySelectorAll('.row-menu-item')].map((b) => b.textContent.trim());
+check('Download is there for somebody who may download', withDownload.includes('Download'), withDownload.join(', '));
+await act(async () => { document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+
+await mount(el(AssetDrawer, { assetId: 'a8', onClose: () => {} }));
+await act(async () => { await new Promise((r) => setTimeout(r, 80)); });
+check('the file’s window shows its links', !!document.querySelector('.drawer .link-chip[href="https://www.instagram.com/p/abc"]'));
+await press(document.querySelector('.drawer .drawer-menu-trigger'), 'drawer Actions');
+check('and its Actions menu lists them too', !!document.querySelector('.row-menu a.row-menu-item[href="https://www.instagram.com/p/abc"]'));
+await press(menuItem('Edit file'), 'Edit file');
+check('Edit file opens with the link already in it', document.querySelector('.modal input[aria-label="Link 1 address"]')?.value === 'https://www.instagram.com/p/abc');
+const addAnother = [...document.querySelectorAll('.modal button')].find((b) => /Add another link/.test(b.textContent));
+check('and offers Add another link', !!addAnother);
+await press(addAnother, 'Add another link');
+const second = document.querySelector('.modal input[aria-label="Link 2 address"]');
+check('a second link row appears', !!second);
+await typeInto(second, 'not a link', 'Link 2 address');
+const saveBtn = () => [...document.querySelectorAll('.modal-foot .btn')].find((b) => /Save changes/.test(b.textContent));
+check('a link that is not a web address is flagged where it was typed', /not a web address|cannot contain spaces/.test(document.querySelector('.modal .link-row-problem')?.textContent ?? ''), document.querySelector('.modal .link-row-problem')?.textContent);
+check('and Save waits until it is put right', saveBtn()?.disabled === true);
+await typeInto(second, 'youtu.be/xyz', 'Link 2 address');
+await typeInto(document.querySelector('.modal input[aria-label="Link 2 label"]'), 'YouTube short', 'Link 2 label');
+check('an address without https:// is fine', saveBtn()?.disabled === false && !document.querySelector('.modal .link-row-problem'));
+await press(saveBtn(), 'Save changes');
+await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+const linkPatch = calls.filter((c) => c.method === 'PATCH' && c.path === '/assets/a8').at(-1);
+check('both links are saved, in order, each with its label',
+  JSON.stringify(linkPatch?.body?.links) === JSON.stringify([{ url: 'https://www.instagram.com/p/abc', label: 'Instagram reel' }, { url: 'youtu.be/xyz', label: 'YouTube short' }]),
+  JSON.stringify(linkPatch?.body?.links));
+
+console.log('\nTime stamps');
+await mount(el(AssetDrawer, { assetId: 'a8', onClose: () => {} }));
+await act(async () => { await new Promise((r) => setTimeout(r, 120)); });
+const panel = document.querySelector('.drawer .chapters');
+check('an audio file has a Time stamps panel', !!panel);
+const player = document.querySelector('.drawer audio');
+check('under its player', !!player);
+// jsdom plays nothing: stand in for the media element's clock and buttons.
+let clock = 0;
+const played = [];
+let pauses = 0;
+if (player) {
+  Object.defineProperty(player, 'readyState', { configurable: true, get: () => 4 });
+  Object.defineProperty(player, 'currentTime', { configurable: true, get: () => clock, set: (v) => { clock = v; } });
+  Object.defineProperty(player, 'paused', { configurable: true, get: () => played.length === pauses });
+  player.play = () => { played.push(clock); player.dispatchEvent(new dom.window.Event('play')); return Promise.resolve(); };
+  player.pause = () => { pauses += 1; player.dispatchEvent(new dom.window.Event('pause')); };
+}
+await press([...panel.querySelectorAll('button')].find((b) => /Add time stamp/.test(b.textContent)), 'Add time stamp');
+const chapterForm = document.querySelector('.drawer .chapter-form');
+check('Add time stamp opens a form: name, start and end', !!chapterForm && !!chapterForm.querySelector('#chapter-start') && !!chapterForm.querySelector('#chapter-end'));
+const fieldOrder = [...(chapterForm?.querySelectorAll('input') ?? [])].map((i) => i.id);
+check('laid out as it is written: Start at : End at - Chapter name',
+  JSON.stringify(fieldOrder) === JSON.stringify(['chapter-start', 'chapter-end', 'chapter-title'])
+  && /Start at[\s\S]*:[\s\S]*End at[\s\S]*-[\s\S]*Chapter name/.test(chapterForm?.textContent ?? ''),
+  `${fieldOrder.join(',')} | ${chapterForm?.textContent}`);
+check('and says how long the file is', /This recording is 2:00 long/.test(chapterForm?.textContent ?? ''), chapterForm?.textContent);
+check('the start is filled in from where the player is', chapterForm?.querySelector('#chapter-start')?.value === '0:00', chapterForm?.querySelector('#chapter-start')?.value);
+const addChapter = () => [...document.querySelectorAll('.drawer .chapter-form button')].find((b) => /Add time stamp/.test(b.textContent));
+const chapterAlert = () => document.querySelector('.drawer .chapter-form [role="alert"]')?.textContent ?? '';
+await typeInto(chapterForm.querySelector('input[aria-label="Chapter name"]'), 'Hook', 'Chapter name');
+await typeInto(chapterForm.querySelector('#chapter-start'), '0:10', 'start');
+await typeInto(chapterForm.querySelector('#chapter-end'), '0:05', 'end');
+await press(addChapter(), 'Add time stamp');
+check('an end before the start is refused, saying why', /end has to come after the start/.test(chapterAlert()), chapterAlert());
+await typeInto(chapterForm.querySelector('#chapter-end'), '1:15', 'end');
+check('1:15 on a 2:00 recording fits: no warning', !/past the end/.test(chapterAlert()), chapterAlert());
+await typeInto(chapterForm.querySelector('#chapter-end'), '2:30', 'end');
+check('2:30 on a 2:00 recording: said at once, with the length',
+  /The end is past the end of the recording, which is 2:00 long/.test(chapterAlert()), chapterAlert());
+check('the box it is about is marked', chapterForm.querySelector('#chapter-end')?.getAttribute('aria-invalid') === 'true');
+await typeInto(chapterForm.querySelector('#chapter-start'), '2:10', 'start');
+check('a start past the end too', /The start is past the end of the recording/.test(chapterAlert()), chapterAlert());
+await typeInto(chapterForm.querySelector('#chapter-start'), '0:10', 'start');
+await press(addChapter(), 'Add time stamp');
+check('nothing is sent while it is wrong', !calls.some((c) => c.path === '/assets/a8/chapters'));
+await typeInto(chapterForm.querySelector('#chapter-end'), '0:20.5', 'end');
+await press(addChapter(), 'Add time stamp');
+await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+const sent = calls.find((c) => c.method === 'POST' && c.path === '/assets/a8/chapters');
+check('the chapter is sent in seconds, to the millisecond', JSON.stringify(sent?.body) === JSON.stringify({ title: 'Hook', startSec: 10, endSec: 20.5 }), JSON.stringify(sent?.body));
+const chapterRow = document.querySelector('.drawer .chapter-row');
+check('and listed as Start : End - Name, with its length', /0:10 : 0:20\.5 - Hook/.test(chapterRow?.querySelector('.chapter-line')?.textContent ?? '') && /10\.5 s/.test(chapterRow?.textContent ?? ''), chapterRow?.textContent);
+
+await press(document.querySelector('.drawer button[aria-label="Play Hook"]'), 'Play Hook');
+check('clicking it plays from its start', played.at(-1) === 10 && clock === 10, `${played.join()} @ ${clock}`);
+clock = 15;
+await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+check('and keeps playing inside it', pauses === 0);
+clock = 20.5;
+await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+check('and stops at its end', pauses === 1, String(pauses));
+
+await press(document.querySelector('.drawer button[aria-label="Download Hook"]'), 'Download Hook');
+check('Download starts a cut of just that chapter', calls.some((c) => c.method === 'POST' && c.path === '/assets/a8/chapters/ch_1/clip'));
+check('and says how far it has got', /Cutting 40%/.test(document.querySelector('.drawer button[aria-label="Download Hook"]')?.textContent ?? ''), document.querySelector('.drawer button[aria-label="Download Hook"]')?.textContent);
+await act(async () => { await new Promise((r) => setTimeout(r, 900)); });
+check('it asks until the cut is ready', clipPolls >= 1, String(clipPolls));
+check('then saves it under the chapter’s name', clicked.at(-1)?.href === 'http://localhost:8101/api/files/cliptok' && clicked.at(-1)?.download === 'hook - Hook (0m10s-0m20.5s).wav', JSON.stringify(clicked.at(-1)));
+
+console.log('\nCopy all, and Paste list');
+const copied = [];
+const hadClipboard = Object.getOwnPropertyDescriptor(dom.window.navigator, 'clipboard');
+Object.defineProperty(dom.window.navigator, 'clipboard', { configurable: true, value: { writeText: async (t) => { copied.push(t); } } });
+const toolBtn = (re) => [...document.querySelectorAll('.drawer .chapters-tools button')].find((b) => re.test(b.textContent));
+await press(toolBtn(/Copy all/), 'Copy all');
+await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+check('Copy all puts every time stamp on the clipboard, as Start : End - Name', copied.at(-1) === '0:10 : 0:20.5 - Hook', JSON.stringify(copied.at(-1)));
+check('and says how many it copied', /Copied 1 time stamp/.test(document.body.textContent));
+
+const typeArea = async (node, value, what) => {
+  if (!node) { failures.push(`nothing to type into: ${what}`); throw new Error(`missing element: ${what}`); }
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set;
+    setter.call(node, value);
+    node.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  });
+};
+await press(toolBtn(/Paste list/), 'Paste list');
+const pasteBox = () => document.querySelector('.modal textarea[aria-label="Time stamps, one a line"]');
+check('Paste list opens a box for a list', !!pasteBox());
+const addAll = () => [...document.querySelectorAll('.modal-foot .btn')].find((b) => /Add .*time stamp/.test(b.textContent));
+await typeArea(pasteBox(), '0:30 : 0:45 - Verse\n1:00 : 2:30 - Too long', 'paste box');
+const previewText = () => document.querySelector('.modal .chapter-preview')?.textContent ?? '';
+check('a line past the end is shown, by its number, before anything is sent',
+  /Line 2:.*past the end of the recording/.test(previewText()), previewText());
+check('and nothing can be added while a line is wrong', addAll()?.disabled === true);
+await typeArea(pasteBox(), '0:30 : 0:45 - Verse\n1:00 – 1:30.25 Chorus', 'paste box');
+check('lines in the same form, or close to it, are read', /0:30 : 0:45 - Verse/.test(previewText()) && /1:00 : 1:30\.25 - Chorus/.test(previewText()), previewText());
+check('Add says how many', /Add 2 time stamps/.test(addAll()?.textContent ?? '') && addAll()?.disabled === false, addAll()?.textContent);
+await typeArea(pasteBox(), '0:00 Intro\n0:30 Verse', 'paste box');
+check('“0:00 Intro” lines end where the next starts, the last at the end of the file',
+  /0:00 : 0:30 - Intro/.test(previewText()) && /0:30 : 2:00 - Verse/.test(previewText()), previewText());
+await typeArea(pasteBox(), '0:30 : 0:45 - Verse\n1:00 : 1:30.25 - Chorus', 'paste box');
+await press(addAll(), 'Add 2 time stamps');
+await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+const bulkSent = calls.filter((c) => c.method === 'POST' && c.path === '/assets/a8/chapters/bulk').at(-1);
+check('they go in one request, in seconds',
+  JSON.stringify(bulkSent?.body?.chapters) === JSON.stringify([{ title: 'Verse', startSec: 30, endSec: 45 }, { title: 'Chorus', startSec: 60, endSec: 90.25 }]),
+  JSON.stringify(bulkSent?.body));
+const lines = [...document.querySelectorAll('.drawer .chapter-line')].map((n) => n.textContent.replace(/\s+/g, ' ').trim());
+check('and the list shows all three, in play order', lines.join(' | ') === '0:10 : 0:20.5 - Hook | 0:30 : 0:45 - Verse | 1:00 : 1:30.25 - Chorus', lines.join(' | '));
+await press(toolBtn(/Copy all/), 'Copy all');
+await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+check('Copy all then copies all three, one a line', copied.at(-1) === '0:10 : 0:20.5 - Hook\n0:30 : 0:45 - Verse\n1:00 : 1:30.25 - Chorus', JSON.stringify(copied.at(-1)));
+if (hadClipboard) Object.defineProperty(dom.window.navigator, 'clipboard', hadClipboard);
+else delete dom.window.navigator.clipboard;
+
+globalThis.fetch = baseFetch;
+dom.window.HTMLAnchorElement.prototype.click = realAnchorClick;
+useSession.setState({ user: before });
+delete FIXTURES['/assets/a8'];
+}
+// ── SK-V6.2.4: Artists, Songs and Events; dropdowns A to Z; tag order and search ──
+{
+const { DirectoryList, DirectoryDetail } = await server.ssrLoadModule('/src/features/directory/Directory.tsx');
+const { Select, sortOptions } = await server.ssrLoadModule('/src/components/Select.tsx');
+const typeInto = async (node, value, what) => {
+  if (!node) { failures.push(`nothing to type into: ${what}`); throw new Error(`missing element: ${what}`); }
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
+    setter.call(node, value);
+    node.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  });
+};
+const wait = (ms) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+const mountAt = async (element, pattern, url) => {
+  if (root) { await act(async () => { root.unmount(); }); }
+  document.body.innerHTML = '<div id="root"></div>';
+  root = createRoot(document.getElementById('root'));
+  await act(async () => {
+    root.render(el(QueryClientProvider, { client: qc }, el(ToastHost, null,
+      el(MemoryRouter, { initialEntries: [url] }, el(Where), el(Routes, null, el(Route, { path: pattern, element }))))));
+  });
+  await wait(100);
+};
+
+const entry = (name, extra = {}) => ({
+  key: name.toLowerCase().replace(/[^a-z0-9]/g, ''), name, tagged: true, release: false,
+  fileCount: 0, folderCount: 0, totalBytes: 0, byFamily: {}, ...extra,
+});
+const zephyr = entry('Zephyr Quill', { fileCount: 4, folderCount: 2, totalBytes: 4000, byFamily: { Audio: 2, Video: 1, Document: 1 } });
+FIXTURES['/directory/artists'] = {
+  kind: 'artists', section: 'Artist', total: 4,
+  data: [entry('Aasha'), entry('Mira Solace', { release: true, tagged: false, fileCount: 1, totalBytes: 10, byFamily: { Audio: 1 } }), zephyr, entry('Beta 10', { fileCount: 2, byFamily: { Image: 2 } })],
+};
+FIXTURES['/directory/artists/Zephyr%20Quill'] = { kind: 'artists', section: 'Artist', ...zephyr, releaseId: null };
+const baseFetch = globalThis.fetch;
+globalThis.fetch = async (url, init = {}) => {
+  const path = String(url).replace(/^.*\/api/, '').split('?')[0];
+  if (/^\/directory\/artists\/./.test(path) && !FIXTURES[path]) {
+    calls.push({ method: init.method || 'GET', path, raw: String(url), body: null });
+    return new Response(JSON.stringify({ title: 'Not Found', status: 404, detail: 'No artist called that.' }), { status: 404, headers: { 'content-type': 'application/problem+json' } });
+  }
+  return baseFetch(url, init);
+};
+
+console.log('\nArtists, Songs and Events');
+localStorage.removeItem('gcloud.directory.layout');
+localStorage.removeItem('gcloud.directory.withFiles');
+await mount(el(DirectoryList, { kind: 'artists' }));
+const dirNames = () => [...document.querySelectorAll('.directory-rows .row-title, .directory-cards .directory-name')].map((n) => n.textContent);
+check('every artist tag is listed, A to Z, numbers in number order', dirNames().join() === 'Aasha,Beta 10,Mira Solace,Zephyr Quill', dirNames().join());
+check('the count says how many', /4 artists/.test(document.querySelector('.page-head')?.textContent ?? ''));
+const zRow = [...document.querySelectorAll('.directory-rows .row-item')].find((r) => /Zephyr Quill/.test(r.textContent));
+check('a row says what kinds of file and how many', /2 audio · 1 video · 1 document/.test(zRow?.textContent ?? '') && /4 files · 2 folders/.test(zRow?.textContent ?? ''), zRow?.textContent);
+check('and opens that artist’s page', zRow?.getAttribute('href') === '/artists/name/Zephyr%20Quill', zRow?.getAttribute('href'));
+const layoutBtn = (label) => [...document.querySelectorAll('[aria-label="Layout"] button')].find((b) => b.textContent.trim() === label);
+check('List or Blocks: the person chooses', !!layoutBtn('List') && !!layoutBtn('Blocks') && layoutBtn('List')?.getAttribute('aria-pressed') === 'true');
+await press(layoutBtn('Blocks'), 'Blocks');
+check('Blocks shows a block per artist', document.querySelectorAll('.directory-cards .directory-card').length === 4 && !document.querySelector('.directory-rows'));
+check('and is remembered', localStorage.getItem('gcloud.directory.layout') === 'blocks');
+await mount(el(DirectoryList, { kind: 'artists' }));
+check('next time it opens as blocks', document.querySelectorAll('.directory-card').length === 4);
+await press(layoutBtn('List'), 'List');
+await press(document.querySelector('[aria-label="Sort artists"]'), 'sort artists');
+const sortLabels = [...document.querySelectorAll('.select-menu .select-option-label')].map((o) => o.textContent);
+check('a sort list keeps its own order', sortLabels.join(' | ') === 'Name — A to Z | Name — Z to A | Most files first | Fewest files first', sortLabels.join(' | '));
+await press([...document.querySelectorAll('.select-option')].find((o) => /Z to A/.test(o.textContent)), 'Z to A');
+check('Z to A turns the list round', dirNames().join() === 'Zephyr Quill,Mira Solace,Beta 10,Aasha', dirNames().join());
+await press(document.querySelector('[aria-label="Sort artists"]'), 'sort artists');
+await press([...document.querySelectorAll('.select-option')].find((o) => /Most files/.test(o.textContent)), 'Most files');
+check('Most files first', dirNames()[0] === 'Zephyr Quill' && dirNames()[1] === 'Beta 10', dirNames().join());
+await press(document.querySelector('.check-line input'), 'Only with files');
+check('Only with files leaves out a name nothing is about', !dirNames().includes('Aasha') && dirNames().length === 3, dirNames().join());
+await press(document.querySelector('.check-line input'), 'Only with files');
+await typeInto(document.querySelector('input[aria-label="Filter artists"]'), 'quill', 'filter');
+await wait(220);
+check('the filter narrows by name', dirNames().join() === 'Zephyr Quill', dirNames().join());
+
+await mountAt(el(DirectoryDetail, { kind: 'artists' }), '/artists/name/:name', '/artists/name/Zephyr%20Quill');
+await wait(120);
+check('an artist’s page is headed with the name', document.querySelector('.directory-head h1')?.textContent === 'Zephyr Quill', document.querySelector('.directory-head h1')?.textContent);
+check('says it is an Artist tag, and how many files and folders', /Artist tag/.test(document.querySelector('.directory-head')?.textContent ?? '')
+  && /Files\s*4/.test(document.querySelector('.directory-head')?.textContent ?? '') && /Folders\s*2/.test(document.querySelector('.directory-head')?.textContent ?? ''),
+  document.querySelector('.directory-head')?.textContent);
+const scoped = calls.filter((c) => c.path === '/search/grouped').at(-1)?.raw ?? '';
+check('its files are found like a search, scoped to the name', /about=Zephyr(\+|%20)Quill/.test(scoped), scoped);
+const inventoryCall = calls.filter((c) => c.path === '/search/inventory').at(-1)?.raw ?? '';
+check('with its folders and kinds of file above them', /about=Zephyr(\+|%20)Quill/.test(inventoryCall) && !!document.querySelector('.inventory, .search-inventory, [aria-label*="nventory"]'), inventoryCall);
+check('and a way back to every artist', document.querySelector('a[href="/artists"]')?.textContent.includes('All artists'));
+await mountAt(el(DirectoryDetail, { kind: 'artists' }), '/artists/name/:name', '/artists/name/Nobody%20Here');
+await wait(120);
+check('a name that is not there says so', /No artist called “Nobody Here”/.test(document.body.textContent), document.querySelector('.page')?.textContent.slice(0, 120));
+globalThis.fetch = baseFetch;
+
+console.log('\nDropdowns read A to Z');
+const opts = [
+  { value: '', label: 'Not set' }, { value: 'c', label: 'Cherry' }, { value: 'a', label: 'apple' },
+  { value: 'b10', label: 'Banana 10' }, { value: 'b9', label: 'Banana 9' }, { value: '__add', label: '+ Add a new one…' },
+];
+check('A to Z, whatever the case, numbers in number order; “Not set” first and “Add…” last',
+  sortOptions(opts).map((o) => o.label).join(' | ') === 'Not set | apple | Banana 9 | Banana 10 | Cherry | + Add a new one…',
+  sortOptions(opts).map((o) => o.label).join(' | '));
+const grouped = [
+  { value: 'v2', label: 'Reel', group: 'Video' }, { value: 'v1', label: 'Lyric video', group: 'Video' },
+  { value: 'a2', label: 'Stems', group: 'Audio' }, { value: 'a1', label: 'Master', group: 'Audio' },
+];
+check('in groups, each group A to Z and the groups where they were',
+  sortOptions(grouped).map((o) => `${o.group}:${o.label}`).join(' | ') === 'Video:Lyric video | Video:Reel | Audio:Master | Audio:Stems',
+  sortOptions(grouped).map((o) => `${o.group}:${o.label}`).join(' | '));
+await mount(el(Select, { value: '', onChange: () => {}, options: opts, ariaLabel: 'Fruit' }));
+await press(document.querySelector('[aria-label="Fruit"]'), 'Fruit');
+const shownOpts = [...document.querySelectorAll('.select-menu .select-option-label')].map((o) => o.textContent);
+check('every dropdown shows them so', shownOpts.join(' | ') === 'Not set | apple | Banana 9 | Banana 10 | Cherry | + Add a new one…', shownOpts.join(' | '));
+await mount(el(Select, { value: '', onChange: () => {}, options: opts, ariaLabel: 'Fruit', keepOrder: true }));
+await press(document.querySelector('[aria-label="Fruit"]'), 'Fruit');
+check('unless its order is the point', [...document.querySelectorAll('.select-menu .select-option-label')].map((o) => o.textContent)[1] === 'Cherry');
+await act(async () => { document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+
+console.log('\nTags: A to Z, Z to A, and one search over them all');
+localStorage.removeItem('gcloud.tags.order');
+// A Song list long enough to get a search box of its own.
+const tagsBefore = FIXTURES['/tags'];
+const longSongs = ['Aaona', 'Ankahee Baatein', 'Awargi', 'Beghar', 'Bemazaa', 'Chamkila Chand', 'Dil Se', 'Kabira', 'Zara Zara',
+  'Tum Hi Ho', 'Kesariya', 'Raataan Lambiyan', 'Ilahi', 'Phir Le Aaya Dil', 'Agar Tum Saath Ho', 'Channa Mereya'];
+FIXTURES['/tags'] = { ...tagsBefore, sections: tagsBefore.sections.map((x) => (x.group === 'Song' ? { ...x, names: longSongs, searchable: true } : x)) };
+qc.removeQueries({ queryKey: ['tag-sections'] });
+let tagged = [];
+await mount(el(TagPicker, { value: ['Sonu Nigam'], onChange: (v) => { tagged = v; } }));
+await wait(60);
+const sectionChips = (group) => {
+  const head = [...document.querySelectorAll('.eyebrow')].find((e) => e.textContent.startsWith(group));
+  return [...(head?.parentElement?.parentElement?.querySelectorAll('.wrap-gap .chip:not(.chip-more)') ?? [])].map((c) => c.textContent);
+};
+const orderBtn = (label) => [...document.querySelectorAll('[aria-label="Tag order"] [role="radio"]')].find((b) => b.textContent === label);
+check('the tags offer A–Z and Z–A', !!orderBtn('A–Z') && !!orderBtn('Z–A') && orderBtn('A–Z')?.getAttribute('aria-checked') === 'true');
+check('A–Z to start with, what is on the file kept first', sectionChips('Artist').join() === 'Sonu Nigam,Hariharan,Raju Singh', sectionChips('Artist').join());
+await press(orderBtn('Z–A'), 'Z–A');
+check('Z–A turns every section round', sectionChips('Artist').join() === 'Sonu Nigam,Raju Singh,Hariharan' && sectionChips('Mood / theme').join() === 'Sad,Romantic',
+  `${sectionChips('Artist').join()} / ${sectionChips('Mood / theme').join()}`);
+check('and is remembered', localStorage.getItem('gcloud.tags.order') === 'za');
+await press(orderBtn('A–Z'), 'A–Z');
+const allBox = document.querySelector('input[aria-label="Search all tags"]');
+check('one box searches every section at once', !!allBox);
+await typeInto(allBox, 'launch', 'Search all tags');
+const visibleSections = () => [...document.querySelectorAll('.eyebrow')].map((e) => e.textContent.split(' · ')[0]).filter((t) => t !== 'Custom tag');
+check('sections with nothing matching step aside', !visibleSections().includes('Mood / theme'), visibleSections().join());
+check('and the matches show in every section that has them',
+  sectionChips('Event').join() === 'NMACC Launch event,Zed Launch Week' && sectionChips('Song').length === 0,
+  `${sectionChips('Event').join()} | ${visibleSections().join()}`);
+check('what is on the file stays in sight', sectionChips('Artist').includes('Sonu Nigam'), sectionChips('Artist').join());
+await typeInto(allBox, 'nothing like this', 'Search all tags');
+check('nothing anywhere: says so, and offers to make it a tag', /No tag matches “nothing like this”/.test(document.body.textContent)
+  && !![...document.querySelectorAll('button')].find((b) => /Make it a tag/.test(b.textContent)));
+await press([...document.querySelectorAll('button')].find((b) => /Make it a tag/.test(b.textContent)), 'Make it a tag');
+check('which puts it in the custom tag box', document.querySelector('input[placeholder="e.g. Launch Week"]')?.value === 'nothing like this');
+await typeInto(document.querySelector('input[aria-label="Search all tags"]'), '', 'Search all tags');
+const songBox = document.querySelector('input[aria-label="Search Song tags"]');
+check('a long section keeps its own search', !!songBox);
+await typeInto(songBox, 'dil', 'Search Song tags');
+check('which narrows that section alone', sectionChips('Song').join() === 'Dil Se,Phir Le Aaya Dil' && sectionChips('Artist').length === 3, `${sectionChips('Song').join()} / ${sectionChips('Artist').join()}`);
+await typeInto(document.querySelector('input[aria-label="Search all tags"]'), 'phir', 'Search all tags');
+check('and works with the search over every section', sectionChips('Song').join() === 'Phir Le Aaya Dil', sectionChips('Song').join());
+FIXTURES['/tags'] = tagsBefore;
+qc.removeQueries({ queryKey: ['tag-sections'] });
+
+await mount(el(ManageTags));
+await wait(60);
+const manageOrder = (label) => [...document.querySelectorAll('[aria-label="Tag order"] [role="radio"]')].find((b) => b.textContent === label);
+const manageShown = () => [...document.querySelectorAll('.page .panel button[aria-expanded] span:nth-child(2)')].map((n) => n.textContent);
+check('Manage tags: A–Z, Z–A and Search all tags', !!manageOrder('A–Z') && !!manageOrder('Z–A') && !!document.querySelector('input[aria-label="Search all tags"]'));
+await press(manageOrder('Z–A'), 'Z–A');
+check('Z–A there too', manageShown().join() === 'Romantic,Sonu,Raju', manageShown().join());
+await press(manageOrder('A–Z'), 'A–Z');
+check('and back', manageShown().join() === 'Romantic,Raju,Sonu', manageShown().join());
+localStorage.removeItem('gcloud.tags.order');
+delete FIXTURES['/directory/artists'];
+delete FIXTURES['/directory/artists/Zephyr%20Quill'];
+}
 await act(async () => { root.unmount(); });
 console.error = origError;
 const real = errors.filter((e) => !/not wrapped in act|ReactDOMTestUtils/.test(e));

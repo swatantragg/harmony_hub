@@ -5,7 +5,10 @@ import { pipeline } from 'node:stream/promises';
 import { assetContext, db } from '../db.js';
 import { verifyFileToken } from '../services/signing.js';
 import { contentDisposition, dispositionFor, safeContentType } from '../services/storage.js';
-import { downloadResponse, driveErrorCode, isNotFound } from '../storage/drive.js';
+import {
+  downloadResponse, driveErrorCode, isNotFound, thumbnailResponse,
+} from '../storage/drive.js';
+import { getJob } from '../services/clips.js';
 import { problem } from '../middleware/auth.js';
 import { record } from '../services/audit.js';
 import { hasExpired } from '../util/shares.js';
@@ -89,9 +92,93 @@ function verify(req, res) {
   }
   return grant;
 }
+// ── Preview pictures ────────────────────────────────────────────────────────
+// Drive's thumbnails, kept a while in memory: opening the same picture again,
+// or the next person opening it, does not go back to Drive. Bounded by bytes,
+// oldest out first.
+const THUMB_CACHE_BYTES = 32 * 1024 * 1024;
+const THUMB_TTL_MS = 30 * 60 * 1000;
+const thumbs = new Map();
+let thumbBytes = 0;
+
+function rememberThumb(key, entry) {
+  if (entry.body.length > 4 * 1024 * 1024) return;
+  if (thumbs.has(key)) thumbBytes -= thumbs.get(key).body.length;
+  thumbs.delete(key);
+  thumbs.set(key, entry);
+  thumbBytes += entry.body.length;
+  for (const [k, v] of thumbs) {
+    if (thumbBytes <= THUMB_CACHE_BYTES) break;
+    thumbs.delete(k);
+    thumbBytes -= v.body.length;
+  }
+}
+
+function cachedThumb(key) {
+  const hit = thumbs.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > THUMB_TTL_MS) {
+    thumbs.delete(key);
+    thumbBytes -= hit.body.length;
+    return null;
+  }
+  return hit;
+}
+
+/** The thumbnail, when Drive has one. False sends the caller on to the original. */
+async function serveThumb(req, res, grant) {
+  const key = `${grant.fileId}|${grant.thumb}`;
+  let hit = cachedThumb(key);
+  if (!hit) {
+    const upstream = await thumbnailResponse(grant.fileId, grant.thumb, { signal: AbortSignal.timeout(15_000) })
+      .catch(() => null);
+    if (!upstream) return false;
+    const body = Buffer.from(await upstream.arrayBuffer().catch(() => new ArrayBuffer(0)));
+    if (!body.length) return false;
+    hit = { body, type: upstream.headers.get('content-type') || 'image/jpeg', at: Date.now() };
+    rememberThumb(key, hit);
+  }
+  harden(res);
+  // The link itself expires with the preview; within that, the browser may
+  // keep the picture rather than ask again every time the file is opened.
+  res.setHeader('cache-control', 'private, max-age=600');
+  res.setHeader('content-type', safeContentType(hit.type));
+  res.setHeader('content-disposition', contentDisposition(grant.filename, { inline: true }));
+  res.setHeader('content-length', String(hit.body.length));
+  res.status(200).end(req.method === 'HEAD' ? undefined : hit.body);
+  return true;
+}
+
+// ── Cut chapters ────────────────────────────────────────────────────────────
+
+function serveClip(_req, res, grant) {
+  const job = getJob(grant.clipId);
+  harden(res);
+  if (!job || job.assetId !== grant.assetId || job.status !== 'ready' || !job.file) {
+    return problem(res, 410, 'Gone', 'This chapter download has expired. Ask for it again from the file.');
+  }
+  res.setHeader('content-type', job.contentType);
+  res.setHeader('content-disposition', contentDisposition(job.filename, { inline: false }));
+  res.sendFile(job.file, { acceptRanges: true, cacheControl: false, lastModified: false, dotfiles: 'allow' }, (err) => {
+    if (err && !res.headersSent) problem(res, 410, 'Gone', 'This chapter download has expired. Ask for it again from the file.');
+  });
+  return undefined;
+}
+
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
 filesRouter.get('/:token', async (req, res) => {
   const grant = verify(req, res);
   if (!grant) return;
+
+  if (grant.purpose === 'clip') return serveClip(req, res, grant);
+  // The cutter's own read of the source, from this machine only. A copy of the
+  // link carried anywhere else is no download link.
+  if (grant.purpose === 'clip-source' && !LOOPBACK.has(req.socket?.remoteAddress ?? '')) {
+    harden(res);
+    return problem(res, 403, 'Forbidden', 'This link is not valid.');
+  }
+  if (grant.thumb && !req.headers.range && await serveThumb(req, res, grant)) return;
 
   const controller = new AbortController();
   res.on('close', () => { if (!res.writableEnded) controller.abort(); });
@@ -136,6 +223,11 @@ filesRouter.get('/:token', async (req, res) => {
 filesRouter.head('/:token', async (req, res) => {
   const grant = verify(req, res);
   if (!grant) return;
+  if (grant.purpose === 'clip') return serveClip(req, res, grant);
+  if (grant.purpose === 'clip-source' && !LOOPBACK.has(req.socket?.remoteAddress ?? '')) {
+    harden(res);
+    return problem(res, 403, 'Forbidden', 'This link is not valid.');
+  }
   try {
     const upstream = await downloadResponse(grant.fileId, { range: 'bytes=0-0' });
     const total = Number(String(upstream.headers.get('content-range') || '').split('/')[1] || 0);

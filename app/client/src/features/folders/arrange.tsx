@@ -107,6 +107,7 @@ export function ArrangeSelect<T extends string>({
         onChange={(v) => onChange(v as T)}
         options={pairs(kind === 'folders' ? FOLDER_SORTS : FILE_SORTS)}
         ariaLabel={kind === 'folders' ? 'Arrange folders' : 'Arrange files'}
+        keepOrder
       />
     </span>
   );

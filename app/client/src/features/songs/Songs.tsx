@@ -1,87 +1,21 @@
 import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft, Disc3, AlertTriangle, Trash2, Music2, Film, Image as ImageIcon, FileText,
 } from 'lucide-react';
 import { api } from '../../lib/api';
-import { CardSkeletons, EmptyState, Skeleton, useDebounced } from '../../components/ui';
+import { CardSkeletons, EmptyState, Skeleton } from '../../components/ui';
 import { LIST_PAGE_SIZES, Pagination, usePaged } from '../../components/Pagination';
 import { AssetList } from '../assets/AssetCard';
 import { AssetDrawer } from '../assets/AssetDrawer';
 import { bytes, date, pluralise } from '../../lib/format';
-import type { Asset, SongDetail, SongRow, Family } from '../../lib/types';
+import type { Asset, SongDetail, Family } from '../../lib/types';
 import { useSession } from '../../app/session';
 
 const FAMILY_ICON: Record<string, typeof Music2> = { Audio: Music2, Video: Film, Image: ImageIcon, Document: FileText };
 const FAMILY_ORDER: Family[] = ['Audio', 'Video', 'Image', 'Document'];
 
-export function SongList() {
-  const [q, setQ] = useState('');
-  const debounced = useDebounced(q);
-  const navigate = useNavigate();
-  const { data, isLoading } = useQuery({
-    queryKey: ['songs', debounced],
-    queryFn: () => api<{ data: SongRow[] }>(`/songs${debounced ? `?q=${encodeURIComponent(debounced)}` : ''}`),
-  });
-
-  const paged = usePaged(data?.data ?? [], { initialSize: 24, resetKey: debounced });
-
-  return (
-    <div className="page stack-4">
-      <div className="page-head">
-        <h1 className="t-h1">Songs</h1>
-        <div className="searchbar" style={{ maxWidth: 380, marginTop: 16 }}>
-          <Disc3 size={17} color="var(--ink-3)" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by title" aria-label="Filter songs" />
-        </div>
-      </div>
-
-      {isLoading ? (
-        <Skeleton h={300} />
-      ) : (
-        <div className="panel" style={{ overflow: 'hidden' }}>
-          <div className="table-scroll">
-            <table className="tbl">
-              <thead>
-                <tr><th>Song</th><th>Artist</th><th>Language</th><th>Mood</th><th>Released</th><th>Files</th><th /></tr>
-              </thead>
-              <tbody>
-                {paged.rows.map((s) => (
-                  <tr key={s._id} onClick={() => navigate(`/songs/${s._id}`)}>
-                    <td style={{ fontWeight: 600 }}>{s.title}</td>
-                    <td className="t-small">{s.artistName}</td>
-                    <td className="t-small">{s.language}</td>
-                    <td className="t-small">{s.mood}</td>
-                    <td className="t-small">{date(s.releaseDate)}</td>
-                    <td className="t-small" style={{ fontFamily: 'var(--mono)' }}>{s.assetCount}</td>
-                    <td>
-                      {(s.needsAttention ?? 0) > 0 && (
-                        <span className="badge" data-status="MISSING" title="Some files on this song need attention">
-                          <AlertTriangle size={11} /> {s.needsAttention}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <div className="panel-body" style={{ paddingTop: 0 }}>
-            <Pagination {...paged.bind} noun="song" sizes={LIST_PAGE_SIZES} />
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/**
- * One family's files on a release, paged on its own.
- *
- * Its own component rather than a loop body, because each section needs its own
- * page position and a hook cannot be called inside a map.
- */
 function FamilySection({
   family, assets, artistId, openAsset, onOpen,
 }: {
@@ -178,7 +112,7 @@ export function SongDetailPage() {
         <EmptyState
           icon={<Disc3 size={26} />}
           title="No files on this song yet"
-          body="Put its files in Google Drive, then pick this song in each file’s Edit details."
+          body="Put its files in Google Drive, then pick this song from Edit file in each file’s ⋮ menu."
           action={<Link className="btn btn-spark" to="/review">Open the review list</Link>}
         />
       ) : (

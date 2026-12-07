@@ -150,6 +150,8 @@ export interface AssetSearch {
   shotFrom: string;
   shotTo: string;
   setShootRange: (from: string, to: string) => void;
+  /** Fixed by the page, not by the person: an artist's name on their page, say. */
+  pinned: Record<string, string>;
 }
 
 /** A YYYY-MM-DD day from the address, or '' when it is not one. */
@@ -205,7 +207,8 @@ export function useAssetSearch(
 
   // Grouping only earns its place when there is a term to group and no family
   // has already been picked — a single-family search would be one section.
-  const canGroup = Boolean(q.trim()) && selected.family.length === 0 && !('family' in pinned);
+  // An artist's, song's or event's page (`about`) is grouped like a search for it.
+  const canGroup = (Boolean(q.trim()) || Boolean(pinned.about)) && selected.family.length === 0 && !('family' in pinned);
   const grouped = canGroup && params.get('view') !== 'list';
 
   const { data, isLoading, isFetching } = useQuery({
@@ -354,6 +357,7 @@ export function useAssetSearch(
     shotFrom,
     shotTo,
     setShootRange,
+    pinned,
   };
 }
 
@@ -513,6 +517,7 @@ export function SearchActions({
         onChange={setSort}
         options={pairs(SORTS)}
         ariaLabel="Sort results"
+        keepOrder
       />
     </>
   );

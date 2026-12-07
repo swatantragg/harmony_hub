@@ -161,6 +161,7 @@ export function useTagListExport(enabled: boolean): {
           onChange={(v) => setOrder(v as TagListOrder)}
           options={ORDERS.map(([value, label]) => ({ value, label }))}
           ariaLabel="Order of the tags"
+          keepOrder
         />
       </div>
 

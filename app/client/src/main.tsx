@@ -18,8 +18,9 @@ import { Login } from './features/auth/Login';
 import { SetPassword } from './features/auth/SetPassword';
 import { Profile } from './features/auth/Profile';
 import { Dashboard } from './features/home/Dashboard';
-import { ArtistDetail, ArtistList } from './features/artists/Artists';
-import { SongDetailPage, SongList } from './features/songs/Songs';
+import { ArtistDetail } from './features/artists/Artists';
+import { SongDetailPage } from './features/songs/Songs';
+import { DirectoryDetail, DirectoryList } from './features/directory/Directory';
 import { FolderDetail, FolderList } from './features/folders/Folders';
 import { Review } from './features/review/Review';
 import { ShareManager } from './features/shares/ShareManager';
@@ -80,10 +81,16 @@ function App() {
       <Route element={<RequireAuth><Shell /></RequireAuth>}>
         <Route index element={<Dashboard />} />
         <Route path="search" element={<Navigate to="/" replace />} />
-        <Route path="artists" element={<ArtistList />} />
+        {/* Artists, Songs and Events list every name in that tag section; a
+            name opens everything about it. A release's own page stays at its id. */}
+        <Route path="artists" element={<DirectoryList kind="artists" key="artists" />} />
+        <Route path="artists/name/:name" element={<DirectoryDetail kind="artists" key="artists" />} />
         <Route path="artists/:id" element={<ArtistDetail />} />
-        <Route path="songs" element={<SongList />} />
+        <Route path="songs" element={<DirectoryList kind="songs" key="songs" />} />
+        <Route path="songs/name/:name" element={<DirectoryDetail kind="songs" key="songs" />} />
         <Route path="songs/:id" element={<SongDetailPage />} />
+        <Route path="events" element={<DirectoryList kind="events" key="events" />} />
+        <Route path="events/name/:name" element={<DirectoryDetail kind="events" key="events" />} />
         <Route path="folders" element={<FolderList />} />
         <Route path="folders/:id" element={<FolderDetail />} />
         {/* Retired in SK-V4.7.0. Kept as a redirect so bookmarks, pinned

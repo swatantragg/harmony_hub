@@ -14,6 +14,39 @@ export interface SelectOption {
   search?: string;
   /** Kept in a searchable list whatever is typed, like "New folder…". */
   pinned?: boolean;
+  /** Stays where it is when the list is put in A–Z order, like "Add a new type…". */
+  fixed?: boolean;
+}
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
+/**
+ * Stays put in A–Z order: the blank choice ("Not set", "Every action"), a
+ * pinned row, one marked fixed, and an action row ("+ New section…").
+ */
+const staysPut = (o: SelectOption) => o.value === '' || o.pinned || o.fixed || /^[+＋]/.test(o.label);
+
+/**
+ * Every dropdown reads A to Z. Within each run of one group the options are
+ * sorted by label; the groups keep their order, and the rows that stay put
+ * keep their places, so "Not set" is still first and "Add…" still last.
+ */
+export function sortOptions(options: SelectOption[]): SelectOption[] {
+  const out = [...options];
+  let start = 0;
+  while (start < out.length) {
+    let end = start;
+    while (end < out.length && out[end].group === out[start].group) end += 1;
+    const slots: number[] = [];
+    const movable: SelectOption[] = [];
+    for (let i = start; i < end; i += 1) {
+      if (!staysPut(out[i])) { slots.push(i); movable.push(out[i]); }
+    }
+    movable.sort((a, b) => collator.compare(a.label, b.label) || collator.compare(a.search ?? '', b.search ?? ''));
+    slots.forEach((at, k) => { out[at] = movable[k]; });
+    start = end;
+  }
+  return out;
 }
 
 const GAP = 6;
@@ -81,8 +114,8 @@ export function useAnchored(
   return pos;
 }
 export function Select({
-  value, onChange, options, placeholder = 'Choose…', ariaLabel, id, style, className = '',
-  disabled = false, searchable = false, searchPlaceholder = 'Search…', onSearchChange,
+  value, onChange, options: given, placeholder = 'Choose…', ariaLabel, id, style, className = '',
+  disabled = false, searchable = false, searchPlaceholder = 'Search…', onSearchChange, keepOrder = false,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -98,7 +131,13 @@ export function Select({
   searchPlaceholder?: string;
   /** Told what is typed in the search box, so options can be built from it. */
   onSearchChange?: (term: string) => void;
+  /**
+   * Shows the options as given rather than A to Z — for lists whose order is
+   * the point: ways of sorting, page sizes.
+   */
+  keepOrder?: boolean;
 }) {
+  const options = useMemo(() => (keepOrder ? given : sortOptions(given)), [given, keepOrder]);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const [term, setTerm] = useState('');

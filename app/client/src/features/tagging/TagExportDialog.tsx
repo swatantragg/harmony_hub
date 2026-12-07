@@ -256,6 +256,7 @@ export function TagExportDialog({
                 onChange={(v) => setOrder(v as TagExportOrder)}
                 options={TAG_EXPORT_ORDERS.map(([value, label]) => ({ value, label }))}
                 ariaLabel="Order of the rows"
+                keepOrder
               />
             </div>
 

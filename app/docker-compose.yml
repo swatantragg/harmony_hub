@@ -12,6 +12,9 @@ services:
       PORT: 8100
       CLIENT_DIST: /app/client/dist
       MONGODB_URI: ${DOCKER_MONGODB_URI:-${MONGODB_URI}}
+      # Chapters cut for download wait here until fetched (minutes, then swept).
+      # /tmp is a 64 MB tmpfs: too small for a cut of a long video.
+      CLIP_DIR: /app/clips
     ports:
       - '127.0.0.1:8100:8100'
     extra_hosts:
@@ -31,6 +34,7 @@ services:
         hard: 8192
     volumes:
       - ./secrets:/app/secrets:ro
+      - clips:/app/clips
     depends_on:
       mongo:
         condition: service_healthy
@@ -120,6 +124,7 @@ services:
       retries: 3
 
 volumes:
+  clips:
   mongo-data:
   clamav-db:
   caddy-data:

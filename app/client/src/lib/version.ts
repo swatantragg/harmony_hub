@@ -1,1 +1,1 @@
-export const BUILD_TAG = 'SK-V6.2.2';
+export const BUILD_TAG = 'SK-V6.2.4';
