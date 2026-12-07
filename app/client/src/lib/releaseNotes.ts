@@ -17,6 +17,14 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: 'SK-V6.2.5',
+    date: '2026-12-07',
+    headline: 'Click the version number to see what changed.',
+    highlights: [
+      'The version in the sidebar, above your name, is now a button. It opens What’s new: what this version changed, and every earlier version below it — click one to unfold it. The version on the sign-in page does the same.',
+    ],
+  },
+  {
     version: 'SK-V6.2.4',
     date: '2026-12-07',
     headline: 'Artists, Songs and a new Events page list every name tagged in that section and open everything about it; time stamps warn as soon as a time runs past the end, and can be copied and pasted as a list.',

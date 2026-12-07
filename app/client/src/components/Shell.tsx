@@ -13,7 +13,7 @@ import { Tour } from './Tour';
 import { useSession, tour } from '../app/session';
 import { api } from '../lib/api';
 import { initials, relative } from '../lib/format';
-import { BUILD_TAG } from '../lib/version';
+import { VersionButton } from './VersionDialog';
 import { syncStatus, useDriveSync, useSyncOnFocus, useSyncStore } from '../lib/sync';
 import { pluralise } from '../lib/format';
 import { SyncDock } from './SyncDock';
@@ -195,7 +195,7 @@ export function Shell() {
 
         <div className="sidebar-foot">
           {/* The version, just above whoever is signed in. */}
-          <div className="build-tag" title={`GCloud ${BUILD_TAG}`}>{BUILD_TAG}</div>
+          <VersionButton onOpen={() => setNavOpen(false)} />
           <UserMenu
             name={user?.name ?? ''}
             role={user?.role ?? ''}

@@ -845,10 +845,30 @@ body:has(.shell) .pwa-dock { left: calc(var(--nav-w, var(--sidebar-w)) + 16px); 
 
 /* The version, in the sidebar just above whoever is signed in. */
 .build-tag {
-  padding: 2px 10px 8px; user-select: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  display: block; max-width: 100%; margin: 0 0 6px; padding: 2px 10px; border: none; border-radius: var(--r-sm);
+  background: none; text-align: left; cursor: pointer;
+  user-select: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   font-family: var(--mono); font-size: 12.5px; letter-spacing: .1em; font-weight: 500;
-  color: var(--ink-3); opacity: .7;
+  color: var(--ink-3); opacity: .7; transition: opacity var(--t-fast), color var(--t-fast), background var(--t-fast);
 }
+/* A button: clicking the version says what it changed. */
+.build-tag:hover { opacity: 1; color: var(--indigo); background: var(--surface-2); }
+.build-tag:focus-visible { opacity: 1; outline: 2px solid var(--indigo); outline-offset: 1px; }
+.build-tag.login-version { display: inline-block; margin: 0; }
+
+/* What's new: this version's notes, then every earlier one, folded. */
+.version-tag { font-family: var(--mono); letter-spacing: .06em; color: var(--indigo); }
+.version-headline { font-weight: 600; color: var(--ink); line-height: 1.5; margin: 0; }
+.version-notes {
+  margin: 10px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px;
+  color: var(--ink-2); line-height: 1.55;
+}
+.version-notes li { list-style: disc; overflow-wrap: anywhere; }
+.version-earlier { border: 1px solid var(--line); border-radius: var(--r-md); padding: 10px 14px; background: var(--surface); }
+.version-earlier[open] { background: var(--surface-2); }
+.version-earlier summary { cursor: pointer; line-height: 1.5; }
+.version-earlier summary:focus-visible { outline: 2px solid var(--indigo); outline-offset: 3px; border-radius: 4px; }
+.version-summary { display: block; color: var(--ink-2); margin-top: 2px; }
 .search-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
 .search-section-icon {
   width: 26px; height: 26px; border-radius: 8px; flex: none;
