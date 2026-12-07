@@ -158,6 +158,20 @@ const FIXTURES = {
     byKind: {}, totals: { groups: 0, files: 0, certainReclaimableBytes: 0, potentialReclaimableBytes: 0, crossFolderGroups: 0 },
     perceptualEnabled: false, thresholds: {},
   },
+  '/directory/artists': {
+    kind: 'artists', section: 'Artist', total: 2,
+    data: [
+      { key: 'mirasolace', name: 'Mira Solace', tagged: false, release: true, fileCount: 1, folderCount: 0, totalBytes: 4e6, byFamily: { Audio: 1 } },
+      { key: 'zephyrquill', name: 'Zephyr Quill', tagged: true, release: false, fileCount: 4, folderCount: 2, totalBytes: 1.6e7, byFamily: { Audio: 1, Video: 1, Image: 1, Document: 1 } },
+    ],
+  },
+  '/directory/artists/Zephyr%20Quill': {
+    kind: 'artists', section: 'Artist', key: 'zephyrquill', name: 'Zephyr Quill', tagged: true, release: false,
+    fileCount: 4, folderCount: 2, totalBytes: 1.6e7, byFamily: { Audio: 1, Video: 1, Image: 1, Document: 1 }, releaseId: null,
+  },
+  '/directory/events': { kind: 'events', section: 'Event', total: 1, data: [
+    { key: 'lanternfest2026', name: 'Lantern Fest 2026', tagged: true, release: false, fileCount: 1, folderCount: 1, totalBytes: 4e6, byFamily: { Video: 1 } },
+  ] },
   '/artists': {
     data: [{
       _id: 'artist_1', name: 'Raju Singh', slug: 'raju', genre: 'Punjabi', label: 'Northlight', city: 'Chandigarh',
@@ -201,7 +215,10 @@ try {
   const { ShareManager } = await server.ssrLoadModule('/src/features/shares/ShareManager.tsx');
   const { FolderList } = await server.ssrLoadModule('/src/features/folders/Folders.tsx');
   const { Dedupe } = await server.ssrLoadModule('/src/features/dedupe/Dedupe.tsx');
-  const { ArtistList } = await server.ssrLoadModule('/src/features/artists/Artists.tsx');
+  const { DirectoryList, DirectoryDetail } = await server.ssrLoadModule('/src/features/directory/Directory.tsx');
+  const ArtistsPage = () => React.createElement(DirectoryList, { kind: 'artists' });
+  const EventsPage = () => React.createElement(DirectoryList, { kind: 'events' });
+  const ArtistNamePage = () => React.createElement(DirectoryDetail, { kind: 'artists' });
   const { Review } = await server.ssrLoadModule('/src/features/review/Review.tsx');
   const { ManageTags } = await server.ssrLoadModule('/src/features/admin/ManageTags.tsx');
   const { ToastHost } = await server.ssrLoadModule('/src/components/ui.tsx');
@@ -235,7 +252,9 @@ try {
     { name: 'Share links', Page: ShareManager, path: '/', at: '/', expect: /Share links/ },
     { name: 'Folders', Page: FolderList, path: '/', at: '/', expect: /Folders/ },
     { name: 'Duplicates', Page: Dedupe, path: '/', at: '/', expect: /Duplicates/ },
-    { name: 'Artists', Page: ArtistList, path: '/', at: '/', expect: /Artists/ },
+    { name: 'Artists', Page: ArtistsPage, path: '/', at: '/', expect: /Artists[\s\S]*Mira Solace[\s\S]*Zephyr Quill/ },
+    { name: 'Events', Page: EventsPage, path: '/', at: '/', expect: /Events[\s\S]*Lantern Fest 2026/ },
+    { name: 'An artist’s page', Page: ArtistNamePage, path: '/artists/name/:name', at: '/artists/name/Zephyr%20Quill', expect: /Zephyr Quill[\s\S]*Artist[\s\S]*tag/ },
     { name: 'Review', Page: Review, path: '/', at: '/', expect: /Renamed from “old\.wav” to “track_2\.wav”/ },
     { name: 'Manage tags', Page: ManageTags, path: '/', at: '/', expect: /Download Excel/ },
   ];

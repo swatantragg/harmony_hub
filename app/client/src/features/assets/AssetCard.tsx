@@ -1,8 +1,11 @@
+import { useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { FileText, Film, Image as ImageIcon, Music2 } from 'lucide-react';
 import type { Asset, Family } from '../../lib/types';
 import { AvailabilityBadge, ReviewBadge, TagChip } from '../../components/ui';
 import { RowMenu } from '../../components/RowMenu';
 import { useAssetActions } from './assetActions';
+import { warmAsset } from './AssetPreview';
 import { bytes, duration } from '../../lib/format';
 import { CONTENT_STAGES } from '../../lib/assetTypes';
 import { isTimed, useDuration, useEnsureDurations } from '../../lib/durations';
@@ -70,6 +73,15 @@ export function AssetRow({
 }: { asset: Asset; onOpen: (a: Asset) => void; selected?: boolean; dense?: boolean; timed?: boolean }) {
   const Icon = FAMILY_ICON[asset.family];
   const { actions, dialogs } = useAssetActions(asset);
+  const qc = useQueryClient();
+  const hover = useRef<number | undefined>(undefined);
+  // Resting on a row gets the file ready to open: its details and preview
+  // link, and a picture's thumbnail. A pointer passing over does nothing.
+  const warm = () => {
+    window.clearTimeout(hover.current);
+    hover.current = window.setTimeout(() => warmAsset(qc, asset), 180);
+  };
+  const cool = () => window.clearTimeout(hover.current);
 
   const openIfFromRow = (e: React.MouseEvent<HTMLTableRowElement>) => {
     if (!e.currentTarget.contains(e.target as Node)) return;
@@ -77,7 +89,7 @@ export function AssetRow({
   };
 
   return (
-    <tr className={selected ? 'selected' : ''} onClick={openIfFromRow}>
+    <tr className={selected ? 'selected' : ''} onClick={openIfFromRow} onMouseEnter={warm} onMouseLeave={cool} onFocus={warm}>
       <td>
         <div className="row-tight">
           <span

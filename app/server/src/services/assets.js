@@ -1,4 +1,5 @@
 import { db, assetContext, folderOf } from '../db.js';
+import { chaptersOf } from './chapters.js';
 import { libraryUrl, staleness } from './storage.js';
 import { awaitingReview, reviewReason } from './review.js';
 import { fileFolderLinkOf, fileLinkOf } from './drive-links.js';
@@ -22,6 +23,9 @@ export function shape({ asset, song, artist, folder }) {
     contentStage: asset.contentStage || null,
     shootDate: asset.shootDate || null,
     remarks: asset.remarks ?? '',
+    // Where the file was put up for others (Edit details), and its chapters.
+    links: Array.isArray(asset.links) ? asset.links : [],
+    chapters: chaptersOf(asset),
     songId: song?._id ?? null,
     songTitle: song?.title ?? null,
     artistId: artist?._id ?? null,

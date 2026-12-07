@@ -19,6 +19,10 @@ import { AssetDrawer } from '../assets/AssetDrawer';
 import { pluralise } from '../../lib/format';
 import type { Asset } from '../../lib/types';
 import { InfoTip } from '../../components/InfoTip';
+import { TagOrderToggle, orderTags, useTagOrder } from '../tagging/tagOrder';
+
+/** Above this many tags a section gets a search box of its own. */
+const SECTION_SEARCH_AT = 14;
 
 /** How many files the inline preview pulls before it points at the search page. */
 const PREVIEW = 24;
@@ -247,6 +251,8 @@ function TagRow({
 
 export function ManageTags() {
   const [term, setTerm] = useState('');
+  const [sectionTerms, setSectionTerms] = useState<Record<string, string>>({});
+  const [order, setOrder] = useTagOrder();
   const [status, setStatus] = useState<TagStatus>('used');
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<ManagedTag | null>(null);
@@ -349,14 +355,26 @@ export function ManageTags() {
   const sections = useMemo(() => {
     const q = term.trim().toLowerCase();
     return (data?.sections ?? [])
-      .map((s) => ({
-        ...s,
-        all: tagTotals([s]),
-        tags: s.tags.filter((t) => statusFilter(status)(t) && (!q || t.name.toLowerCase().includes(q))),
-      }))
-      // An added section shows while empty, so tags can be moved into it.
-      .filter((s) => s.tags.length > 0 || (s.added && !q));
-  }, [data, term, status]);
+      .map((s) => {
+        const own = (sectionTerms[s.group] ?? '').trim().toLowerCase();
+        return {
+          ...s,
+          all: tagTotals([s]),
+          own,
+          tags: orderTags(
+            s.tags.filter((t) => {
+              const name = t.name.toLowerCase();
+              return statusFilter(status)(t) && (!q || name.includes(q)) && (!own || name.includes(own));
+            }),
+            order,
+            (t) => t.name,
+          ),
+        };
+      })
+      // An added section shows while empty, so tags can be moved into it; so
+      // does one whose own search found nothing, so that search can be undone.
+      .filter((s) => s.tags.length > 0 || (s.added && !q) || s.own);
+  }, [data, term, status, order, sectionTerms]);
 
   if (isPending) {
     return <div className="page stack-3"><Skeleton h={32} w="30%" /><Skeleton h={90} /><Skeleton h={260} /></div>;
@@ -403,10 +421,11 @@ export function ManageTags() {
               style={{ maxWidth: 220 }}
               value={term}
               onChange={(e) => setTerm(e.target.value)}
-              placeholder="Find a tag…"
-              aria-label="Find a tag"
+              placeholder="Search all tags…"
+              aria-label="Search all tags"
             />
           </div>
+          <TagOrderToggle order={order} onChange={setOrder} />
           <div className="seg" role="radiogroup" aria-label="Which tags to show">
             {TAG_STATUSES.map(([value, label]) => (
               <button
@@ -460,7 +479,7 @@ export function ManageTags() {
         </div>
       )}
 
-      {shown === 0 && !sections.some((s) => s.added) ? (
+      {shown === 0 && !sections.some((s) => s.added || s.own) ? (
         <EmptyState
           icon={<Tags size={26} />}
           title={term.trim() ? `Nothing matches “${term.trim()}”`
@@ -477,9 +496,22 @@ export function ManageTags() {
           <section key={section.group}>
             <div className="spread" style={{ marginBottom: 11, gap: 10, flexWrap: 'wrap' }}>
               <h2 className="t-h2">{section.group}</h2>
-              <div className="row-tight">
+              <div className="row-tight" style={{ flexWrap: 'wrap' }}>
+                {section.all.tags > SECTION_SEARCH_AT && (
+                  <span className="row-tight">
+                    <Search size={13} color="var(--ink-3)" aria-hidden />
+                    <input
+                      className="input"
+                      style={{ maxWidth: 190, padding: '6px 9px' }}
+                      value={sectionTerms[section.group] ?? ''}
+                      onChange={(e) => setSectionTerms((m) => ({ ...m, [section.group]: e.target.value }))}
+                      placeholder={`Search ${section.group.toLowerCase()}…`}
+                      aria-label={`Search ${section.group} tags`}
+                    />
+                  </span>
+                )}
                 <span className="t-small">
-                  {status === 'all' && !term.trim()
+                  {status === 'all' && !term.trim() && !section.own
                     ? `${section.all.inUse} of ${pluralise(section.all.tags, 'tag')} in use`
                     : `${pluralise(section.tags.length, 'tag')} shown · ${section.all.inUse} of ${section.all.tags} in use`}
                 </span>

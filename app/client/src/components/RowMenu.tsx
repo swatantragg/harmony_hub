@@ -2,22 +2,41 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { MoreVertical } from 'lucide-react';
+import { InfoTip } from './InfoTip';
 
 export interface RowAction {
   label: string;
-  icon: ReactNode;
-  onSelect: () => void;
+  icon?: ReactNode;
+  onSelect?: () => void;
   danger?: boolean;
   hidden?: boolean;
   disabled?: boolean;
   disabledReason?: string;
+  /** Unique within the menu, when two entries could share a label (two links). */
+  key?: string;
+  /** A small second line under the label: a link's site, say. */
+  hint?: string;
+  /** Opens this web address in a new tab, as a real link (middle-click, copy address). */
+  href?: string;
+  /** A heading over the entries after it, not something to click. */
+  heading?: boolean;
+  /** The "i" beside a heading. */
+  info?: ReactNode;
 }
 
 const MENU_WIDTH = 226;
 const GAP = 6;
 const EDGE = 8;
 
-export function RowMenu({ actions, label = 'More actions' }: { actions: RowAction[]; label?: string }) {
+export function RowMenu({
+  actions, label = 'More actions', trigger, triggerClassName = 'btn btn-ghost btn-icon row-menu-trigger',
+}: {
+  actions: RowAction[];
+  label?: string;
+  /** What the button shows. Default: ⋮. */
+  trigger?: ReactNode;
+  triggerClassName?: string;
+}) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const btn = useRef<HTMLButtonElement>(null);
@@ -86,14 +105,15 @@ export function RowMenu({ actions, label = 'More actions' }: { actions: RowActio
       <button
         ref={btn}
         type="button"
-        className="btn btn-ghost btn-icon row-menu-trigger"
+        className={triggerClassName}
         aria-label={label}
+        title={label}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={(e) => { e.stopPropagation(); e.preventDefault(); setOpen((v) => !v); }}
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <MoreVertical size={17} />
+        {trigger ?? <MoreVertical size={17} />}
       </button>
 
       {open && createPortal(
@@ -105,25 +125,62 @@ export function RowMenu({ actions, label = 'More actions' }: { actions: RowActio
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
         >
-          {shown.map((a, i) => (
-            <button
-              key={a.label}
-              type="button"
-              role="menuitem"
-              className={`row-menu-item ${a.danger ? 'danger' : ''} ${i > 0 && a.danger && !shown[i - 1].danger ? 'separated' : ''}`}
-              disabled={a.disabled}
-              title={a.disabled ? a.disabledReason : undefined}
-              onClick={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                setOpen(false);
-                a.onSelect();
-              }}
-            >
-              {a.icon}
-              {a.label}
-            </button>
-          ))}
+          {shown.map((a, i) => {
+            const key = a.key ?? a.label;
+            const separated = i > 0 && ((a.danger && !shown[i - 1].danger) || a.heading);
+            if (a.heading) {
+              return (
+                <div key={key} className={`row-menu-heading ${separated ? 'separated' : ''}`} role="presentation">
+                  {a.icon}
+                  <span className="grow">{a.label}</span>
+                  {a.info && <InfoTip label={`About ${a.label.toLowerCase()}`} className="sm" size={12}>{a.info}</InfoTip>}
+                </div>
+              );
+            }
+            const body = (
+              <>
+                {a.icon}
+                <span className="row-menu-text">
+                  <span>{a.label}</span>
+                  {a.hint && <span className="row-menu-hint">{a.hint}</span>}
+                </span>
+              </>
+            );
+            if (a.href) {
+              return (
+                <a
+                  key={key}
+                  role="menuitem"
+                  className="row-menu-item"
+                  href={a.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={a.href}
+                  onClick={(e) => { e.stopPropagation(); setOpen(false); }}
+                >
+                  {body}
+                </a>
+              );
+            }
+            return (
+              <button
+                key={key}
+                type="button"
+                role="menuitem"
+                className={`row-menu-item ${a.danger ? 'danger' : ''} ${separated ? 'separated' : ''}`}
+                disabled={a.disabled}
+                title={a.disabled ? a.disabledReason : undefined}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  setOpen(false);
+                  a.onSelect?.();
+                }}
+              >
+                {body}
+              </button>
+            );
+          })}
         </div>,
         document.body,
       )}

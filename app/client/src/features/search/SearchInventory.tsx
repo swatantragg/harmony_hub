@@ -51,8 +51,9 @@ export function SearchInventory({ search }: { search: AssetSearch }) {
       folderId: s.folder, review: s.review,
       shotFrom: search.shotFrom || undefined, shotTo: search.shotTo || undefined,
       match: search.matchAll ? 'all' : undefined,
+      ...search.pinned,
     };
-  }, [search.q, search.selected, search.matchAll, search.shotFrom, search.shotTo]);
+  }, [search.q, search.selected, search.matchAll, search.shotFrom, search.shotTo, JSON.stringify(search.pinned)]);
 
   const { data, isLoading } = useQuery({
     queryKey: ['search-inventory', query],
@@ -81,7 +82,7 @@ export function SearchInventory({ search }: { search: AssetSearch }) {
     byFamily.set(row.family, list);
   }
   const missingCount = data.types.expected - data.types.available;
-  const term = data.q;
+  const term = [search.pinned.about, data.q].filter(Boolean).join(' · ');
 
   return (
     <section className="panel inventory" aria-label="Content inventory">

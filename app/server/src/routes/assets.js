@@ -5,7 +5,13 @@ import { context, shape, validateName } from '../services/assets.js';
 import { markReviewed } from '../services/review.js';
 import { alert, record, notify } from '../services/audit.js';
 import * as storage from '../services/storage.js';
-import { APP_ORIGIN, ROOTS, TRASH_DAYS, TTL, VERIFY_BATCH_MAX } from '../config.js';
+import {
+  APP_ORIGIN, CLIPS, PORT, ROOTS, TRASH_DAYS, TTL, VERIFY_BATCH_MAX,
+} from '../config.js';
+
+/** How big a preview picture is on its long side. Sharp on a retina laptop's drawer. */
+const THUMB_PX = 1600;
+const THUMB_MIN_BYTES = 300 * 1024;
 import {
   CONTENT_STAGES, REMARKS_MAX, VERSION_LABELS, carriesLanguage, validShootDate,
 } from '../catalogue.js';
@@ -14,6 +20,12 @@ import { uuid } from '../util/crypto.js';
 import { LIMITS, fields, list, str } from '../util/validate.js';
 import { isLiveShare, neverExpires } from '../util/shares.js';
 import { fillDurations, isTimed, setDuration } from '../services/durations.js';
+import { cleanLinks } from '../services/links.js';
+import {
+  CHAPTERS_MAX, chaptersOf, cleanChapter, formatTime, newChapter,
+} from '../services/chapters.js';
+import * as clips from '../services/clips.js';
+import { mintFileToken } from '../services/signing.js';
 
 export const assetsRouter = express.Router();
 assetsRouter.use(authenticate);
@@ -336,8 +348,31 @@ assetsRouter.post('/:id/preview', requires('asset:download'), async (req, res) =
     assetId: ctx.asset.assetId,
     user: req.user,
   });
+  // A picture or a video gets a preview-sized picture too: Google Drive's own
+  // thumbnail, a few hundred KB, instead of a 12 MB original for a 400-pixel
+  // box. The page shows it at once and falls back to the original if Drive
+  // has no thumbnail (yet).
+  // A small picture is quicker whole than through Drive's thumbnailer; a video
+  // always gets its still, shown while the first frames load.
+  const mime = String(ctx.asset.mimeType ?? '');
+  const pictured = !ctx.asset.drive?.googleNative && !/svg/i.test(mime)
+    && (mime.startsWith('video/') || (mime.startsWith('image/') && Number(ctx.asset.drive?.sizeBytes ?? 0) > THUMB_MIN_BYTES));
+  const thumbUrl = pictured
+    ? storage.signedUrl({
+      fileId: ctx.asset.drive.fileId,
+      filename: ctx.asset.displayName,
+      mimeType: ctx.asset.mimeType,
+      inline: true,
+      expiresIn: TTL.preview,
+      purpose: 'preview',
+      assetId: ctx.asset.assetId,
+      user: req.user,
+      thumb: THUMB_PX,
+    })
+    : null;
   res.json({
     url,
+    thumbUrl,
     expiresIn: TTL.preview,
     contentType: ctx.asset.mimeType,
     inlineSupported: storage.isInlineSafe(ctx.asset.mimeType),
@@ -346,8 +381,241 @@ assetsRouter.post('/:id/preview', requires('asset:download'), async (req, res) =
   });
 });
 
+// ── Chapters ────────────────────────────────────────────────────────────────
+// Named stretches of an audio or video file. See services/chapters.js.
+
+const notTimed = (res) => problem(res, 422, 'Unprocessable Entity', 'Only audio and video files have chapters.');
+const noChapter = (res) => problem(res, 404, 'Not Found', 'That chapter is not on this file any more.');
+
+/**
+ * The file's length as far as anybody knows: Drive, the header, or a player.
+ * When the server has none yet, the length the person's own player read
+ * (`mediaDurationSec`, sent with the chapter) is what a chapter is held to —
+ * so a 23-second video does not take a chapter ending at 1:15.
+ */
+function lengthOf(asset, body = null) {
+  if (Number.isFinite(asset.durationSec) && asset.durationSec > 0) return asset.durationSec;
+  const seen = Number(body?.mediaDurationSec);
+  return Number.isFinite(seen) && seen > 0 && seen <= 48 * 3600 ? seen : null;
+}
+
+function saveChapters(ctx, list) {
+  ctx.asset.chapters = [...list].sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec || a.title.localeCompare(b.title));
+  ctx.asset.updatedAt = new Date().toISOString();
+  persist();
+  return ctx.asset.chapters;
+}
+
+const describeChapter = (c) => `“${c.title}” (${formatTime(c.startSec)}–${formatTime(c.endSec)})`;
+
+assetsRouter.get('/:id/chapters', (req, res) => {
+  const ctx = context(req.params.id);
+  if (!ctx) return notFound(res);
+  res.json({ chapters: chaptersOf(ctx.asset) });
+});
+
+assetsRouter.post('/:id/chapters', requires('asset:edit'), (req, res) => {
+  const ctx = context(req.params.id);
+  if (!ctx) return notFound(res);
+  if (!isTimed(ctx.asset)) return notTimed(res);
+  const list = chaptersOf(ctx.asset);
+  if (list.length >= CHAPTERS_MAX) {
+    return problem(res, 422, 'Unprocessable Entity', `A file can have at most ${CHAPTERS_MAX} chapters.`);
+  }
+  const check = cleanChapter(req.body, { durationSec: lengthOf(ctx.asset, req.body) });
+  if (check.problem) return problem(res, 422, 'Unprocessable Entity', check.problem);
+  const same = list.find((c) => c.startSec === check.value.startSec && c.endSec === check.value.endSec
+    && c.title.toLowerCase() === check.value.title.toLowerCase());
+  if (same) return problem(res, 409, 'Conflict', `${describeChapter(same)} is already on this file.`);
+
+  const chapter = newChapter(check.value, req.user);
+  const chapters = saveChapters(ctx, [...list, chapter]);
+  record(req, {
+    action: 'CHAPTER_CREATE', entity: 'asset', entityId: ctx.asset.assetId,
+    label: `Added the chapter ${describeChapter(chapter)} to ${ctx.asset.displayName}`,
+    after: { title: chapter.title, startSec: chapter.startSec, endSec: chapter.endSec },
+  });
+  res.status(201).json({ chapter, chapters });
+});
+
+// Several at once — a list pasted in, as "0:00 : 0:18 - Intro" lines the
+// client has already read. All or nothing: one that does not fit the file
+// refuses the lot, saying which, so nothing is half added. One already on the
+// file (or given twice) is skipped, not an error, so the same list pasted
+// twice adds nothing the second time.
+assetsRouter.post('/:id/chapters/bulk', requires('asset:edit'), (req, res) => {
+  const ctx = context(req.params.id);
+  if (!ctx) return notFound(res);
+  if (!isTimed(ctx.asset)) return notTimed(res);
+  const given = req.body?.chapters;
+  if (!Array.isArray(given) || given.length === 0) {
+    return problem(res, 422, 'Unprocessable Entity', 'Send chapters: [{ title, startSec, endSec }, …].');
+  }
+  if (given.length > CHAPTERS_MAX) {
+    return problem(res, 422, 'Unprocessable Entity', `A file can have at most ${CHAPTERS_MAX} chapters.`);
+  }
+  const length = lengthOf(ctx.asset, req.body);
+  const list = chaptersOf(ctx.asset);
+  const key = (c) => `${c.startSec}|${c.endSec}|${c.title.toLowerCase()}`;
+  const seen = new Set(list.map(key));
+  const problems = [];
+  const fresh = [];
+  let skipped = 0;
+  given.forEach((input, index) => {
+    const check = cleanChapter(input, { durationSec: length });
+    if (check.problem) { problems.push({ index, detail: check.problem }); return; }
+    if (seen.has(key(check.value))) { skipped += 1; return; }
+    seen.add(key(check.value));
+    fresh.push(check.value);
+  });
+  if (problems.length) {
+    const first = problems[0];
+    return problem(
+      res, 422, 'Unprocessable Entity',
+      `Line ${first.index + 1}: ${first.detail}${problems.length > 1 ? ` (and ${problems.length - 1} more)` : ''}`,
+      { problems },
+    );
+  }
+  if (list.length + fresh.length > CHAPTERS_MAX) {
+    return problem(res, 422, 'Unprocessable Entity', `A file can have at most ${CHAPTERS_MAX} chapters; it has ${list.length}.`);
+  }
+  const now = new Date().toISOString();
+  const added = fresh.map((c) => newChapter(c, req.user, now));
+  const chapters = added.length ? saveChapters(ctx, [...list, ...added]) : list;
+  if (added.length) {
+    record(req, {
+      action: 'CHAPTER_CREATE', entity: 'asset', entityId: ctx.asset.assetId,
+      label: `Added ${added.length} chapter${added.length === 1 ? '' : 's'} to ${ctx.asset.displayName} from a pasted list`,
+      after: { chapters: added.map((c) => ({ title: c.title, startSec: c.startSec, endSec: c.endSec })) },
+    });
+  }
+  res.status(added.length ? 201 : 200).json({ added: added.length, skipped, chapters });
+});
+
+assetsRouter.patch('/:id/chapters/:chapterId', requires('asset:edit'), (req, res) => {
+  const ctx = context(req.params.id);
+  if (!ctx) return notFound(res);
+  if (!isTimed(ctx.asset)) return notTimed(res);
+  const list = chaptersOf(ctx.asset);
+  const current = list.find((c) => c.id === req.params.chapterId);
+  if (!current) return noChapter(res);
+  const check = cleanChapter(req.body, { durationSec: lengthOf(ctx.asset, req.body), partial: true, current });
+  if (check.problem) return problem(res, 422, 'Unprocessable Entity', check.problem);
+
+  const before = { title: current.title, startSec: current.startSec, endSec: current.endSec };
+  const next = { ...current, ...check.value, updatedAt: new Date().toISOString(), updatedBy: req.user.sub };
+  const chapters = saveChapters(ctx, list.map((c) => (c.id === current.id ? next : c)));
+  record(req, {
+    action: 'CHAPTER_UPDATE', entity: 'asset', entityId: ctx.asset.assetId,
+    label: `Changed the chapter ${describeChapter(current)} on ${ctx.asset.displayName} to ${describeChapter(next)}`,
+    before, after: { title: next.title, startSec: next.startSec, endSec: next.endSec },
+  });
+  res.json({ chapter: next, chapters });
+});
+
+assetsRouter.delete('/:id/chapters/:chapterId', requires('asset:edit'), (req, res) => {
+  const ctx = context(req.params.id);
+  if (!ctx) return notFound(res);
+  const list = chaptersOf(ctx.asset);
+  const gone = list.find((c) => c.id === req.params.chapterId);
+  if (!gone) return noChapter(res);
+  const chapters = saveChapters(ctx, list.filter((c) => c.id !== gone.id));
+  record(req, {
+    action: 'CHAPTER_DELETE', entity: 'asset', entityId: ctx.asset.assetId,
+    label: `Removed the chapter ${describeChapter(gone)} from ${ctx.asset.displayName}`,
+    before: { title: gone.title, startSec: gone.startSec, endSec: gone.endSec },
+  });
+  res.json({ chapters });
+});
+
+/** A job as the browser sees it, with the link to fetch it once it is cut. */
+function clipBody(job, req) {
+  const body = clips.publicJob(job);
+  if (job.status === 'ready') {
+    body.url = storage.signedUrl({
+      fileId: job.fileId ?? 'clip',
+      filename: job.filename,
+      mimeType: job.contentType,
+      expiresIn: TTL.download,
+      purpose: 'clip',
+      assetId: job.assetId,
+      user: req.user,
+      clipId: job.id,
+    });
+  }
+  return body;
+}
+
+// Cut one chapter out of the file, to download on its own. Answers at once
+// with a job; GET /:id/clips/:jobId says how far it has got.
+assetsRouter.post('/:id/chapters/:chapterId/clip', requires('asset:download'), async (req, res) => {
+  const ctx = context(req.params.id);
+  if (!ctx) return notFound(res);
+  if (!isTimed(ctx.asset)) return notTimed(res);
+  const chapter = chaptersOf(ctx.asset).find((c) => c.id === req.params.chapterId);
+  if (!chapter) return noChapter(res);
+
+  const status = ctx.asset.availability?.status;
+  if (status === 'MISSING') return problem(res, 410, 'Gone', 'Google Drive has no file behind this record, so there is nothing to cut.');
+  if (status === 'TRASHED' || status === 'RESTORING') {
+    return problem(res, 409, 'Conflict', 'This file is in the Drive trash. Restore it before downloading a chapter.');
+  }
+  if (!ctx.asset.drive?.fileId || ctx.asset.drive?.googleNative) {
+    return problem(res, 422, 'Unprocessable Entity', 'This file has no audio or video in Google Drive to cut.');
+  }
+  if (chapter.endSec - chapter.startSec > CLIPS.maxSec) {
+    return problem(res, 422, 'Unprocessable Entity', `A chapter longer than ${formatTime(CLIPS.maxSec)} cannot be cut. Download the whole file instead.`);
+  }
+  if (!(await clips.ffmpegAvailable())) {
+    return problem(
+      res, 503, 'Service Unavailable',
+      'Cutting a chapter needs ffmpeg on the server, and it is not installed here. The Docker image includes it; on another machine install it (apt install ffmpeg / brew install ffmpeg). Chapters still play in the meantime.',
+    );
+  }
+
+  const { asset } = ctx;
+  const user = req.user;
+  let job;
+  try {
+    job = clips.startJob({
+      asset,
+      chapter,
+      userId: user.sub,
+      // Minted when the cut starts, not when it is queued, so a long queue
+      // cannot outlive the link. Loopback: ffmpeg reads through this server.
+      source: () => `http://127.0.0.1:${PORT}/api/files/${mintFileToken({
+        fileId: asset.drive.fileId,
+        filename: asset.displayName,
+        purpose: 'clip-source',
+        assetId: asset.assetId,
+        userId: user.sub,
+        tokenVersion: Number(user.tokenVersion ?? 0),
+        expiresIn: 3 * 60 * 60,
+      })}`,
+    });
+  } catch (err) {
+    return problem(res, err.status ?? 500, err.status === 429 ? 'Too Many Requests' : 'Internal Server Error', err.message);
+  }
+  record(req, {
+    action: 'CHAPTER_DOWNLOAD', entity: 'asset', entityId: asset.assetId,
+    label: `Downloaded the chapter ${describeChapter(chapter)} of ${asset.displayName}`,
+    meta: { jobId: job.id, startSec: chapter.startSec, endSec: chapter.endSec, format: job.plan.ext },
+  });
+  res.status(job.status === 'ready' ? 200 : 202).json(clipBody(job, req));
+});
+
+assetsRouter.get('/:id/clips/:jobId', requires('asset:download'), (req, res) => {
+  const ctx = context(req.params.id);
+  if (!ctx) return notFound(res);
+  const job = clips.getJob(req.params.jobId);
+  if (!job || job.assetId !== ctx.asset.assetId) {
+    return problem(res, 404, 'Not Found', 'That chapter download has expired. Ask for it again.');
+  }
+  res.json(clipBody(job, req));
+});
+
 const EDITABLE = [
-  'displayName', 'description', 'type', 'tags', 'version', 'language', 'contentStage', 'shootDate', 'remarks',
+  'displayName', 'description', 'type', 'tags', 'version', 'language', 'contentStage', 'shootDate', 'remarks', 'links',
 ];
 
 assetsRouter.patch('/:id', requires('asset:edit'), async (req, res) => {
@@ -379,6 +647,14 @@ assetsRouter.patch('/:id', requires('asset:edit'), async (req, res) => {
   if ('shootDate' in check.value) check.value.shootDate = check.value.shootDate || null;
   if ('remarks' in check.value) check.value.remarks = check.value.remarks ?? '';
 
+  // Where the file was put up for others to see. The whole list is sent, so
+  // taking one off is sending the list without it.
+  if ('links' in (req.body || {})) {
+    const links = cleanLinks(req.body.links, { previous: ctx.asset.links, user: req.user });
+    if (links.problem) return problem(res, 422, 'Unprocessable Entity', links.problem);
+    check.value.links = links.value;
+  }
+
   if (check.value.type != null && !allTypes().some((t) => t.type === check.value.type)) {
     return problem(res, 422, 'Unprocessable Entity', 'That is not an asset type in this library.');
   }
@@ -405,6 +681,11 @@ assetsRouter.patch('/:id', requires('asset:edit'), async (req, res) => {
     before[field] = ctx.asset[field];
     ctx.asset[field] = check.value[field];
     after[field] = check.value[field];
+  }
+  // The activity log reads better as the addresses alone.
+  if ('links' in after) {
+    before.links = (Array.isArray(before.links) ? before.links : []).map((l) => l?.url).filter(Boolean);
+    after.links = after.links.map((l) => l.url);
   }
   if (after.type) ctx.asset.family = resolveFamily(after.type);
   if (!carriesLanguage(ctx.asset.family) && ctx.asset.language) {

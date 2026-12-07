@@ -192,6 +192,7 @@ export function ShareManager() {
               onChange={(v) => setSort(v as ShareSort)}
               options={pairs(SHARE_SORTS)}
               ariaLabel="Sort links"
+              keepOrder
             />
             <Select
               style={{ width: 'auto' }}

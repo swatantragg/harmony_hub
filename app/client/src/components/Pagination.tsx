@@ -109,6 +109,7 @@ export function Pagination({
           onChange={(v) => onPageSize(Number(v))}
           options={sizes.map((n) => ({ value: String(n), label: sizeLabel(n) }))}
           ariaLabel={`How many ${plural} per page`}
+          keepOrder
         />
       </div>
 

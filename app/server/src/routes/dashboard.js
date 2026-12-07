@@ -9,6 +9,7 @@ import * as storage from '../services/storage.js';
 import { can } from '../catalogue.js';
 import { isLiveShare } from '../util/shares.js';
 import { fileListed } from '../services/listing.js';
+import { directoryNames } from '../services/directory.js';
 
 export const dashboardRouter = express.Router();
 dashboardRouter.use(authenticate);
@@ -73,8 +74,11 @@ dashboardRouter.get('/', async (req, res) => {
       crossFolderGroups: duplicates.totals.crossFolderGroups,
     },
     counts: {
-      artists: live(db.artists).length,
-      songs: live(db.songs).length,
+      // As many as the Artists and Songs pages list: the names in that tag
+      // section and the catalogue's releases, each once.
+      artists: directoryNames('artists').size,
+      songs: directoryNames('songs').size,
+      events: directoryNames('events').size,
       assets: rows.length,
       staleVerification: stale,
       activeShares,

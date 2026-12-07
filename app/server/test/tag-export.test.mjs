@@ -8,6 +8,7 @@ import test, { after, before, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { client, start, stop } from './harness.mjs';
 import { readWorkbook, sheetLinks } from './xlsx-reader.mjs';
+import { CONTROLLED_TAGS } from '../src/catalogue.js';
 
 let admin;
 let base;
@@ -288,11 +289,17 @@ describe('GET /api/tags/list.xlsx', () => {
     assert.equal(res.status, 200);
     assert.match(res.headers.get('content-disposition'), /gcloud-tag-list-not-in-use-/);
     const book = readWorkbook(res.body);
-    assert.deepEqual(names(book), ['Acoustic', 'Devotional', 'Festive', 'Sad', 'Viral']);
+    // Mood / theme is the seven it started with plus the moods from the Vivek
+    // sheet (SK-V6.2.3); Romantic and Party are the two in use here.
+    const mood = CONTROLLED_TAGS['Mood / theme'];
+    const unused = mood.filter((n) => !['Romantic', 'Party'].includes(n));
+    assert.ok(mood.length > 7);
+    assert.deepEqual([...names(book)].sort(), [...unused].sort());
+    for (const n of ['Acoustic', 'Devotional', 'Festive', 'Sad', 'Viral']) assert.ok(names(book).includes(n), n);
     assert.deepEqual(book.sheets['By category'].slice(1), [
-      ['Mood / theme', 7, 2, 5],
+      ['Mood / theme', mood.length, 2, unused.length],
       ['Recording', 1, 1, 0],
-      ['Total', 8, 3, 5],
+      ['Total', mood.length + 1, 3, unused.length],
     ], 'the category sheet counts every status of the chosen categories');
   });
 

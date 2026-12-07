@@ -1,4 +1,6 @@
-import { SONG_TAGS, ARTIST_TAGS, EVENT_TAGS } from './tag-vocabulary.js';
+import {
+  SONG_TAGS, ARTIST_TAGS, EVENT_TAGS, MOOD_TAGS, SHEET_SECTIONS,
+} from './tag-vocabulary.js';
 
 export const FAMILIES = ['Audio', 'Video', 'Image', 'Document'];
 
@@ -34,13 +36,54 @@ export const tierOf = (type) => TYPE_INDEX[type]?.tier || 'HOT';
 export const LANGUAGE_FAMILIES = ['Audio', 'Video'];
 export const carriesLanguage = (family) => LANGUAGE_FAMILIES.includes(family);
 
-export const CONTROLLED_TAGS = {
-  'Mood / theme': ['Romantic', 'Sad', 'Party', 'Acoustic', 'Viral', 'Festive', 'Devotional'],
+const tagKey = (s) => String(s ?? '').toLowerCase().normalize('NFKD')
+  .replace(/[̀-ͯ]/g, '')
+  .replace(/[^a-z0-9]+/g, '');
+
+// Sections whose lists overlap the others by design: "Theme & Context" lists
+// Diwali, Birthday and Dance, which the Festival, Event and Mood columns of the
+// same sheet list too. A tag is in one section, so these give way.
+export const CATCH_ALL_SECTIONS = ['Theme & Context'];
+
+/**
+ * Every built-in list, each name in exactly one section. A tag is filed under
+ * one section everywhere — picker, Filters, Manage tags, the spreadsheet — so
+ * a name two lists share goes to the first that claims it: the sections in
+ * order, with the catch-all ones last. Repeats inside one list go too.
+ */
+export function claimOnce(lists, catchAll = CATCH_ALL_SECTIONS) {
+  const order = [
+    ...Object.keys(lists).filter((s) => !catchAll.includes(s)),
+    ...Object.keys(lists).filter((s) => catchAll.includes(s)),
+  ];
+  const claimed = new Set();
+  const kept = {};
+  for (const section of order) {
+    kept[section] = [];
+    for (const name of lists[section] ?? []) {
+      const key = tagKey(name);
+      if (!key || claimed.has(key)) continue;
+      claimed.add(key);
+      kept[section].push(name);
+    }
+  }
+  // Shown in the order the lists were given, not the order they claimed in.
+  return Object.fromEntries(Object.keys(lists).map((s) => [s, kept[s]]));
+}
+
+export const CONTROLLED_TAGS = claimOnce({
+  // The sheet's "Mood" column joins this list rather than starting a second
+  // mood section beside it.
+  'Mood / theme': ['Romantic', 'Sad', 'Party', 'Acoustic', 'Viral', 'Festive', 'Devotional', ...MOOD_TAGS],
   'Format / use': ['Promo', 'Reel', 'Teaser', 'BTS', 'Master', 'Demo', 'Lyric Video'],
   Song: SONG_TAGS,
   Artist: ARTIST_TAGS,
   Event: EVENT_TAGS,
-};
+  // Media Format, Genre, Folder Tags, Goongoonalo Category, Orientation,
+  // Production Stage, Platform, Theme & Context, Festival — one per column of
+  // the label's sheet of tag sections. See scripts/build-tag-vocabulary.mjs.
+  ...SHEET_SECTIONS,
+});
 
 // The three above are long enough that the picker searches them rather than
 // listing them flat. Anything over this many names gets a filter box.

@@ -102,6 +102,16 @@ const Env = z.object({
   DEDUPE_PERCEPTUAL_FRAMES: int(8, 2),
   DEDUPE_PERCEPTUAL_MAX_DISTANCE: int(10, 0),
 
+  // Chapter downloads: one chapter of an audio or video file, cut by ffmpeg.
+  FFMPEG_PATH: blankIsUnset(z.string().default('ffmpeg')),
+  // Where cut chapters wait to be downloaded. Not /tmp in Docker: that is a
+  // 64 MB RAM disk there, and one minute of HD video is about that.
+  CLIP_DIR: blankIsUnset(z.string().optional()),
+  CLIP_CONCURRENCY: int(1, 1),
+  CLIP_THREADS: int(2, 1),
+  CLIP_KEEP_MIN: int(20, 1),
+  CLIP_MAX_SEC: int(3 * 60 * 60, 1),
+
   RECONCILE_CRON: z.string().default('0 2 * * *'),
   RECONCILE_ENABLED: bool(true),
 
@@ -455,6 +465,15 @@ export const DEDUPE = {
   perceptual: env.DEDUPE_PERCEPTUAL,
   frames: env.DEDUPE_PERCEPTUAL_FRAMES,
   maxDistance: env.DEDUPE_PERCEPTUAL_MAX_DISTANCE,
+};
+
+export const CLIPS = {
+  ffmpeg: env.FFMPEG_PATH,
+  dir: env.CLIP_DIR || null,
+  concurrency: env.CLIP_CONCURRENCY,
+  threads: env.CLIP_THREADS,
+  keepMs: env.CLIP_KEEP_MIN * 60_000,
+  maxSec: env.CLIP_MAX_SEC,
 };
 
 export const SEED_ON_BOOT = env.SEED_ON_BOOT;

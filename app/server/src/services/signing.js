@@ -30,6 +30,7 @@ const sign = (payload, secret = FILE_TOKEN_SECRET) =>
 export function mintFileToken({
   fileId, filename, inline = false, expiresIn = 300, purpose = 'download',
   assetId = null, exportMime = null, userId = null, tokenVersion = null, shareId = null,
+  clipId = null, thumb = null,
 }) {
   const claims = {
     f: fileId,
@@ -41,6 +42,10 @@ export function mintFileToken({
     u: userId,
     tv: tokenVersion,
     s: shareId,
+    // A cut chapter waiting on this server (services/clips.js), not a Drive read.
+    ...(clipId ? { c: clipId } : {}),
+    // A preview-sized picture of the file, this many pixels on its long side.
+    ...(thumb ? { t: thumb } : {}),
     k: FILE_TOKEN_KEY_VERSION,
     e: Math.floor(Date.now() / 1000) + Math.max(10, Math.floor(expiresIn)),
     j: crypto.randomBytes(6).toString('base64url'),
@@ -97,6 +102,8 @@ export function verifyFileToken(token) {
     userId: claims.u ?? null,
     tokenVersion: claims.tv ?? null,
     shareId: claims.s ?? null,
+    clipId: claims.c ?? null,
+    thumb: Number.isInteger(claims.t) ? claims.t : null,
     ticketId: claims.j ?? null,
     keyVersion: version,
     expiresAt: new Date(Number(claims.e) * 1000).toISOString(),

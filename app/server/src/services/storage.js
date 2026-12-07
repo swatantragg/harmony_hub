@@ -86,11 +86,11 @@ export const assetProperties = (asset, { song, artist, folder } = {}) =>
 
 export function signedUrl({
   fileId, filename, inline = false, expiresIn = TTL.download, purpose = 'download',
-  assetId = null, mimeType = null, user = null, shareId = null,
+  assetId = null, mimeType = null, user = null, shareId = null, clipId = null, thumb = null,
 }) {
   const exportMime = isGoogleNative(mimeType) ? (EXPORT_FORMATS[mimeType]?.mimeType ?? 'application/pdf') : null;
   const token = mintFileToken({
-    fileId, filename, inline, expiresIn, purpose, assetId, exportMime,
+    fileId, filename, inline, expiresIn, purpose, assetId, exportMime, clipId, thumb,
     userId: user?.sub ?? null,
     tokenVersion: user ? Number(user.tokenVersion ?? 0) : null,
     shareId,

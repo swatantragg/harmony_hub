@@ -54,6 +54,9 @@ COPY infra ./infra
 COPY scripts ./scripts
 
 RUN chown -R root:root /app && chmod -R a-w /app
+# The one writable place: chapters cut for download (CLIP_DIR), mounted as a
+# volume by docker-compose. Made here so the volume starts owned by node.
+RUN mkdir -p /app/clips && chown node:node /app/clips
 USER node
 
 EXPOSE 8100

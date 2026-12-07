@@ -170,12 +170,12 @@ export function Dashboard() {
             <button className="stat" onClick={() => navigate('/artists')}>
               <div className="stat-k">Artists</div>
               <div className="stat-v">{data?.counts.artists ?? '—'}</div>
-              <div className="stat-n"><UsersIcon size={11} style={{ verticalAlign: -1 }} /> across the roster</div>
+              <div className="stat-n"><UsersIcon size={11} style={{ verticalAlign: -1 }} /> artist tags and releases</div>
             </button>
             <button className="stat" onClick={() => navigate('/songs')}>
               <div className="stat-k">Songs</div>
               <div className="stat-v">{data?.counts.songs ?? '—'}</div>
-              <div className="stat-n"><Disc3 size={11} style={{ verticalAlign: -1 }} /> releases catalogued</div>
+              <div className="stat-n"><Disc3 size={11} style={{ verticalAlign: -1 }} /> song tags and releases</div>
             </button>
             {data && data.counts.activeShares > 0 && (
               <button className="stat" onClick={() => navigate('/shares')}>

@@ -2,11 +2,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
-  Users, ArrowLeft, Music4, Instagram, Youtube, MapPin, Search, X, Folder as FolderIcon,
+  ArrowLeft, Music4, Instagram, Youtube, MapPin, Search, X, Folder as FolderIcon,
   ExternalLink, FileQuestion,
 } from 'lucide-react';
 import { api } from '../../lib/api';
-import { CardSkeletons, EmptyState, RowSkeletons, Skeleton, useDebounced } from '../../components/ui';
+import { CardSkeletons, EmptyState, Skeleton, useDebounced } from '../../components/ui';
 import { Select, pairs } from '../../components/Select';
 import { LIST_PAGE_SIZES, Pagination, usePaged } from '../../components/Pagination';
 import { AssetDrawer } from '../assets/AssetDrawer';
@@ -16,86 +16,6 @@ import {
   FiltersButton, FiltersDialog, SearchActions, SearchResults, SearchStatus, useAssetSearch,
 } from '../search/searchControls';
 import { InfoTip } from '../../components/InfoTip';
-
-const ARTIST_SORTS = [
-  ['name', 'Name — A to Z'],
-  ['nameDesc', 'Name — Z to A'],
-  ['files', 'Most files first'],
-  ['filesAsc', 'Fewest files first'],
-  ['songs', 'Most songs first'],
-  ['largest', 'Largest first'],
-] as const;
-type ArtistSort = typeof ARTIST_SORTS[number][0];
-
-export function ArtistList() {
-  const [q, setQ] = useState('');
-  const [sort, setSort] = useState<ArtistSort>('name');
-  const debounced = useDebounced(q);
-  const { data, isLoading } = useQuery({
-    queryKey: ['artists', debounced],
-    queryFn: () => api<{ data: Artist[] }>(`/artists${debounced ? `?q=${encodeURIComponent(debounced)}` : ''}`),
-  });
-
-  const artists = useMemo(() => {
-    const by: Record<ArtistSort, (a: Artist, b: Artist) => number> = {
-      name: (a, b) => a.name.localeCompare(b.name),
-      nameDesc: (a, b) => b.name.localeCompare(a.name),
-      files: (a, b) => b.assetCount - a.assetCount || a.name.localeCompare(b.name),
-      filesAsc: (a, b) => a.assetCount - b.assetCount || a.name.localeCompare(b.name),
-      songs: (a, b) => b.songCount - a.songCount || a.name.localeCompare(b.name),
-      largest: (a, b) => b.totalBytes - a.totalBytes,
-    };
-    return [...(data?.data ?? [])].sort(by[sort] ?? by.name);
-  }, [data, sort]);
-
-  const paged = usePaged(artists, { initialSize: 24, resetKey: `${sort}|${debounced}` });
-
-  return (
-    <div className="page stack-4">
-      <div className="page-head">
-        <h1 className="t-h1">Artists</h1>
-        <div className="toolbar" style={{ marginTop: 16 }}>
-          <div className="searchbar" style={{ maxWidth: 380, flex: '1 1 260px' }}>
-            <Users size={17} color="var(--ink-3)" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by name or genre" aria-label="Filter artists" />
-          </div>
-          <Select
-            style={{ width: 'auto' }}
-            value={sort}
-            onChange={(v) => setSort(v as ArtistSort)}
-            options={pairs(ARTIST_SORTS)}
-            ariaLabel="Sort artists"
-          />
-          {!isLoading && <span className="t-small">{pluralise(artists.length, 'artist')}</span>}
-        </div>
-      </div>
-
-      {isLoading ? (
-        <RowSkeletons n={5} />
-      ) : (
-        <>
-          <div className="panel rows">
-            {paged.rows.map((a) => (
-              <Link key={a._id} to={`/artists/${a._id}`} className="row-item">
-                <span className="row-icon">{a.name.slice(0, 2).toUpperCase()}</span>
-                <span className="row-main">
-                  <span className="row-title">{a.name}</span>
-                  <span className="row-sub">{a.genre} · {a.label}</span>
-                </span>
-                <span className="row-meta">
-                  <span>{pluralise(a.songCount, 'song')} · {pluralise(a.assetCount, 'file')}</span>
-                  <b>{bytes(a.totalBytes)}</b>
-                </span>
-              </Link>
-            ))}
-          </div>
-          <Pagination {...paged.bind} noun="artist" sizes={LIST_PAGE_SIZES} />
-        </>
-      )}
-    </div>
-  );
-}
-
 
 interface AssetTab {
   id: string;
@@ -367,6 +287,7 @@ export function ArtistDetail() {
                 onChange={(v) => setFolderSort(v as FolderSort)}
                 options={pairs(FOLDER_SORTS)}
                 ariaLabel="Sort folders"
+                keepOrder
               />
               <span className="t-small">{pluralise(data.folders!.length, 'folder')}</span>
             </div>

@@ -130,6 +130,7 @@ export function ActivityLog() {
               onChange={narrow(setSort)}
               options={pairs(SORTS)}
               ariaLabel="Sort entries"
+              keepOrder
             />
           </div>
 

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router';
 import {
   Search, Home, Users, Disc3, Inbox, Share2, ShieldCheck,
-  ScrollText, UserCog, Music4, FileAudio, CornerDownLeft, HelpCircle, Folder, Tag, Copy,
+  ScrollText, UserCog, Music4, FileAudio, CornerDownLeft, HelpCircle, Folder, Tag, Copy, CalendarDays,
 } from 'lucide-react';
 import { api, qs } from '../lib/api';
 import { useDebounced, AvailabilityBadge } from './ui';
@@ -21,8 +21,9 @@ interface Quick {
 const DESTINATIONS = [
   { to: '/', label: 'Home', hint: 'Search, storage health and what changed recently', icon: Home, perm: null },
   { to: '/', label: 'Search the library', hint: 'Every asset, filtered by type, family, tag or availability', icon: Search, perm: null },
-  { to: '/artists', label: 'Artists', hint: 'Profiles, discography and image galleries', icon: Users, perm: null },
-  { to: '/songs', label: 'Songs', hint: 'Releases and the assets attached to each', icon: Disc3, perm: null },
+  { to: '/artists', label: 'Artists', hint: 'Every artist tag, and everything about each one', icon: Users, perm: null },
+  { to: '/songs', label: 'Songs', hint: 'Every song tag and release, and everything about each one', icon: Disc3, perm: null },
+  { to: '/events', label: 'Events', hint: 'Every event tag, and everything about each one', icon: CalendarDays, perm: null },
   { to: '/folders', label: 'Folders', hint: 'Grouped files — launch kits, shoots, paperwork', icon: Folder, perm: null },
   { to: '/review', label: 'Review', hint: 'Files and folders added or changed in Google Drive — check their type and tags', icon: Inbox, perm: null },
   { to: '/shares', label: 'Share links', hint: 'Active external links, expiry and download counts', icon: Share2, perm: 'share:create' },

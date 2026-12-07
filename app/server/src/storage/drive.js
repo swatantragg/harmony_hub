@@ -494,6 +494,32 @@ export async function downloadResponse(fileId, { range, exportMimeType, signal }
 }
 
 
+/**
+ * Drive's own picture of a file, `size` pixels on its long side — what the
+ * Drive web app shows in its grid. A few hundred KB where the original may be
+ * tens of MB, which is the whole cost of a preview. Null when Drive has none:
+ * a file too new, a type Drive does not picture, a thumbnail it will not serve.
+ *
+ * The link Drive gives is short-lived and on googleusercontent.com. It is
+ * tried bare first, then with the access token, which some files need.
+ */
+export async function thumbnailResponse(fileId, size, { signal } = {}) {
+  const meta = await getFile(fileId, 'thumbnailLink,hasThumbnail');
+  const link = typeof meta?.thumbnailLink === 'string' ? meta.thumbnailLink : '';
+  if (!/^https:\/\/[a-z0-9.-]+\.(googleusercontent|google)\.com\//i.test(link)) return null;
+  const sized = /=s\d+(-[a-z0-9-]*)?$/i.test(link)
+    ? link.replace(/=s\d+(-[a-z0-9-]*)?$/i, `=s${size}`)
+    : `${link}${link.includes('=') ? '-' : '='}s${size}`;
+
+  for (const withToken of [false, true]) {
+    const headers = withToken ? { authorization: `Bearer ${await accessToken()}` } : {};
+    const res = await fetch(sized, { headers, signal, redirect: 'follow' }).catch(() => null);
+    if (res?.ok && /^image\//i.test(res.headers.get('content-type') ?? '')) return res;
+    res?.body?.cancel?.().catch?.(() => {});
+  }
+  return null;
+}
+
 export const listPermissions = (fileId) =>
   api(`/files/${encodeURIComponent(fileId)}/permissions`, {
     fields: 'permissions(id,type,role,emailAddress,domain)', ...sharedDriveParams(),

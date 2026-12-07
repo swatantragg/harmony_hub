@@ -132,18 +132,29 @@ export function CopyButton({ value, label = 'Copy' }: { value: string; label?: s
   );
 }
 let scrollLocks = 0;
+// Open overlays, oldest first. Escape closes only the one on top: a dialog
+// opened from a file's window closes back to that window, not both at once.
+const overlayStack: symbol[] = [];
 function useOverlay(onClose: () => void) {
+  const close = useRef(onClose);
+  useEffect(() => { close.current = onClose; });
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const id = Symbol('overlay');
+    overlayStack.push(id);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && overlayStack[overlayStack.length - 1] === id) close.current();
+    };
     window.addEventListener('keydown', onKey);
     scrollLocks += 1;
     document.body.style.overflow = 'hidden';
     return () => {
       window.removeEventListener('keydown', onKey);
+      const at = overlayStack.lastIndexOf(id);
+      if (at >= 0) overlayStack.splice(at, 1);
       scrollLocks = Math.max(0, scrollLocks - 1);
       if (scrollLocks === 0) document.body.style.overflow = '';
     };
-  }, [onClose]);
+  }, []);
 }
 export function Modal({
   title, subtitle, info, onClose, children, footer, width = 'default',

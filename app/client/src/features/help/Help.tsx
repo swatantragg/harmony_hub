@@ -23,6 +23,11 @@ const CONCEPTS = [
     body: 'One box covers every filename, song, artist and tag. A search for “punjabi reels tagged viral” gives you those exact clips, each one showing which song and artist it came from. Filters, at the right-hand end of the search box, narrow it further, and the number beside each filter tells you how many files would remain. Every field in Filters can be arranged by most files, A to Z or Z to A, tags come one field per category, and a long field has its own search box. To ask for several things at once, join them: “Raju Singh and Sonu Nigam” (or + , &) for files with both, “Raju Singh or Sonu Nigam” (or |) for either, “quotes” for an exact phrase. In Filters, pick two artists and choose “All of them” for files with both.',
   },
   {
+    icon: Users,
+    title: 'Artists, Songs and Events: a page per name',
+    body: 'Each lists every tag in its section — a tag added to the Artist section is an artist there at once — as a list or as blocks. Opening a name shows everything about it the way a search does, folders first: every file tagged with it, every file inside a folder tagged with it however deep, every file on its release, and every file or folder with the name in it as whole words.',
+  },
+  {
     icon: Rows3,
     title: 'A search is sorted into categories',
     body: 'One title usually exists four times over — the master, the video, the artwork and the lyric sheet — and a single ranked list interleaves all of them. Searching a name therefore opens with its content inventory — the folders that match, how many audio, video, image and document files there are, and every kind of file marked Available or Missing — and then a section per kind: songs and audio first, then videos, then images, then documents, then anything else. Each section header carries the real total, so you can see there are forty images before deciding to look at them, and “See all” opens that one category in full. “One list” in the toolbar goes back to a single ranked list.',

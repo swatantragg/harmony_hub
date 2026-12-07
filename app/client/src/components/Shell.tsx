@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Home, Search, Users, Disc3, Share2, ShieldCheck, ScrollText,
   UserCog, HelpCircle, Bell, LogOut, Menu, Command, RotateCcw, Folder, Copy, UserCircle2,
-  RefreshCw, Tags, Inbox, ExternalLink, X, History, Pin, PinOff, Sun, Moon, Monitor,
+  RefreshCw, Tags, Inbox, ExternalLink, X, History, Pin, PinOff, Sun, Moon, Monitor, CalendarDays,
 } from 'lucide-react';
 import { Brandmark, useClickOutside, useToast } from './ui';
 import { useTheme, type ThemePref } from '../app/theme';
@@ -32,6 +32,7 @@ const PRIMARY: NavEntry[] = [
 const LIBRARY: NavEntry[] = [
   { to: '/artists', label: 'Artists', icon: Users },
   { to: '/songs', label: 'Songs', icon: Disc3 },
+  { to: '/events', label: 'Events', icon: CalendarDays },
   { to: '/dedupe', label: 'Duplicates', icon: Copy },
 ];
 const ADMIN: NavEntry[] = [

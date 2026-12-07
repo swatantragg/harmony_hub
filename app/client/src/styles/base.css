@@ -6,6 +6,10 @@ html, body, #root { height: 100%; }
 /* Replaced elements default to their intrinsic width, which is how one wide
    image or one preview iframe gives the whole page a horizontal scrollbar. */
 img, svg, video, canvas, iframe, embed, object { max-width: 100%; }
+/* Icons are a fixed size. Under the rule above, Firefox shrinks one inside a
+   shrink-to-fit box (a table's ⋮ column is sized to its content) to a couple of
+   pixels, so the ⋮ on every file row vanished there while Chrome showed it. */
+svg.lucide { max-width: none; flex-shrink: 0; }
 img, video, canvas { height: auto; }
 
 html {

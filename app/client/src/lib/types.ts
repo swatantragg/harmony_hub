@@ -96,6 +96,10 @@ export interface Asset {
   shootDate?: string | null;
   /** Notes anyone can search by. */
   remarks?: string;
+  /** Where the file was put up for others to see — a post, an upload, a page. */
+  links?: AssetLink[];
+  /** Named stretches of an audio or video file, in the order they play. */
+  chapters?: Chapter[];
   perceptual?: { frames: string[]; sampledFrames: number; computedAt: string } | null;
   songId: string | null;
   songTitle: string | null;
@@ -126,6 +130,39 @@ export interface Asset {
 }
 
 export type ReviewReason = 'NEW' | 'CHANGED' | null;
+
+export interface AssetLink {
+  url: string;
+  label: string;
+  addedAt?: string;
+  addedByName?: string | null;
+}
+
+export interface Chapter {
+  id: string;
+  title: string;
+  /** Seconds, to the millisecond. */
+  startSec: number;
+  endSec: number;
+  createdAt?: string;
+  createdByName?: string | null;
+}
+
+/** A chapter being cut out of its file to download on its own. */
+export interface ClipJob {
+  jobId: string;
+  assetId: string;
+  chapterId: string;
+  status: 'queued' | 'running' | 'ready' | 'failed';
+  progress: number;
+  filename: string;
+  sizeBytes: number | null;
+  error: string | null;
+  startSec: number;
+  endSec: number;
+  /** Present once it is ready: a short-lived link to the cut file. */
+  url?: string;
+}
 
 /** One change made in Google Drive that the sync followed. */
 export interface DriveChange {
@@ -637,7 +674,7 @@ export interface Dashboard {
   quota: Quota | null;
   duplicates: { groups: number; files: number; reclaimableBytes: number; crossFolderGroups: number };
   counts: {
-    artists: number; songs: number; assets: number;
+    artists: number; songs: number; events?: number; assets: number;
     staleVerification: number; activeShares: number; openFindings: number;
     folders: number; unfiled: number; duplicateGroups: number;
     /** Missing or mismatched bytes — a storage problem. */

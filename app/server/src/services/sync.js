@@ -146,6 +146,22 @@ function absorb(keep, lose) {
     keep.reviewedBy = lose.reviewedBy ?? null;
   }
   for (const field of ['songId', 'artistId']) if (field in lose && !keep[field] && lose[field]) keep[field] = lose[field];
+  // What people wrote about a file, kept whichever copy they wrote it on.
+  for (const field of ['remarks', 'contentStage', 'shootDate']) {
+    if (!keep[field] && lose[field]) keep[field] = lose[field];
+  }
+  if (Array.isArray(lose.links) && lose.links.length) {
+    const links = Array.isArray(keep.links) ? [...keep.links] : [];
+    for (const link of lose.links) if (link?.url && !links.some((l) => l?.url === link.url)) links.push(link);
+    keep.links = links;
+  }
+  if (Array.isArray(lose.chapters) && lose.chapters.length) {
+    const chapters = Array.isArray(keep.chapters) ? [...keep.chapters] : [];
+    const same = (a, b) => a.startSec === b.startSec && a.endSec === b.endSec
+      && String(a.title).toLowerCase() === String(b.title).toLowerCase();
+    for (const c of lose.chapters) if (c?.id && !chapters.some((k) => k.id === c.id || same(k, c))) chapters.push(c);
+    keep.chapters = chapters;
+  }
 }
 
 function repointShares(target, from, to) {
@@ -276,6 +292,9 @@ const step = (phase, patch = {}) => {
 // unset, as in the unit tests, nothing is written anywhere.
 let recordHistory = null;
 export const setHistoryRecorder = (fn) => { recordHistory = typeof fn === 'function' ? fn : null; };
+
+/** For the unit tests: the fold of duplicate rows on its own, without a Drive pass. */
+export const __test = { mergeDuplicates: (args) => mergeDuplicates(args) };
 
 let runSeq = 0;
 
