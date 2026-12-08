@@ -304,6 +304,19 @@ globalThis.fetch = async (url, init = {}) => {
   }
   if (path === '/tags/sections' && init.method === 'POST') {
     const body = JSON.parse(init.body);
+    // Like the server: a name near a section there is is asked about, the same one names it.
+    if (body.name.toLowerCase() === 'format' && !body.force) {
+      return new Response(JSON.stringify({
+        type: 'https://gcloud.internal/problems/similar-section-exists', title: 'A similar section exists', status: 409,
+        detail: '“Format” looks like “Format / use”, “Media Format”.', suggestions: ['Format / use', 'Media Format'],
+      }), { status: 409, headers: { 'content-type': 'application/problem+json' } });
+    }
+    if (body.name.toLowerCase() === 'event') {
+      return new Response(JSON.stringify({
+        type: 'https://gcloud.internal/problems/section-exists', title: 'That section exists', status: 409,
+        detail: 'There is already a section called “Event”.', section: 'Event',
+      }), { status: 409, headers: { 'content-type': 'application/problem+json' } });
+    }
     return new Response(JSON.stringify({ _id: 'section_1', name: body.name, group: body.name }), { status: 201, headers: { 'content-type': 'application/json' } });
   }
   if (/^\/tags\/manage\/[^/]+\/section$/.test(path) && init.method === 'PATCH') {
@@ -1435,7 +1448,32 @@ await mount(el(TagPicker, { value: [], onChange: () => {} }));
 await press([...document.querySelectorAll('[aria-label="Which section this tag joins"]')][0], 'section select');
 const pickerChoices = [...document.querySelectorAll('.select-menu .select-option-label')].map((o) => o.textContent);
 check('adding a tag offers a new section', pickerChoices.some((t) => /New section/.test(t)), pickerChoices.join(' | '));
-await act(async () => { document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+const nameSection = async (text) => {
+  const box = document.querySelector('[aria-label="Name of the new section"]');
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
+    setter.call(box, text);
+    box.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  });
+  await press([...document.querySelectorAll('.btn')].find((b) => /Create section/.test(b.textContent)), 'Create section');
+};
+await press([...document.querySelectorAll('.select-menu .select-option')].find((o) => /New section/.test(o.textContent)), 'New section…');
+await nameSection('Format');
+const clashText = document.querySelector('.note[role="alert"]')?.textContent ?? '';
+check('a name like a section there is asks which was meant', /Did you mean/.test(clashText) && clashText.includes('Format / use'), clashText);
+const sectionAt = calls.length;
+await press([...document.querySelectorAll('.btn')].find((b) => /add “Format” as a separate section/.test(b.textContent)), 'create anyway');
+const forced = calls.slice(sectionAt).find((c) => c.method === 'POST' && c.path === '/tags/sections');
+check('and “add it anyway” makes it once confirmed', forced?.body?.name === 'Format' && forced?.body?.force === true, JSON.stringify(forced?.body));
+await press([...document.querySelectorAll('[aria-label="Which section this tag joins"]')][0], 'section select');
+await press([...document.querySelectorAll('.select-menu .select-option')].find((o) => /New section/.test(o.textContent)), 'New section…');
+await nameSection('event');
+const sameText = document.querySelector('.note[role="alert"]')?.textContent ?? '';
+check('the same name says it exists and offers it', /“Event” already exists/.test(sameText), sameText);
+await press([...document.querySelectorAll('.btn')].find((b) => /Use “Event”/.test(b.textContent)), 'Use Event');
+check('choosing it files the tag there, with no new section',
+  !document.querySelector('[aria-label="Name of the new section"]') && document.querySelector('[aria-label="Which section this tag joins"]')?.textContent.includes('Event'),
+  document.querySelector('[aria-label="Which section this tag joins"]')?.textContent);
 
 console.log('\nSidebar, version and theme');
 localStorage.setItem('gcloud.tour.done', '1');
@@ -1461,16 +1499,16 @@ check('the version is in the sidebar', foot?.querySelector('.build-tag')?.textCo
 check('just above whoever is signed in',
   !!foot && foot.firstElementChild?.classList.contains('build-tag') && /Test Admin/.test(foot.lastElementChild?.textContent ?? ''));
 check('and no longer at the foot of the page', !document.querySelector('.main > footer'));
-check('the version is the next one', BUILD_TAG === 'SK-V6.2.6', BUILD_TAG);
+check('the version is the next one', BUILD_TAG === 'SK-V6.2.7', BUILD_TAG);
 const versionBtn = foot?.querySelector('button.build-tag');
 check('the version is a button', !!versionBtn && versionBtn.getAttribute('aria-haspopup') === 'dialog');
 await press(versionBtn, 'version');
 const versionDialog = document.querySelector('.modal[aria-label="What’s new"]');
 check('clicking it opens What’s new', !!versionDialog);
-check('naming this version and its day', /SK-V6\.2\.6/.test(versionDialog?.querySelector('.modal-head')?.textContent ?? ''), versionDialog?.querySelector('.modal-head')?.textContent);
+check('naming this version and its day', /SK-V6\.2\.7/.test(versionDialog?.querySelector('.modal-head')?.textContent ?? ''), versionDialog?.querySelector('.modal-head')?.textContent);
 check('with what this version changed', /In this version/.test(versionDialog?.textContent ?? '') && versionDialog.querySelectorAll('section:first-of-type .version-notes li').length > 0);
 const earlierVersions = [...(versionDialog?.querySelectorAll('details.version-earlier summary .version-tag') ?? [])].map((n) => n.textContent);
-check('and every version before it, folded', earlierVersions[0] === 'SK-V6.2.5' && earlierVersions.includes('SK-V6.0.0') && !earlierVersions.includes('SK-V6.2.6'), earlierVersions.slice(0, 4).join());
+check('and every version before it, folded', earlierVersions[0] === 'SK-V6.2.6' && earlierVersions.includes('SK-V6.0.0') && !earlierVersions.includes('SK-V6.2.7'), earlierVersions.slice(0, 4).join());
 await act(async () => { document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
 check('Escape closes it', !document.querySelector('.modal[aria-label="What’s new"]'));
 await press(foot?.querySelector('button.build-tag'), 'version');

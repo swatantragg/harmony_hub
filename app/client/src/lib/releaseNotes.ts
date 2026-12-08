@@ -17,6 +17,15 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: 'SK-V6.2.7',
+    date: '2026-12-08',
+    headline: 'A new tag section that matches one already there asks which you meant; Imported and Adopted are no longer offered as tags.',
+    highlights: [
+      'Creating a section whose name is close to one that exists — “Format” beside “Format / use”, “Festivals” beside “Festival”, a typo like “Platfrom” — now asks “Did you mean…?” and offers the existing one. Pick it, or choose to add yours as a separate section. The same name, however it is written, offers the existing section. This works both in the tag picker and on Manage tags.',
+      'Files and folders found in Google Drive no longer get an “Imported” or “Adopted” tag. The New badge under Review already shows that nobody has looked at them yet. Files that still carry one of these tags keep it, but neither tag is offered as a chip under Custom any more.',
+    ],
+  },
+  {
     version: 'SK-V6.2.6',
     date: '2026-12-07',
     headline: 'Security updates.',

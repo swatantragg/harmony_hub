@@ -13,6 +13,7 @@ import { useDebounced } from '../../components/ui';
 import type { TagMatch, TagSection } from '../../lib/vocabulary';
 import { InfoTip } from '../../components/InfoTip';
 import { TagOrderToggle, orderTags, useTagOrder, type TagOrder } from './tagOrder';
+import { SectionClashNote, sectionClash, type SectionClash } from './SectionClash';
 
 /** The section dropdown's "+ New section…" entry. Never a real section name. */
 const NEW_SECTION = '\u0000new-section';
@@ -298,24 +299,36 @@ export function TagPicker({
   // A new section, named here and there for everybody at once.
   const [naming, setNaming] = useState<string | null>(null);
   const [sectionError, setSectionError] = useState<string | null>(null);
+  const [clash, setClash] = useState<SectionClash | null>(null);
   const [creatingSection, setCreatingSection] = useState(false);
   const pickSection = (value: string) => {
-    if (value === NEW_SECTION) { setNaming(''); setSectionError(null); return; }
+    if (value === NEW_SECTION) { setNaming(''); setSectionError(null); setClash(null); return; }
     setSection(value);
   };
-  const createSection = async () => {
+  const closeNaming = () => { setNaming(null); setClash(null); setSectionError(null); };
+  // A section there already is, chosen in place of the one being named.
+  const takeSection = (existing: string) => {
+    setSection(existing === 'Custom' ? '' : existing);
+    closeNaming();
+  };
+  const createSection = async (force = false) => {
     const name = (naming ?? '').trim();
     if (!name) return;
     setCreatingSection(true);
     setSectionError(null);
-    const out = await createTagSection(name);
+    const out = await createTagSection(name, { force });
     setCreatingSection(false);
-    if (!out.ok) { setSectionError(out.message); return; }
+    if (!out.ok) {
+      // The same name, or a near one: ask which was meant instead of failing.
+      const found = sectionClash(name, out);
+      if (found) setClash(found); else setSectionError(out.message);
+      return;
+    }
     await qc.invalidateQueries({ queryKey: ['tag-sections'] });
     void qc.invalidateQueries({ queryKey: ['tag-categories'] });
     void qc.invalidateQueries({ queryKey: ['tags-manage'] });
     setSection(out.section);
-    setNaming(null);
+    closeNaming();
   };
 
   return (
@@ -415,10 +428,10 @@ export function TagPicker({
               value={naming}
               autoFocus
               maxLength={40}
-              onChange={(e) => { setNaming(e.target.value); setSectionError(null); }}
+              onChange={(e) => { setNaming(e.target.value); setSectionError(null); setClash(null); }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') { e.preventDefault(); void createSection(); }
-                if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setNaming(null); }
+                if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeNaming(); }
               }}
               placeholder="New section, e.g. Location"
               aria-label="Name of the new section"
@@ -426,9 +439,14 @@ export function TagPicker({
             <button type="button" className="btn btn-primary btn-sm" disabled={!naming.trim() || creatingSection} onClick={() => void createSection()}>
               {creatingSection ? <Loader2 size={13} className="spin" /> : <Plus size={13} />} Create section
             </button>
-            <button type="button" className="btn btn-ghost btn-icon" onClick={() => setNaming(null)} aria-label="Cancel the new section">
+            <button type="button" className="btn btn-ghost btn-icon" onClick={closeNaming} aria-label="Cancel the new section">
               <X size={14} />
             </button>
+          </div>
+        )}
+        {naming !== null && clash && (
+          <div style={{ marginTop: 8 }}>
+            <SectionClashNote clash={clash} onUse={takeSection} onCreateAnyway={() => void createSection(true)} busy={creatingSection} />
           </div>
         )}
         {sectionError && <div className="hint" role="alert" style={{ color: 'var(--danger-ink)', marginTop: 6 }}>{sectionError}</div>}

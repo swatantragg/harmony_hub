@@ -1,6 +1,6 @@
 import { db } from '../db.js';
 import { CONTROLLED_TAGS, TAG_SECTIONS } from '../catalogue.js';
-import { normalise } from './vocabulary.js';
+import { levenshtein, normalise } from './vocabulary.js';
 
 // ── Tag sections ────────────────────────────────────────────────────────────
 // A section is a heading tags are filed under: Mood / theme, Song, Artist,
@@ -57,6 +57,41 @@ export function findSection(name) {
   const key = normalise(name);
   if (!key) return null;
   return allSections().find((s) => normalise(s) === key) ?? null;
+}
+
+// Words that do not make two section names the same thing.
+const FILLER = new Set(['and', 'the', 'for', 'of']);
+const wordsOf = (name) => new Set(
+  String(name ?? '').toLowerCase().normalize('NFKD').split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !FILLER.has(w))
+    .map((w) => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w)),
+);
+
+/**
+ * Sections whose names come close to one being created, best first: a typo
+ * ("Platfrom"), a plural ("Festivals"), or a word they share ("Format" against
+ * "Format / use" and "Media Format"). The exact name, and Custom, are not
+ * among them — the first is refused outright, the second is not a section to
+ * file into. Somebody typing one of these most likely meant the one there is.
+ */
+export function similarSections(name, { limit = 3 } = {}) {
+  const target = normalise(name);
+  if (!target) return [];
+  const mine = wordsOf(name);
+  const scored = [];
+  for (const section of allSections()) {
+    const other = normalise(section);
+    if (!other || other === target || section === CUSTOM) continue;
+    const longest = Math.max(target.length, other.length);
+    const distance = levenshtein(target, other);
+    const near = distance <= Math.max(1, Math.round(longest * 0.28));
+    const shorter = Math.min(target.length, other.length);
+    const contains = shorter >= 4 && (other.includes(target) || target.includes(other));
+    const shared = [...wordsOf(section)].some((w) => mine.has(w));
+    if (!near && !contains && !shared) continue;
+    scored.push({ section, score: (near ? 2 : 0) + (contains ? 1 : 0) + (shared ? 1 : 0) + (1 - distance / longest) });
+  }
+  return scored.sort((a, b) => b.score - a.score).slice(0, limit).map((s) => s.section);
 }
 
 /** Whether a tag was moved out of its built-in list on Manage tags. */
