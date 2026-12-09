@@ -1,10 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState, type MutableRefObject } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Check, Link2, ShieldCheck, Globe, PenLine, UserCheck, X, Eye, Infinity as InfinityIcon } from 'lucide-react';
+import {
+  Check, Link2, ShieldCheck, Globe, PenLine, UserCheck, X, Eye, Infinity as InfinityIcon, ArrowLeft, Layers, Loader2, Save,
+} from 'lucide-react';
 import { Modal, CopyButton, useToast } from '../../components/ui';
 import { FilePreview } from '../preview/FilePreview';
 import { api } from '../../lib/api';
-import { bytes } from '../../lib/format';
+import { bytes, countdown, pluralise } from '../../lib/format';
 import type { Asset, Folder, Share, ShareAudience } from '../../lib/types';
 import { InfoTip } from '../../components/InfoTip';
 
@@ -34,24 +36,96 @@ const AUDIENCES: { value: ShareAudience; label: string; icon: typeof Globe; blur
   },
 ];
 
+/** Folders and files picked from a search, to go out on one link. */
+export interface BundleDraft {
+  /** What the link is called on Share links and on the page it opens. */
+  name: string;
+  /** The search they were picked from. */
+  query: string;
+  /** Each picked folder, with the files of it that are going. */
+  folders: { folderId: string; assetIds: string[] }[];
+  /** Files picked on their own. */
+  assetIds: string[];
+  fileCount: number;
+  folderCount?: number;
+  totalBytes: number;
+}
+
+/** What the link options say, kept while the files are being changed. */
+export interface ShareForm {
+  name: string;
+  audience: ShareAudience;
+  emails: string[];
+  expiresIn: string;
+  canDownload: boolean;
+  capped: boolean;
+  maxDownloads: number;
+  note: string;
+}
+
+/** The options as a link already has them, for changing it. */
+function formOf(share: Share): ShareForm {
+  const active = (share.recipients ?? []).filter((r) => !r.revokedAt).map((r) => r.email);
+  return {
+    name: share.targetName ?? share.assetName ?? '',
+    audience: share.audience ?? 'PUBLIC',
+    emails: share.audience === 'RESTRICTED' ? (active.length ? active : share.allowedEmails ?? []) : [],
+    expiresIn: 'keep',
+    canDownload: share.canDownload,
+    capped: share.maxDownloads != null,
+    maxDownloads: share.maxDownloads ?? 10,
+    note: share.note ?? '',
+  };
+}
+
 type Target =
   | { kind: 'asset'; asset: Asset }
-  | { kind: 'folder'; folder: Folder };
+  | { kind: 'folder'; folder: Folder }
+  | { kind: 'bundle'; bundle: BundleDraft };
 
 export function ShareDialog({
-  asset, folder, onClose,
-}: { asset?: Asset; folder?: Folder; onClose: () => void }) {
-  const target: Target | null = asset ? { kind: 'asset', asset } : folder ? { kind: 'folder', folder } : null;
+  asset, folder, bundle, onClose, onBack, editing, filesChanged = false, filesReady = true, onEditFiles, remember,
+}: {
+  asset?: Asset;
+  folder?: Folder;
+  bundle?: BundleDraft;
+  onClose: () => void;
+  /** A selection's way back to the picker, with everything still picked. */
+  onBack?: () => void;
+  /** A link that has gone out, to change: its files, who it is for, the rest. */
+  editing?: Share;
+  /** Whether the files picked differ from the ones on the link now. */
+  filesChanged?: boolean;
+  /** False while the link's files are still being read. */
+  filesReady?: boolean;
+  /** Opens the picker on the link's files. */
+  onEditFiles?: () => void;
+  /** Where the options are kept while the picker is open, so none are lost. */
+  remember?: MutableRefObject<ShareForm | null>;
+}) {
+  const target: Target | null = asset ? { kind: 'asset', asset }
+    : folder ? { kind: 'folder', folder }
+      : bundle ? { kind: 'bundle', bundle } : null;
+  const [initial] = useState<ShareForm>(() => remember?.current ?? (editing ? formOf(editing) : {
+    name: bundle?.name ?? '', audience: 'PUBLIC', emails: [], expiresIn: '7d',
+    canDownload: true, capped: true, maxDownloads: 10, note: '',
+  }));
+  const [bundleName, setBundleName] = useState(initial.name);
 
-  const [audience, setAudience] = useState<ShareAudience>('PUBLIC');
-  const [emails, setEmails] = useState<string[]>([]);
+  const [audience, setAudience] = useState<ShareAudience>(initial.audience);
+  const [emails, setEmails] = useState<string[]>(initial.emails);
   const [emailDraft, setEmailDraft] = useState('');
-  const [expiresIn, setExpiresIn] = useState<string>('7d');
-  const [canDownload, setCanDownload] = useState(true);
-  const [capped, setCapped] = useState(true);
-  const [maxDownloads, setMax] = useState(10);
-  const [note, setNote] = useState('');
+  const [expiresIn, setExpiresIn] = useState<string>(initial.expiresIn);
+  const [canDownload, setCanDownload] = useState(initial.canDownload);
+  const [capped, setCapped] = useState(initial.capped);
+  const [maxDownloads, setMax] = useState(initial.maxDownloads);
+  const [note, setNote] = useState(initial.note);
   const [created, setCreated] = useState<Share | null>(null);
+  useEffect(() => {
+    if (remember) remember.current = { name: bundleName, audience, emails, expiresIn, canDownload, capped, maxDownloads, note };
+  });
+  /** A selection now, or about to be one: it has a name of its own. */
+  const namedLink = target?.kind === 'bundle' && (!editing || editing.target === 'BUNDLE' || filesChanged);
   const [previewing, setPreviewing] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const qc = useQueryClient();
@@ -62,8 +136,18 @@ export function ShareDialog({
       api<Share>('/shares', {
         method: 'POST',
         body: {
-          target: target?.kind === 'folder' ? 'FOLDER' : 'ASSET',
-          targetId: target?.kind === 'folder' ? target.folder._id : target?.asset.assetId,
+          ...(target?.kind === 'bundle'
+            ? {
+              target: 'BUNDLE',
+              name: bundleName.trim() || target.bundle.name,
+              query: target.bundle.query,
+              folders: target.bundle.folders,
+              assetIds: target.bundle.assetIds,
+            }
+            : {
+              target: target?.kind === 'folder' ? 'FOLDER' : 'ASSET',
+              targetId: target?.kind === 'folder' ? target.folder._id : target?.kind === 'asset' ? target.asset.assetId : undefined,
+            }),
           audience,
           allowedEmails: audience === 'RESTRICTED' ? emails : [],
           expiresIn,
@@ -84,6 +168,30 @@ export function ShareDialog({
       });
     },
     onError: (e: Error) => toast({ kind: 'danger', title: 'Could not create the link', body: e.message }),
+  });
+
+  const save = useMutation({
+    mutationFn: () => api<Share>(`/shares/${editing?._id}`, {
+      method: 'PATCH',
+      body: {
+        audience,
+        allowedEmails: audience === 'RESTRICTED' ? emails : [],
+        ...(expiresIn !== 'keep' ? { expiresIn } : {}),
+        canDownload,
+        maxDownloads: capped ? maxDownloads : null,
+        note,
+        ...(namedLink && bundleName.trim() ? { name: bundleName.trim() } : {}),
+        ...(filesChanged && target?.kind === 'bundle'
+          ? { files: { folders: target.bundle.folders, assetIds: target.bundle.assetIds }, query: target.bundle.query }
+          : {}),
+      },
+    }),
+    onSuccess: (s) => {
+      setCreated(s);
+      qc.invalidateQueries();
+      toast({ kind: 'ok', title: 'Link updated', body: 'Same address as before — the change applies to everyone who has it, straight away.' });
+    },
+    onError: (e: Error) => toast({ kind: 'danger', title: 'The link was not changed', body: e.message }),
   });
 
   const openPreview = async () => {
@@ -108,17 +216,21 @@ export function ShareDialog({
   };
 
   if (!target) return null;
-  const name = target.kind === 'folder' ? target.folder.name : target.asset.displayName;
+  const name = target.kind === 'folder' ? target.folder.name
+    : target.kind === 'bundle' ? target.bundle.name : target.asset.displayName;
   const folderFiles = target.kind === 'folder'
     ? target.folder.totalAssetCount ?? target.folder.assetCount
-    : 0;
+    : target.kind === 'bundle' ? target.bundle.fileCount : 0;
   const folderBytes = target.kind === 'folder'
     ? target.folder.totalBytesDeep ?? target.folder.totalBytes
-    : 0;
+    : target.kind === 'bundle' ? target.bundle.totalBytes : 0;
   const nested = target.kind === 'folder' ? folderFiles - target.folder.assetCount : 0;
+  const bundleFolders = target.kind === 'bundle' ? target.bundle.folders.length : 0;
   const subtitle = target.kind === 'folder'
     ? `${folderFiles} files · ${bytes(folderBytes)}`
-    : name;
+    : target.kind === 'bundle'
+      ? `${pluralise(folderFiles, 'file')}${bundleFolders ? ` from ${pluralise(bundleFolders, 'folder')} and the search` : ''} · ${bytes(folderBytes)}`
+      : name;
 
   if (previewing && target.kind === 'asset') {
     return (
@@ -148,7 +260,7 @@ export function ShareDialog({
   if (created) {
     return (
       <Modal
-        title="Link ready"
+        title={editing ? 'Link updated' : 'Link ready'}
         info={(
           <>
             <p>Send this to your recipient. You can revoke it at any moment from Share links.</p>
@@ -167,7 +279,7 @@ export function ShareDialog({
                 : `expires ${new Date(created.expiresAt).toLocaleString()}`}
               {created.maxDownloads ? ` · capped at ${created.maxDownloads} downloads` : ' · unlimited downloads'}
               {created.canDownload ? '' : ' · preview only'}
-              {created.target === 'FOLDER' ? ` · ${created.fileCount} files` : ''}
+              {created.target === 'FOLDER' || created.target === 'BUNDLE' ? ` · ${pluralise(created.fileCount, 'file')}` : ''}
             </div>
           </div>
           {created.audience !== 'RESTRICTED' && (
@@ -190,7 +302,7 @@ export function ShareDialog({
                   </InfoTip>
                 </div>
               </div>
-              {(created.recipients ?? []).map((r) => (
+              {(created.recipients ?? []).filter((r) => !r.revokedAt).map((r) => (
                 <div className="field" key={r._id}>
                   <label className="label">{r.email}</label>
                   <div className="row-tight">
@@ -208,28 +320,89 @@ export function ShareDialog({
 
   return (
     <Modal
-      title={target.kind === 'folder' ? 'Share this folder outside GCloud' : 'Share outside GCloud'}
-      subtitle={subtitle}
+      title={editing ? 'Edit the link'
+        : target.kind === 'folder' ? 'Share this folder outside GCloud'
+          : target.kind === 'bundle' ? 'Share these files outside GCloud' : 'Share outside GCloud'}
+      subtitle={editing ? `${editing.targetName ?? editing.assetName} · same address, changed in place` : subtitle}
       onClose={onClose}
-      footer={
+      footer={editing ? (
         <>
           <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          <button
+            className="btn btn-primary"
+            disabled={save.isPending || !filesReady || (audience === 'RESTRICTED' && emails.length === 0)
+              || (target.kind === 'bundle' && filesChanged && target.bundle.fileCount === 0)}
+            onClick={() => save.mutate()}
+          >
+            {save.isPending ? <Loader2 size={14} className="spin" /> : <Save size={14} />} Save changes
+          </button>
+        </>
+      ) : (
+        <>
+          {onBack
+            ? <button className="btn btn-ghost" onClick={onBack}><ArrowLeft size={14} /> Back to the picking</button>
+            : <button className="btn btn-ghost" onClick={onClose}>Cancel</button>}
           {target.kind === 'asset' && (
             <button className="btn btn-secondary" onClick={openPreview}><Eye size={14} /> Preview first</button>
           )}
           <button
             className="btn btn-primary"
-            disabled={create.isPending || (audience === 'RESTRICTED' && emails.length === 0)}
+            disabled={create.isPending || (audience === 'RESTRICTED' && emails.length === 0)
+              || (target.kind === 'bundle' && target.bundle.fileCount === 0)}
             onClick={() => create.mutate()}
           >
             <Link2 size={14} /> Create link
           </button>
         </>
-      }
+      )}
     >
       <div className="stack-4">
+        {namedLink && (
+          <div className="field">
+            <label className="label" htmlFor="bundle-name">Name of the link</label>
+            <input
+              id="bundle-name"
+              className="input"
+              value={bundleName}
+              maxLength={120}
+              onChange={(e) => setBundleName(e.target.value)}
+              placeholder={target.kind === 'bundle' ? target.bundle.name : ''}
+            />
+            <div className="hint">The heading on the page it opens, and its name on Share links.</div>
+          </div>
+        )}
+        {editing && (
+          <div className="field">
+            <label className="label">Files on the link</label>
+            <div className="edit-files">
+              <span className="search-section-icon pick-icon" data-family="Other" aria-hidden><Layers size={14} /></span>
+              <span className="grow">
+                {!filesReady || target.kind !== 'bundle' ? (
+                  <span className="t-small"><Loader2 size={12} className="spin" style={{ verticalAlign: -1 }} /> Reading the files on it…</span>
+                ) : (
+                  <>
+                    <b>{pluralise(target.bundle.fileCount, 'file')}</b>
+                    {target.bundle.folders.length > 0 && <> · {pluralise(target.bundle.folders.length, 'folder')}</>}
+                    {' · '}{bytes(target.bundle.totalBytes)}
+                    {filesChanged && <span className="tag new-tag" style={{ marginLeft: 8 }}>changed</span>}
+                  </>
+                )}
+              </span>
+              <button type="button" className="btn btn-secondary btn-sm" disabled={!filesReady} onClick={onEditFiles}>
+                <PenLine size={13} /> Change the files
+              </button>
+            </div>
+            <div className="hint">
+              {editing.target === 'FOLDER'
+                ? 'Right now it shows whatever is in the folder. Changing the files fixes it to the ones picked.'
+                : 'Take files off, put them back, or search for more to add.'}
+            </div>
+          </div>
+        )}
+
         <div className="field">
-          <label className="label">Who is this link for?</label>
+          <label className="label">Manage access</label>
+          <div className="hint" style={{ marginTop: -2, marginBottom: 8 }}>Who can open this link.</div>
           <div className="stack-2">
             {AUDIENCES.map(({ value, label, icon: Icon, blurb }) => (
               <button
@@ -283,6 +456,21 @@ export function ShareDialog({
           </div>
         )}
 
+        {target.kind === 'bundle' && (
+          <div className="note indigo">
+            <ShieldCheck size={15} />
+            <div>
+              <b>{pluralise(folderFiles, 'file')} on one link, each preview-able and downloadable on its own.</b>{' '}
+              <InfoTip label="More about this" className="sm" size={12}>
+                <p>
+                  What you picked is what is shared. A file added to one of these folders later is not on the link,
+                  and a file you left out stays out. Nothing is zipped or copied.
+                </p>
+              </InfoTip>
+            </div>
+          </div>
+        )}
+
         {target.kind === 'folder' && (
           <div className="note indigo">
             <ShieldCheck size={15} />
@@ -310,11 +498,19 @@ export function ShareDialog({
               <p>
                 {expiresIn === 'never'
                   ? 'This one keeps working until you revoke it. Revoking is instant and applies everywhere, including to anyone who already has the page open.'
-                  : 'The link stops working on its own.'}
+                  : expiresIn === 'keep' ? 'It keeps the expiry it has.'
+                    : editing ? 'A new choice counts from now.' : 'The link stops working on its own.'}
               </p>
             </InfoTip>
           </div>
           <div className="wrap-gap">
+            {editing && (
+              <button type="button" className={`chip ${expiresIn === 'keep' ? 'on' : ''}`} onClick={() => setExpiresIn('keep')}>
+                {editing.expired ? 'As it is — expired'
+                  : editing.neverExpires || editing.remainingMs == null ? 'As it is — never expires'
+                    : `As it is — ${countdown(editing.remainingMs)} left`}
+              </button>
+            )}
             {DURATIONS.map(([v, l]) => (
               <button
                 key={v}
@@ -354,7 +550,7 @@ export function ShareDialog({
           <span>
             <span className="label">Limit the number of downloads</span>
             <span className="hint">
-              {target.kind === 'folder' ? 'Counts files, not clicks.' : 'Stops working once the cap is reached.'}
+              {target.kind !== 'asset' ? 'Counts files, not clicks.' : 'Stops working once the cap is reached.'}
             </span>
           </span>
         </label>

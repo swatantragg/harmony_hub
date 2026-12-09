@@ -157,6 +157,7 @@ export const ACTION_COPY: Record<string, string> = {
   REVIEW_DONE: 'reviewed what changed in Drive',
   TEST_LEFTOVERS_REMOVE: 'removed test-suite folders from Drive',
   SHARE_CREATE: 'shared',
+  SHARE_UPDATE: 'changed a link for',
   SHARE_REVOKE: 'revoked a link for',
   SHARE_ACCESS: 'externally downloaded',
   RECONCILE_RUN: 'ran reconciliation',

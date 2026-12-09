@@ -5,6 +5,7 @@ import type { Asset, Family } from '../../lib/types';
 import { AvailabilityBadge, ReviewBadge, TagChip } from '../../components/ui';
 import { RowMenu } from '../../components/RowMenu';
 import { useAssetActions } from './assetActions';
+import { ShareButton } from '../shares/ShareButton';
 import { warmAsset } from './AssetPreview';
 import { bytes, duration } from '../../lib/format';
 import { CONTENT_STAGES } from '../../lib/assetTypes';
@@ -72,7 +73,7 @@ export function AssetRow({
   asset, onOpen, selected, dense = false, timed = true,
 }: { asset: Asset; onOpen: (a: Asset) => void; selected?: boolean; dense?: boolean; timed?: boolean }) {
   const Icon = FAMILY_ICON[asset.family];
-  const { actions, dialogs } = useAssetActions(asset);
+  const { actions, share, dialogs } = useAssetActions(asset);
   const qc = useQueryClient();
   const hover = useRef<number | undefined>(undefined);
   // Resting on a row gets the file ready to open: its details and preview
@@ -132,7 +133,10 @@ export function AssetRow({
       <td className="t-small" style={{ fontFamily: 'var(--mono)' }}>{bytes(asset.drive.sizeBytes)}</td>
       <td><AvailabilityBadge status={asset.availability.status} /></td>
       <td className="tbl-actions" style={{ width: 1, paddingLeft: 0, paddingRight: 8 }}>
-        <RowMenu actions={actions} label={`Actions for ${asset.displayName}`} />
+        <div className="row-actions">
+          <ShareButton action={share} name={asset.displayName} />
+          <RowMenu actions={actions} label={`Actions for ${asset.displayName}`} />
+        </div>
         {dialogs}
       </td>
     </tr>

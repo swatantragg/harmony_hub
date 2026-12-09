@@ -6,9 +6,10 @@ import { record } from '../services/audit.js';
 import { uuid } from '../util/crypto.js';
 import { CONTROLLED_TAGS, SEARCHABLE_TAG_GROUP, LANGUAGES, MOODS, FAMILIES } from '../catalogue.js';
 import { similarTags, similarTypes, allTypes, normalise } from '../services/vocabulary.js';
+import { isPlaceholderTag } from '../services/placeholder-tags.js';
 import * as tagAdmin from '../services/tags.js';
 import {
-  CUSTOM, SECTION_NAME_MAX, addedSections, allSections, findSection, sectionNames, sectionResolver,
+  CUSTOM, SECTION_NAME_MAX, addedSections, allSections, findSection, sectionNames, sectionResolver, similarSections,
 } from '../services/tag-sections.js';
 import {
   buildTagExport, exportTypeCounts, EXPORT_INCLUDES, EXPORT_ORDERS, tagCategories, FOLDER_TOKEN, ALL_FILES_TOKEN,
@@ -333,7 +334,8 @@ function pickerSections() {
   const seen = new Set();
   const addCustom = (name) => {
     const key = normalise(name);
-    if (!key || seen.has(key) || resolve(name) !== custom) return;
+    // "Imported" and "Adopted" were stamped by the sync, not chosen: never offered.
+    if (!key || seen.has(key) || resolve(name) !== custom || isPlaceholderTag(name)) return;
     seen.add(key);
     customNames.push(name);
   };
@@ -449,8 +451,24 @@ tagsRouter.post('/sections', requires('asset:upload'), (req, res) => {
       type: 'https://gcloud.internal/problems/section-exists',
       title: 'That section exists',
       status: 409,
-      detail: `There is already a section called “${existing}”. Pick it from the list instead.`,
+      detail: existing === CUSTOM
+        ? '“Custom” is where a tag with no section goes. Choose “No section” instead.'
+        : `There is already a section called “${existing}”. Pick it from the list instead.`,
       section: existing,
+    });
+  }
+
+  // A near spelling of a section there is — "Format" beside "Format / use" —
+  // is asked about first, so one heading does not turn into two. `force`
+  // creates it anyway once somebody has said it is meant to be separate.
+  const similar = req.body?.force === true ? [] : similarSections(name);
+  if (similar.length) {
+    return res.status(409).type('application/problem+json').json({
+      type: 'https://gcloud.internal/problems/similar-section-exists',
+      title: 'A similar section exists',
+      status: 409,
+      detail: `“${name}” looks like ${similar.map((s) => `“${s}”`).join(', ')}. Use that, or confirm to add a separate section.`,
+      suggestions: similar,
     });
   }
 

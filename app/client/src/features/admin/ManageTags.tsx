@@ -20,6 +20,7 @@ import { pluralise } from '../../lib/format';
 import type { Asset } from '../../lib/types';
 import { InfoTip } from '../../components/InfoTip';
 import { TagOrderToggle, orderTags, useTagOrder } from '../tagging/tagOrder';
+import { SectionClashNote, sectionClash, type SectionClash } from '../tagging/SectionClash';
 
 /** Above this many tags a section gets a search box of its own. */
 const SECTION_SEARCH_AT = 14;
@@ -262,6 +263,7 @@ export function ManageTags() {
   const [addingSection, setAddingSection] = useState(false);
   const [sectionName, setSectionName] = useState('');
   const [sectionError, setSectionError] = useState('');
+  const [clash, setClash] = useState<SectionClash | null>(null);
   const [droppingSection, setDroppingSection] = useState<string | null>(null);
   const qc = useQueryClient();
   const toast = useToast();
@@ -301,22 +303,39 @@ export function ManageTags() {
     onError: (e: Error) => toast({ kind: 'danger', title: 'Could not move the tag', body: e.message }),
   });
 
+  const closeAddSection = () => {
+    setAddingSection(false);
+    setSectionName('');
+    setSectionError('');
+    setClash(null);
+  };
+
   const addSection = useMutation({
-    mutationFn: async () => {
-      const r = await createTagSection(sectionName.trim());
-      if (!r.ok) throw new Error(r.message);
-      return r.section;
+    mutationFn: async ({ force = false }: { force?: boolean } = {}) => {
+      const typed = sectionName.trim();
+      const r = await createTagSection(typed, { force });
+      if (r.ok) return { section: r.section, clash: null };
+      // The same name, or a near one: asked about below, not an error.
+      const found = sectionClash(typed, r);
+      if (!found) throw new Error(r.message);
+      return { section: null, clash: found };
     },
-    onSuccess: (section) => {
+    onSuccess: ({ section, clash: found }) => {
+      if (found) { setClash(found); return; }
       refreshSections();
-      setAddingSection(false);
-      setSectionName('');
-      setSectionError('');
+      closeAddSection();
       setStatus('all');
       toast({ kind: 'ok', title: 'Section ready', body: `${section} is in every tag picker now. Move tags into it here, or file new ones into it.` });
     },
     onError: (e: Error) => setSectionError(e.message),
   });
+
+  // Somebody meant a section there already is: nothing to make.
+  const takeSection = (existing: string) => {
+    closeAddSection();
+    setStatus('all');
+    toast({ kind: 'ok', title: `Using “${existing}”`, body: `No new section made. Move tags into ${existing} with the section menu beside each tag.` });
+  };
 
   const dropSection = useMutation({
     mutationFn: (name: string) =>
@@ -411,7 +430,7 @@ export function ManageTags() {
           <button className="btn btn-primary" onClick={() => setExporting(true)}>
             <FileSpreadsheet size={15} /> Download Excel
           </button>
-          <button className="btn btn-secondary" onClick={() => { setAddingSection(true); setSectionError(''); }}>
+          <button className="btn btn-secondary" onClick={() => { setAddingSection(true); setSectionError(''); setClash(null); }}>
             <FolderPlus size={15} /> New section
           </button>
           <div className="row-tight">
@@ -455,23 +474,31 @@ export function ManageTags() {
                 maxLength={40}
                 autoFocus
                 placeholder="e.g. Location"
-                onChange={(e) => { setSectionName(e.target.value); setSectionError(''); }}
+                onChange={(e) => { setSectionName(e.target.value); setSectionError(''); setClash(null); }}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && sectionName.trim()) addSection.mutate();
-                  if (e.key === 'Escape') setAddingSection(false);
+                  if (e.key === 'Enter' && sectionName.trim()) addSection.mutate({});
+                  if (e.key === 'Escape') closeAddSection();
                 }}
               />
               <button
                 className="btn btn-primary btn-sm"
                 disabled={!sectionName.trim() || addSection.isPending}
-                onClick={() => addSection.mutate()}
+                onClick={() => addSection.mutate({})}
               >
                 {addSection.isPending ? <Loader2 size={13} className="spin" /> : <FolderPlus size={13} />} Create section
               </button>
-              <button className="btn btn-ghost btn-sm" onClick={() => setAddingSection(false)} aria-label="Cancel new section">
+              <button className="btn btn-ghost btn-sm" onClick={closeAddSection} aria-label="Cancel new section">
                 <X size={13} /> Cancel
               </button>
             </div>
+            {clash && (
+              <SectionClashNote
+                clash={clash}
+                onUse={takeSection}
+                onCreateAnyway={() => addSection.mutate({ force: true })}
+                busy={addSection.isPending}
+              />
+            )}
             {sectionError
               ? <div className="hint" style={{ color: 'var(--danger-ink)' }} role="alert">{sectionError}</div>
               : <div className="hint">Everybody sees it in the tag picker straight away. Move tags into it with the section menu beside each tag.</div>}

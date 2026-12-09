@@ -13,6 +13,7 @@ import { api } from '../../lib/api';
 import { bytes, date, day, duration, relative } from '../../lib/format';
 import { StageChip } from './AssetCard';
 import { useAssetActions } from './assetActions';
+import { ShareButton } from '../shares/ShareButton';
 import { LINK_INFO, siteOf } from './links';
 import { Chapters } from './Chapters';
 import { isTimed, useDurationStore } from '../../lib/durations';
@@ -50,7 +51,7 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
   // The preview link is asked for now, beside the details, not after them:
   // one round trip saved on every file opened.
   usePreviewLink(assetId);
-  const { actions, dialogs, edit, restore, restoring } = useAssetActions(asset ?? null, { full: true, onDeleted: onClose, onNavigate: onClose });
+  const { actions, share, dialogs, edit, restore, restoring } = useAssetActions(asset ?? null, { full: true, onDeleted: onClose, onNavigate: onClose });
 
   const verify = useMutation({
     mutationFn: () => api<{ status: string; detail: string | null }>(`/assets/${assetId}/verify`, { method: 'POST' }),
@@ -125,6 +126,7 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
                 Google Drive. The close button is red and apart from it, so the
                 window is not shut by mistake. */}
             <div className="drawer-head-actions">
+              <ShareButton action={share} name={asset.displayName} labelled />
               <RowMenu
                 actions={actions}
                 label={`Actions for ${asset.displayName}`}

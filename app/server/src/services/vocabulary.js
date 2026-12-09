@@ -8,7 +8,7 @@ export const normalise = (s) =>
     .replace(/[̀-ͯ]/g, '')
     .replace(/[^a-z0-9]+/g, '');
 
-function levenshtein(a, b) {
+export function levenshtein(a, b) {
   if (a === b) return 0;
   if (!a.length) return b.length;
   if (!b.length) return a.length;

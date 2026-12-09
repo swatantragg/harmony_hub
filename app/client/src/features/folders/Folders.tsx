@@ -19,6 +19,7 @@ import { AssetDrawer } from '../assets/AssetDrawer';
 import { FolderRemarksField, NewFolderDialog } from './FolderPicker';
 import { MoveDialog } from './MoveDialog';
 import { ShareDialog } from '../shares/ShareDialog';
+import { ShareButton } from '../shares/ShareButton';
 import { TagPicker } from '../tagging/TagPicker';
 import { bytes, date, pluralise, relative } from '../../lib/format';
 import { isSameTag } from '../../lib/vocabulary';
@@ -86,20 +87,22 @@ function useFolderActions(folder: Folder | null, opts: { onDeleted?: () => void 
     onError: (e: Error) => toast({ kind: 'danger', title: 'Could not remove the folder', body: e.message }),
   });
 
+  // Beside the ⋮, not in it: see ShareButton.
+  const share: RowAction = {
+    label: 'Share folder',
+    icon: <Share2 size={16} />,
+    hidden: !folder || !can('share:create'),
+    disabled: (folder?.totalAssetCount ?? folder?.assetCount ?? 0) === 0,
+    disabledReason: 'Nothing is filed in this folder or in any folder inside it yet.',
+    onSelect: () => setSharing(true),
+  };
+
   const actions: RowAction[] = folder ? [
     {
       label: 'New folder inside',
       icon: <FolderPlus size={16} />,
       hidden: !can('asset:upload'),
       onSelect: () => setAddingChild(true),
-    },
-    {
-      label: 'Share folder',
-      icon: <Share2 size={16} />,
-      hidden: !can('share:create'),
-      disabled: (folder.totalAssetCount ?? folder.assetCount) === 0,
-      disabledReason: 'Nothing is filed in this folder or in any folder inside it yet.',
-      onSelect: () => setSharing(true),
     },
     {
       label: 'Move folder',
@@ -168,7 +171,7 @@ function useFolderActions(folder: Folder | null, opts: { onDeleted?: () => void 
   ) : null;
 
   return {
-    actions, dialogs,
+    actions, share, dialogs,
     openMove: () => setMoving(true),
     openNewChild: () => setAddingChild(true),
     openEdit: (scope: TagScope = 'folder') => setEditing(scope),
@@ -176,7 +179,7 @@ function useFolderActions(folder: Folder | null, opts: { onDeleted?: () => void 
 }
 
 function FolderRow({ folder, onOpen }: { folder: Folder; onOpen: () => void }) {
-  const { actions, dialogs } = useFolderActions(folder);
+  const { actions, share, dialogs } = useFolderActions(folder);
   return (
     <>
       <div className="row-item" role="button" tabIndex={0} onClick={onOpen}
@@ -216,6 +219,7 @@ function FolderRow({ folder, onOpen }: { folder: Folder; onOpen: () => void }) {
           <span>{pluralise(folderFiles(folder), 'file')}</span>
           <b>{bytes(folderBytes(folder))}</b>
         </span>
+        <ShareButton action={share} name={folder.name} />
         <RowMenu actions={actions} label={`Actions for ${folder.name}`} />
       </div>
       {dialogs}
@@ -621,7 +625,7 @@ export function FolderDetail() {
     queryFn: () => api<Folder>(`/folders/${id}`),
   });
 
-  const { actions, dialogs, openNewChild, openEdit } = useFolderActions(data ?? null, {
+  const { actions, share, dialogs, openNewChild, openEdit } = useFolderActions(data ?? null, {
     onDeleted: () => navigate('/folders'),
   });
   const qc = useQueryClient();
@@ -764,6 +768,7 @@ export function FolderDetail() {
                 <FolderPlus size={15} /> New folder inside
               </button>
             )}
+            <ShareButton action={share} name={data.name} labelled />
             <RowMenu actions={actions} label={`Actions for ${data.name}`} />
           </div>
         </div>

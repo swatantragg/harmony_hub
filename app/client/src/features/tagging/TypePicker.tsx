@@ -20,9 +20,18 @@ const FAMILY_HINT: Record<Family, string> = {
 };
 
 export function TypePicker({
-  value, onChange, label = 'What kind of file? *', placeholder = 'Choose a type…',
-}: { value: string; onChange: (type: string) => void; label?: string; placeholder?: string }) {
-  const { data } = useAssetTypes();
+  value, onChange, label = 'What kind of file? *', placeholder = 'Choose a type…', required = false, invalid = false,
+}: {
+  value: string;
+  onChange: (type: string) => void;
+  label?: string;
+  placeholder?: string;
+  /** Marks the label with a red star. */
+  required?: boolean;
+  /** Required and not chosen yet. */
+  invalid?: boolean;
+}) {
+  const { data, isPending } = useAssetTypes();
   const [adding, setAdding] = useState(false);
   const types = data?.data ?? [];
   const selected = types.find((t) => t.type === value);
@@ -31,7 +40,7 @@ export function TypePicker({
     <>
       <div className="field grow" style={{ minWidth: 190 }}>
         <div className="label-row">
-          <label className="label">{label}</label>
+          <label className="label">{label}{required && <span className="req-mark" aria-hidden>*</span>}</label>
           <InfoTip label="About file types" className="sm" size={12}>
             <p>
               {selected
@@ -48,6 +57,9 @@ export function TypePicker({
             onChange(v);
           }}
           ariaLabel={label}
+          loading={isPending}
+          loadingLabel="Loading the types…"
+          invalid={invalid}
           options={[
             ...groupTypes(types).flatMap(([family, list]) =>
               list.map((t) => ({

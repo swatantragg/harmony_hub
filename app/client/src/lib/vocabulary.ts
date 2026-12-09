@@ -24,18 +24,32 @@ export const fetchSimilarTags = (name: string) =>
 export const registerTag = (name: string, force = false, group = '') =>
   api<TagSuggestion>('/tags', { method: 'POST', body: { name, force, group } }).catch(() => null);
 
+/** What happened when somebody asked for a new section. */
+export type SectionOutcome =
+  | { ok: true; section: string }
+  /** The name is one there already is, however it is spelt: use that one. */
+  | { ok: false; kind: 'exists'; section: string; message: string }
+  /** The name comes close to sections there are: ask which was meant. */
+  | { ok: false; kind: 'similar'; suggestions: string[]; message: string }
+  | { ok: false; kind: 'error'; message: string };
+
 /**
- * Adds a tag section for everybody. A name already in use is not an error:
- * the existing section, spelt as it was created, comes back to be used.
+ * Adds a tag section for everybody. A name already in use, or one close to a
+ * section there is ("Format" beside "Format / use"), comes back to be asked
+ * about rather than quietly making a second heading for one thing. `force`
+ * creates a near one anyway; an exact one never is.
  */
-export async function createTagSection(name: string): Promise<{ ok: true; section: string } | { ok: false; message: string }> {
+export async function createTagSection(name: string, { force = false } = {}): Promise<SectionOutcome> {
   try {
-    const row = await api<{ group: string }>('/tags/sections', { method: 'POST', body: { name } });
+    const row = await api<{ group: string }>('/tags/sections', { method: 'POST', body: { name, ...(force ? { force: true } : {}) } });
     return { ok: true, section: row.group };
   } catch (e) {
-    const existing = e instanceof ApiError ? (e.details?.section as string | undefined) : undefined;
-    if (existing) return { ok: true, section: existing };
-    return { ok: false, message: e instanceof Error ? e.message : 'Could not add the section.' };
+    const message = e instanceof Error ? e.message : 'Could not add the section.';
+    const details = e instanceof ApiError ? e.details : {};
+    if (typeof details.section === 'string') return { ok: false, kind: 'exists', section: details.section, message };
+    const suggestions = Array.isArray(details.suggestions) ? details.suggestions.filter((x): x is string => typeof x === 'string') : [];
+    if (suggestions.length) return { ok: false, kind: 'similar', suggestions, message };
+    return { ok: false, kind: 'error', message };
   }
 }
 

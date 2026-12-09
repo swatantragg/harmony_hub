@@ -125,6 +125,16 @@ export function useAssetActions(
   const links = asset ? driveLinks(asset) : { file: null, folder: null };
   const go = (to: string) => { opts.onNavigate?.(); navigate(to); };
 
+  // Beside the ⋮, not in it: see ShareButton.
+  const share: RowAction = {
+    label: 'Share file',
+    icon: <Share2 size={16} />,
+    hidden: !asset || !can('share:create'),
+    disabled: missing,
+    disabledReason: 'The stored file is missing, so a link would resolve to nothing.',
+    onSelect: () => setSharing(true),
+  };
+
   const actions: RowAction[] = asset ? [
     {
       // First, so getting to the file in Drive is one click from any list.
@@ -160,14 +170,6 @@ export function useAssetActions(
       icon: <SlidersHorizontal size={16} />,
       hidden: !can('asset:edit'),
       onSelect: () => setEditing(true),
-    },
-    {
-      label: 'Share file',
-      icon: <Share2 size={16} />,
-      hidden: !can('share:create'),
-      disabled: missing,
-      disabledReason: 'The stored file is missing, so a link would resolve to nothing.',
-      onSelect: () => setSharing(true),
     },
     {
       label: 'Move to folder',
@@ -280,6 +282,7 @@ export function useAssetActions(
 
   return {
     actions,
+    share,
     dialogs,
     edit: () => setEditing(true),
     restore: () => restore.mutate(),

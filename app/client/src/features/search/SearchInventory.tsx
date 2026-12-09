@@ -9,7 +9,7 @@ import { api, qs } from '../../lib/api';
 import { Skeleton } from '../../components/ui';
 import { bytes, pluralise } from '../../lib/format';
 import type { InventoryType, SearchInventory as Inventory } from '../../lib/types';
-import type { AssetSearch } from './searchControls';
+import { searchScope, type AssetSearch } from './searchControls';
 
 const FAMILY_ICON: Record<string, typeof Music2> = {
   Audio: Music2, Video: Film, Image: ImageIcon, Document: FileText, Other: Files,
@@ -42,18 +42,10 @@ export function SearchInventory({ search }: { search: AssetSearch }) {
 
   // Everything the results use except paging and sorting, which do not change
   // what is found.
-  const query = useMemo(() => {
-    const s = search.selected;
-    return {
-      q: search.q,
-      availability: s.availability, family: s.family, type: s.type, artistId: s.artist, artistTag: s.artistTag,
-      language: s.language, mood: s.mood, tags: s.tags, contentStage: s.contentStage, year: s.year,
-      folderId: s.folder, review: s.review,
-      shotFrom: search.shotFrom || undefined, shotTo: search.shotTo || undefined,
-      match: search.matchAll ? 'all' : undefined,
-      ...search.pinned,
-    };
-  }, [search.q, search.selected, search.matchAll, search.shotFrom, search.shotTo, JSON.stringify(search.pinned)]);
+  const query = useMemo(
+    () => searchScope(search),
+    [search.q, search.selected, search.matchAll, search.shotFrom, search.shotTo, JSON.stringify(search.pinned)],
+  );
 
   const { data, isLoading } = useQuery({
     queryKey: ['search-inventory', query],

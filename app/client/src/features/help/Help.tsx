@@ -50,7 +50,7 @@ const CONCEPTS = [
   {
     icon: Inbox,
     title: 'Review keeps search accurate',
-    body: 'The sync can follow Drive, but it cannot know what a file is for. Everything new gets a guessed type and an “Imported” tag, and anything renamed, moved or replaced in Drive since somebody tagged it is marked Changed. Both wait under Review — choose the type, the song and the tags, or mark them right as they are. Search finds files by exactly those, so a minute here is what makes them findable later.',
+    body: 'The sync can follow Drive, but it cannot know what a file is for. Everything new gets a guessed type and no tags, and anything renamed, moved or replaced in Drive since somebody tagged it is marked Changed. Both wait under Review — choose the type, the song and the tags, or mark them right as they are. Search finds files by exactly those, so a minute here is what makes them findable later.',
   },
   {
     icon: History,

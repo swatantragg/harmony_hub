@@ -4,6 +4,7 @@ import * as storage from './storage.js';
 import { DRIVE_SYNC, HEAD_CONCURRENCY, ROOTS } from '../config.js';
 import { uuid } from '../util/crypto.js';
 import { allTypes, resolveFamily } from './vocabulary.js';
+import { isPlaceholderTag } from './placeholder-tags.js';
 import { FOLDER_MIME, LISTING_FIELDS, isNotFound, listChanges, mapLimit, startPageToken } from '../storage/drive.js';
 import { notify, record } from './audit.js';
 import { setAvailability } from './availability.js';
@@ -119,8 +120,9 @@ function assetIdFor(file, taken) {
 // that point at one Drive folder, or one Drive file, into one. The keeper is
 // chosen the same way by every process, so two servers agree on it.
 
-const PLACEHOLDER_TAGS = new Set(['imported', 'adopted']);
-const realTags = (row) => (row?.tags ?? []).filter((t) => !PLACEHOLDER_TAGS.has(String(t).toLowerCase()));
+// Rows adopted before the sync stopped stamping them still carry "Imported" or
+// "Adopted"; those count for nothing when choosing which copy to keep.
+const realTags = (row) => (row?.tags ?? []).filter((t) => !isPlaceholderTag(t));
 const AUTO_DESCRIPTIONS = new Set([
   'Found in Google Drive and added automatically.',
   'Adopted from Google Drive during reconciliation.',
@@ -137,7 +139,7 @@ function absorb(keep, lose) {
   for (const t of realTags(lose)) {
     if (!tags.some((x) => String(x).toLowerCase() === String(t).toLowerCase())) tags.push(t);
   }
-  keep.tags = realTags({ tags }).length ? tags.filter((t) => !PLACEHOLDER_TAGS.has(String(t).toLowerCase())) : tags;
+  keep.tags = realTags({ tags }).length ? tags.filter((t) => !isPlaceholderTag(t)) : tags;
   if ((!keep.description || AUTO_DESCRIPTIONS.has(keep.description)) && lose.description && !AUTO_DESCRIPTIONS.has(lose.description)) {
     keep.description = lose.description;
   }
@@ -169,6 +171,14 @@ function repointShares(target, from, to) {
     if (share.targetId === from && (share.target ?? 'ASSET') === target) share.targetId = to;
     if (target === 'FOLDER' && share.folderId === from) share.folderId = to;
     if (target === 'ASSET' && share.assetId === from) share.assetId = to;
+    // A selection lists its files and folders one by one.
+    if (share.target === 'BUNDLE') {
+      for (const item of share.items ?? []) {
+        if (target === 'ASSET' && item.assetId === from) item.assetId = to;
+        if (target === 'FOLDER' && item.folderId === from) item.folderId = to;
+      }
+      if (target === 'FOLDER') for (const f of share.folders ?? []) if (f.folderId === from) f.folderId = to;
+    }
   }
 }
 
@@ -834,7 +844,8 @@ async function mirror(pass, { userId, counts, review }) {
       _id: folderRowId(drive.id, takenFolderIds),
       name: drive.name,
       description: 'Found in Google Drive and added automatically.',
-      tags: ['Imported'],
+      // No placeholder tag: the "New" badge already says nobody has looked.
+      tags: [],
       parentId: null, // resolved in step 2, once every id exists
       driveFolderId: drive.id,
       driveParentId: null,
@@ -1067,7 +1078,7 @@ async function mirror(pass, { userId, counts, review }) {
       mimeType: bound.mimeType,
       durationSec: bound.durationSec,
       dimensions: bound.dimensions,
-      tags: ['Imported'],
+      tags: [],
       checksumSHA256: bound.sha256,
       uploadedBy: userId,
       createdAt: bound.createdAt ?? now,

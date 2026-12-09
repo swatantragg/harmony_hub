@@ -6,13 +6,14 @@ import {
 } from 'lucide-react';
 import { CONTROLLED_TAGS } from '../../lib/assetTypes';
 import {
-  createTagSection, fetchSimilarTags, registerTag, isNearTag, isSameTag, nearTagConfidence, useTagSections,
+  createTagSection, fetchSimilarTags, registerTag, isNearTag, isSameTag, nearTagConfidence, useTagSections, normaliseTag,
 } from '../../lib/vocabulary';
 import { Select } from '../../components/Select';
 import { useDebounced } from '../../components/ui';
 import type { TagMatch, TagSection } from '../../lib/vocabulary';
 import { InfoTip } from '../../components/InfoTip';
 import { TagOrderToggle, orderTags, useTagOrder, type TagOrder } from './tagOrder';
+import { SectionClashNote, sectionClash, type SectionClash } from './SectionClash';
 
 /** The section dropdown's "+ New section…" entry. Never a real section name. */
 const NEW_SECTION = '\u0000new-section';
@@ -45,7 +46,7 @@ const FALLBACK_SECTIONS: TagSection[] = Object.entries(CONTROLLED_TAGS).map(([gr
  * scroll out of sight or be hidden behind a search term.
  */
 function Section({
-  section, value, onToggle, order, everywhere,
+  section, value, onToggle, order, everywhere, required = false, flagMissing = false,
 }: {
   section: TagSection;
   value: string[];
@@ -53,6 +54,10 @@ function Section({
   order: TagOrder;
   /** What is typed in the search over every section; this one's own box narrows further. */
   everywhere: string;
+  /** At least one tag of this section has to be picked. */
+  required?: boolean;
+  /** Say so now: somebody tried to save without one. */
+  flagMissing?: boolean;
 }) {
   const [term, setTerm] = useState('');
   const [openedOut, setOpenedOut] = useState(false);
@@ -77,8 +82,10 @@ function Section({
     });
   }, [names, selected, all, own]);
 
-  // Searching every section, one with nothing to show steps out of the way.
-  if (all && rest.length === 0 && selected.length === 0 && !own) return null;
+  // Searching every section, one with nothing to show steps out of the way —
+  // unless it is required and still empty.
+  if (all && rest.length === 0 && selected.length === 0 && !own && !required) return null;
+  const missing = required && selected.length === 0;
 
   const truncated = searchable && !openedOut && !narrowed && rest.length > PREVIEW;
   const shown = truncated ? rest.slice(0, PREVIEW) : rest;
@@ -96,11 +103,21 @@ function Section({
   );
 
   return (
-    <div>
+    <div
+      className={missing && flagMissing ? 'tag-section-missing' : undefined}
+      data-tag-section={section.group}
+      aria-invalid={missing && flagMissing ? true : undefined}
+    >
       <div className="row" style={{ justifyContent: 'space-between', gap: 10, marginBottom: 7 }}>
-        <div className="eyebrow">
-          {section.group}
-          {searchable && <span style={{ opacity: 0.7 }}> · {section.names.length}</span>}
+        <div className="eyebrow row-tight">
+          <span>
+            {section.group}
+            {required && <span className="req-mark" aria-hidden>*</span>}
+            {searchable && <span style={{ opacity: 0.7 }}> · {section.names.length}</span>}
+          </span>
+          {required && (
+            <span className={`req-chip ${missing ? '' : 'done'}`}>{missing ? 'Required' : 'Done'}</span>
+          )}
         </div>
         {searchable && (
           <div className="row-tight">
@@ -133,6 +150,10 @@ function Section({
         )}
       </div>
 
+      {missing && flagMissing && (
+        <div className="field-problem" role="alert">Pick at least one {section.group} tag.</div>
+      )}
+
       {searchable && own && rest.length === 0 && selected.length === 0 && (
         <div className="hint" style={{ marginTop: 7 }}>
           Nothing in {section.group} matches “{[everywhere.trim(), term.trim()].filter(Boolean).join(' + ')}”. Add it below and choose
@@ -145,6 +166,7 @@ function Section({
 
 export function TagPicker({
   value, onChange, required = false, label = 'Tags', hint, knownTags = [], summary,
+  requiredSections = [], flagMissing = false,
 }: {
   value: string[];
   onChange: (next: string[]) => void;
@@ -154,6 +176,10 @@ export function TagPicker({
   knownTags?: string[];
   /** Shown under the label, for a summary of what is chosen. */
   summary?: ReactNode;
+  /** Sections that need at least one tag picked. Listed first, and marked. */
+  requiredSections?: string[];
+  /** Point at the required sections still empty — after a Save that was refused. */
+  flagMissing?: boolean;
 }) {
   const [custom, setCustom] = useState('');
   const [everywhere, setEverywhere] = useState('');
@@ -173,6 +199,18 @@ export function TagPicker({
     : [];
 
   const controlled = useMemo(() => sections.flatMap((s) => s.names), [sections]);
+
+  // The required sections come first, in the order asked for; the rest keep theirs.
+  const requiredKey = requiredSections.map(normaliseTag).join('|');
+  const isRequired = (group: string) => requiredSections.some((r) => normaliseTag(r) === normaliseTag(group));
+  const orderedSections = useMemo(() => {
+    if (!requiredSections.length) return sections;
+    const rank = (g: string) => {
+      const at = requiredSections.findIndex((r) => normaliseTag(r) === normaliseTag(g));
+      return at < 0 ? requiredSections.length : at;
+    };
+    return sections.map((s, i) => ({ s, i })).sort((a, b) => rank(a.s.group) - rank(b.s.group) || a.i - b.i).map(({ s }) => s);
+  }, [sections, requiredKey]);
 
   const sessionPool = useMemo(
     () => [...new Set([...knownTags, ...value, ...controlled])],
@@ -298,24 +336,36 @@ export function TagPicker({
   // A new section, named here and there for everybody at once.
   const [naming, setNaming] = useState<string | null>(null);
   const [sectionError, setSectionError] = useState<string | null>(null);
+  const [clash, setClash] = useState<SectionClash | null>(null);
   const [creatingSection, setCreatingSection] = useState(false);
   const pickSection = (value: string) => {
-    if (value === NEW_SECTION) { setNaming(''); setSectionError(null); return; }
+    if (value === NEW_SECTION) { setNaming(''); setSectionError(null); setClash(null); return; }
     setSection(value);
   };
-  const createSection = async () => {
+  const closeNaming = () => { setNaming(null); setClash(null); setSectionError(null); };
+  // A section there already is, chosen in place of the one being named.
+  const takeSection = (existing: string) => {
+    setSection(existing === 'Custom' ? '' : existing);
+    closeNaming();
+  };
+  const createSection = async (force = false) => {
     const name = (naming ?? '').trim();
     if (!name) return;
     setCreatingSection(true);
     setSectionError(null);
-    const out = await createTagSection(name);
+    const out = await createTagSection(name, { force });
     setCreatingSection(false);
-    if (!out.ok) { setSectionError(out.message); return; }
+    if (!out.ok) {
+      // The same name, or a near one: ask which was meant instead of failing.
+      const found = sectionClash(name, out);
+      if (found) setClash(found); else setSectionError(out.message);
+      return;
+    }
     await qc.invalidateQueries({ queryKey: ['tag-sections'] });
     void qc.invalidateQueries({ queryKey: ['tag-categories'] });
     void qc.invalidateQueries({ queryKey: ['tags-manage'] });
     setSection(out.section);
-    setNaming(null);
+    closeNaming();
   };
 
   return (
@@ -366,8 +416,17 @@ export function TagPicker({
         <TagOrderToggle order={order} onChange={setOrder} />
       </div>
 
-      {sections.filter((s) => s.names.length > 0).map((s) => (
-        <Section key={s.group} section={s} value={value} onToggle={toggle} order={order} everywhere={everywhere} />
+      {orderedSections.filter((s) => s.names.length > 0).map((s) => (
+        <Section
+          key={s.group}
+          section={s}
+          value={value}
+          onToggle={toggle}
+          order={order}
+          everywhere={everywhere}
+          required={isRequired(s.group)}
+          flagMissing={flagMissing}
+        />
       ))}
 
       {!anyFound && (
@@ -415,10 +474,10 @@ export function TagPicker({
               value={naming}
               autoFocus
               maxLength={40}
-              onChange={(e) => { setNaming(e.target.value); setSectionError(null); }}
+              onChange={(e) => { setNaming(e.target.value); setSectionError(null); setClash(null); }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') { e.preventDefault(); void createSection(); }
-                if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setNaming(null); }
+                if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeNaming(); }
               }}
               placeholder="New section, e.g. Location"
               aria-label="Name of the new section"
@@ -426,9 +485,14 @@ export function TagPicker({
             <button type="button" className="btn btn-primary btn-sm" disabled={!naming.trim() || creatingSection} onClick={() => void createSection()}>
               {creatingSection ? <Loader2 size={13} className="spin" /> : <Plus size={13} />} Create section
             </button>
-            <button type="button" className="btn btn-ghost btn-icon" onClick={() => setNaming(null)} aria-label="Cancel the new section">
+            <button type="button" className="btn btn-ghost btn-icon" onClick={closeNaming} aria-label="Cancel the new section">
               <X size={14} />
             </button>
+          </div>
+        )}
+        {naming !== null && clash && (
+          <div style={{ marginTop: 8 }}>
+            <SectionClashNote clash={clash} onUse={takeSection} onCreateAnyway={() => void createSection(true)} busy={creatingSection} />
           </div>
         )}
         {sectionError && <div className="hint" role="alert" style={{ color: 'var(--danger-ink)', marginTop: 6 }}>{sectionError}</div>}

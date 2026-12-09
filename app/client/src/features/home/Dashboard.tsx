@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
-  Search, ArrowRight, ExternalLink, Users as UsersIcon, Disc3, Share2, Clock,
+  ArrowRight, ExternalLink, Users as UsersIcon, Disc3, Share2, Clock,
   AlertTriangle, X,
 } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -19,6 +19,8 @@ import {
   FiltersButton, FiltersDialog, SearchActions, SearchResults, SearchStatus, useAssetSearch,
 } from '../search/searchControls';
 import { SearchInventory } from '../search/SearchInventory';
+import { SuggestingSearchBox } from '../search/SearchSuggest';
+import { ShareSelection } from '../shares/ShareSelection';
 
 const ARTISTS_ON_HOME = 5;
 
@@ -27,12 +29,13 @@ export function Dashboard() {
   const [params, setParams] = useSearchParams();
   const [text, setText] = useState(params.get('q') ?? '');
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [openAsset, setOpenAsset] = useState<string | null>(params.get('asset'));
   // A link to a file — from the command bar or the sync history — opens its
   // drawer even when Home is already the page on screen.
   const linkedAsset = params.get('asset');
   useEffect(() => { if (linkedAsset) setOpenAsset(linkedAsset); }, [linkedAsset]);
-  const { user } = useSession();
+  const { user, can } = useSession();
   const debounced = useDebounced(text, 300);
 
   const search = useAssetSearch(params, setParams);
@@ -105,15 +108,12 @@ export function Dashboard() {
             so they live in Filters now. */}
         <div className="home-search">
           <form className="search-row" onSubmit={(e) => e.preventDefault()} data-tour="search">
-            <div className="searchbar lg">
-              <Search size={20} color="var(--ink-3)" />
-              <input
-                value={text}
-                onChange={(e) => setText(e.target.value)}
-                placeholder="Try “Raju Singh + Sonu Nigam”, a filename, an artist, an event or an ISRC"
-                aria-label="Search the library"
-              />
-              {(text || search.isSearching) && (
+            <SuggestingSearchBox
+              text={text}
+              setText={setText}
+              placeholder="Try “Raju Singh + Sonu Nigam”, a filename, an artist, an event or an ISRC"
+              ariaLabel="Search the library"
+              trailing={(text || search.isSearching) && (
                 <button
                   type="button"
                   className="btn btn-ghost btn-icon"
@@ -123,9 +123,20 @@ export function Dashboard() {
                   <X size={16} />
                 </button>
               )}
-            </div>
+            />
             <div className="search-row-actions">
               <SearchActions search={search} size="md" />
+              {search.isSearching && can('share:create') && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setSharing(true)}
+                  disabled={search.total === 0 && !search.isLoading}
+                  title="Pick folders and files from these results and send one link to all of them"
+                >
+                  <Share2 size={15} /> Share
+                </button>
+              )}
               <FiltersButton search={search} onOpen={() => setFiltersOpen(true)} />
             </div>
           </form>
@@ -268,6 +279,7 @@ export function Dashboard() {
         </>
       )}
 
+      {sharing && <ShareSelection search={search} onClose={() => setSharing(false)} />}
       {filtersOpen && (
         <FiltersDialog search={search} onClose={() => setFiltersOpen(false)} resetKey={params.toString()} />
       )}

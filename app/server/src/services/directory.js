@@ -39,7 +39,7 @@ const MIN_PHRASE = 3;
 const MAX_WORDS = 8;
 
 /** Every run of up to MAX_WORDS consecutive words in a text. */
-function phrasesIn(text, into = new Set()) {
+export function phrasesIn(text, into = new Set()) {
   const list = words(text).split(' ').filter(Boolean);
   for (let i = 0; i < list.length; i += 1) {
     let run = '';
@@ -87,7 +87,7 @@ export function releaseFor(kind, name) {
  * Per folder, once: the tags on it and every folder above it, and the words
  * of their names.
  */
-function folderIndex() {
+export function folderIndex() {
   const tree = folderPaths();
   const cache = new Map();
   const of = (folderId) => {
@@ -106,7 +106,7 @@ function folderIndex() {
 /**
  * A test for one name: is this file about it? Rows as allAssets() gives them.
  */
-const wordsWorthMatching = (phrase) => phrase.replace(/\s/g, '').length >= MIN_PHRASE
+export const wordsWorthMatching = (phrase) => phrase.replace(/\s/g, '').length >= MIN_PHRASE
   && phrase.split(' ').length <= MAX_WORDS;
 
 export function aboutMatcher(name, index = folderIndex()) {
@@ -198,6 +198,11 @@ export function directory(kind) {
     for (const k of hits) stats.get(k).folders += 1;
   }
 
+  // The release behind a name, so a picker can link a file to it by id.
+  const releaseIds = new Map();
+  if (kind === 'artists') for (const a of live(db.artists)) if (!releaseIds.has(keyOf(a.name))) releaseIds.set(keyOf(a.name), a._id);
+  if (kind === 'songs') for (const so of live(db.songs)) if (!releaseIds.has(keyOf(so.title))) releaseIds.set(keyOf(so.title), so._id);
+
   return [...names.values()].map((entry) => {
     const s = stats.get(entry.key);
     return {
@@ -205,6 +210,7 @@ export function directory(kind) {
       name: entry.name,
       tagged: entry.from.has('tag'),
       release: entry.from.has('release'),
+      releaseId: releaseIds.get(entry.key) ?? null,
       fileCount: s.files,
       folderCount: s.folders,
       totalBytes: s.bytes,

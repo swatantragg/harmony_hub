@@ -157,17 +157,25 @@ function useOverlay(onClose: () => void) {
   }, []);
 }
 export function Modal({
-  title, subtitle, info, onClose, children, footer, width = 'default',
+  title, subtitle, info, onClose, children, footer, width = 'default', bodyClass = '', headExtra,
 }: {
   title: string; subtitle?: ReactNode; onClose: () => void; children: ReactNode;
   /** What the dialog does, behind an "i" beside the title rather than printed under it. */
   info?: ReactNode;
-  footer?: ReactNode; width?: 'narrow' | 'default' | 'wide';
+  /**
+   * `cover` takes 80% of the screen both ways, over a heavier blur: for a
+   * dialog that is a workspace — picking what to share, reading what was.
+   */
+  footer?: ReactNode; width?: 'narrow' | 'default' | 'wide' | 'cover';
+  /** `fill` lays the body out as a column that does not scroll itself. */
+  bodyClass?: string;
+  /** Beside the close button: a status, a copy button. */
+  headExtra?: ReactNode;
 }) {
   useOverlay(onClose);
   return createPortal(
-    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`modal ${width === 'wide' ? 'wide' : width === 'narrow' ? 'narrow' : ''}`} role="dialog" aria-modal aria-label={title}>
+    <div className={`scrim ${width === 'cover' ? 'blur' : ''}`} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className={`modal ${width === 'default' ? '' : width}`} role="dialog" aria-modal aria-label={title}>
         <div className="modal-head spread">
           <div style={{ minWidth: 0 }}>
             <div className="title-row" style={{ gap: 8 }}>
@@ -176,9 +184,12 @@ export function Modal({
             </div>
             {subtitle && <div className="t-small" style={{ marginTop: 3 }}>{subtitle}</div>}
           </div>
-          <button className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><X size={17} /></button>
+          <div className="row-tight" style={{ flex: 'none' }}>
+            {headExtra}
+            <button className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close"><X size={17} /></button>
+          </div>
         </div>
-        <div className="modal-body">{children}</div>
+        <div className={`modal-body ${bodyClass}`}>{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}
       </div>
     </div>,

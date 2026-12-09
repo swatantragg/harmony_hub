@@ -123,6 +123,8 @@ test('adopts a nested folder tree dropped straight into Drive', async () => {
   for (const row of [album, stems, vocal]) {
     assert.equal(row.origin, 'DRIVE', `${row.name ?? row.displayName} remembers it came from Drive`);
     assert.equal(row.reviewedAt, null, `${row.name ?? row.displayName} starts out unreviewed`);
+    // The "New" badge says so; a placeholder "Imported" tag only cluttered the picker.
+    assert.deepEqual(row.tags, [], `${row.name ?? row.displayName} carries no placeholder tag`);
   }
 });
 

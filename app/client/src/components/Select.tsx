@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Search } from 'lucide-react';
+import { Check, Loader2, Search } from 'lucide-react';
 
 export interface SelectOption {
   value: string;
@@ -116,6 +116,7 @@ export function useAnchored(
 export function Select({
   value, onChange, options: given, placeholder = 'Choose…', ariaLabel, id, style, className = '',
   disabled = false, searchable = false, searchPlaceholder = 'Search…', onSearchChange, keepOrder = false,
+  loading = false, loadingLabel = 'Loading…', invalid = false,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -136,6 +137,14 @@ export function Select({
    * the point: ways of sorting, page sizes.
    */
   keepOrder?: boolean;
+  /**
+   * The options are still on their way: says so in the box and in the list,
+   * with a spinner, so an empty list is not mistaken for nothing to choose.
+   */
+  loading?: boolean;
+  loadingLabel?: string;
+  /** A required choice not made yet. */
+  invalid?: boolean;
 }) {
   const options = useMemo(() => (keepOrder ? given : sortOptions(given)), [given, keepOrder]);
   const [open, setOpen] = useState(false);
@@ -329,7 +338,7 @@ export function Select({
         ref={btn}
         id={id}
         type="button"
-        className={`select select-trigger ${selected ? '' : 'placeholder'} ${className}`}
+        className={`select select-trigger ${selected ? '' : 'placeholder'} ${invalid ? 'invalid' : ''} ${loading ? 'loading' : ''} ${className}`}
         style={style}
         disabled={disabled}
         role="combobox"
@@ -337,11 +346,14 @@ export function Select({
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
         aria-label={ariaLabel}
+        aria-invalid={invalid || undefined}
+        aria-busy={loading || undefined}
         onClick={(e) => { e.stopPropagation(); e.preventDefault(); setOpen((v) => !v); }}
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={onKeyDown}
       >
         <span className="select-value">{selected ? selected.label : placeholder}</span>
+        {loading && <Loader2 size={14} className="spin select-spinner" aria-label={loadingLabel} />}
       </button>
       {open && !searchable && createPortal(
         <div
@@ -354,8 +366,9 @@ export function Select({
           style={menuStyle}
           {...stop}
         >
-          {options.length === 0 && <div className="select-empty">Nothing to choose from</div>}
+          {options.length === 0 && !loading && <div className="select-empty">Nothing to choose from</div>}
           {rows}
+          {loading && <div className="select-loading" role="status"><Loader2 size={14} className="spin" /> {loadingLabel}</div>}
         </div>,
         document.body,
       )}
@@ -378,10 +391,11 @@ export function Select({
             />
           </div>
           <div id={listId} role="listbox" aria-label={ariaLabel}>
-            {shown.length === 0 && (
+            {shown.length === 0 && !loading && (
               <div className="select-empty">{q ? `Nothing matches “${term.trim()}”` : 'Nothing to choose from'}</div>
             )}
             {rows}
+            {loading && <div className="select-loading" role="status"><Loader2 size={14} className="spin" /> {loadingLabel}</div>}
             {hiddenCount > 0 && (
               <div className="select-more">
                 {hiddenCount} more — keep typing to narrow the list
