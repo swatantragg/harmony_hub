@@ -29,9 +29,9 @@ export const ASSET_TYPES = [
 export const familyOf = (type: string): Family =>
   (ASSET_TYPES.find((t) => t.type === type)?.family as Family) ?? 'Document';
 
+// Only while the server's sections load. Format / use is gone since V6.3.1.
 export const CONTROLLED_TAGS: Record<string, string[]> = {
   'Mood / theme': ['Romantic', 'Sad', 'Party', 'Acoustic', 'Viral', 'Festive', 'Devotional'],
-  'Format / use': ['Promo', 'Reel', 'Teaser', 'BTS', 'Master', 'Demo', 'Lyric Video'],
 };
 
 export const VERSION_LABELS = ['V1', 'V2', 'V3', 'Final', 'Final Master'];
@@ -42,7 +42,21 @@ export const CONTENT_STAGES = [
   'Cleaned / sorted material',
   'Final approved assets',
   'Published / used assets',
+  // V6.3.1: the two Production Stage tags that were not a stage already.
+  'In Editing',
+  'Edited',
 ] as const;
+
+/**
+ * The colour a stage's chip takes: 0 raw, 1 being worked on, 2 signed off,
+ * 3 out in the world. In Editing and Edited are being worked on.
+ */
+export const STAGE_TONE: Record<string, number> = {
+  'Raw uploaded material': 0,
+  'Cleaned / sorted material': 1, 'In Editing': 1, Edited: 1,
+  'Final approved assets': 2,
+  'Published / used assets': 3,
+};
 
 /** The Content stage filter's value for a file with none. Matches the server's NO_STAGE. */
 /** How long remarks on a file or folder may run. Matches the server. */
@@ -174,6 +188,7 @@ export const ACTION_COPY: Record<string, string> = {
   TAG_DELETE: 'deleted a tag',
   TAG_MOVE: 'moved a tag to another section',
   TAG_SECTION_CREATE: 'added a tag section',
+  TAG_TIDY: 'tidied tags at start-up',
   TAG_SECTION_DELETE: 'deleted a tag section',
   TAGS_EXPORT: 'downloaded the tags spreadsheet',
   ACTIVITY_EXPORT: 'exported the activity log',

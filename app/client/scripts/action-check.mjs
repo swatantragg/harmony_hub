@@ -327,7 +327,7 @@ globalThis.fetch = async (url, init = {}) => {
     if (body.name.toLowerCase() === 'format' && !body.force) {
       return new Response(JSON.stringify({
         type: 'https://gcloud.internal/problems/similar-section-exists', title: 'A similar section exists', status: 409,
-        detail: '“Format” looks like “Format / use”, “Media Format”.', suggestions: ['Format / use', 'Media Format'],
+        detail: '“Format” looks like “Media Format”.', suggestions: ['Media Format'],
       }), { status: 409, headers: { 'content-type': 'application/problem+json' } });
     }
     if (body.name.toLowerCase() === 'event') {
@@ -893,11 +893,12 @@ const tagSongPatch = [...calls].reverse().find((c) => c.method === 'PATCH' && c.
 check('saving a tag song sends the tag, not a release', tagSongPatch?.body?.tags?.includes('Dil Se') && !('songId' in (tagSongPatch?.body ?? {})), JSON.stringify(tagSongPatch?.body));
 
 console.log('\nRequired tag sections');
+// V6.3.1: only Media Format is required. Format / use is gone, and Production
+// Stage is the Content stage field — not insisted on even if a server still lists it.
 const tagsPlain = FIXTURES['/tags'];
 FIXTURES['/tags'] = { ...tagsPlain, sections: [
   { group: 'Mood / theme', names: ['Romantic'], searchable: false, fileable: true },
   { group: 'Media Format', names: ['Audio', 'Video'], searchable: false, fileable: true },
-  { group: 'Format / use', names: ['Master', 'Reel'], searchable: false, fileable: true },
   { group: 'Production Stage', names: ['Final Mix', 'Rough'], searchable: false, fileable: true },
   ...tagsPlain.sections.filter((x) => x.group !== 'Mood / theme'),
 ] };
@@ -905,23 +906,39 @@ qc.removeQueries({ queryKey: ['tag-sections'] });
 await mount(el(EditMetadataDialog, { asset: { ...fromDrive, contentStage: 'Final approved assets', tags: [] }, onClose: () => {} }));
 await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
 const sectionOrder = [...document.querySelectorAll('.modal [data-tag-section]')].map((n) => n.dataset.tagSection);
-check('the required sections are listed first', sectionOrder.slice(0, 3).join() === 'Media Format,Format / use,Production Stage', sectionOrder.join());
-check('each marked Required', document.querySelectorAll('.modal .req-chip:not(.done)').length === 3);
+check('Media Format, the one required section, is listed first', sectionOrder[0] === 'Media Format', sectionOrder.join());
+check('only it is marked Required', document.querySelectorAll('.modal .req-chip:not(.done)').length === 1);
+check('Format / use is not asked for', !/Format \/ use/.test(document.querySelector('.modal')?.textContent ?? ''));
+check('the hint names only Media Format among the tags', /and a Media Format tag\./.test(document.querySelector('.modal .hint')?.textContent ?? ''), document.querySelector('.modal .hint')?.textContent);
 const before3 = calls.filter((c) => c.method === 'PATCH' && c.path === '/assets/a2').length;
 await press(footBtn(/Save changes/), 'Save changes');
-check('Save is refused without them', calls.filter((c) => c.method === 'PATCH' && c.path === '/assets/a2').length === before3);
-check('and says which', /Media Format tag.*Format \/ use tag.*Production Stage tag/.test(document.querySelector('.modal-foot')?.textContent ?? ''), document.querySelector('.modal-foot')?.textContent);
-check('pointing at each empty section', document.querySelectorAll('.modal .tag-section-missing').length === 3);
+check('Save is refused without a Media Format tag', calls.filter((c) => c.method === 'PATCH' && c.path === '/assets/a2').length === before3);
+const footText = document.querySelector('.modal-foot')?.textContent ?? '';
+check('and says so, naming nothing else', /Media Format tag/.test(footText) && !/Format \/ use|Production Stage/.test(footText), footText);
+check('pointing at the one empty section', document.querySelectorAll('.modal .tag-section-missing').length === 1);
 await press([...document.querySelectorAll('.modal .btn')].find((b) => /Tag it Audio/.test(b.textContent)), 'Tag it Audio');
-const chipNamed = (name) => [...document.querySelectorAll('.modal button.chip')].find((b) => b.textContent === name);
-await press(chipNamed('Master'), 'Master');
-await press(chipNamed('Final Mix'), 'Final Mix');
-check('each section is Done once it has one', document.querySelectorAll('.modal .req-chip.done').length === 3 && !document.querySelector('.modal .tag-section-missing'));
+check('it is Done once it has one', document.querySelectorAll('.modal .req-chip.done').length === 1 && !document.querySelector('.modal .tag-section-missing'));
 await press(footBtn(/Save changes/), 'Save changes');
 const reqPatch = [...calls].reverse().find((c) => c.method === 'PATCH' && c.path === '/assets/a2');
-check('then it saves, with the three tags', ['Audio', 'Master', 'Final Mix'].every((t) => reqPatch?.body?.tags?.includes(t)), JSON.stringify(reqPatch?.body?.tags));
+check('then it saves, with the Media Format tag', reqPatch?.body?.tags?.includes('Audio'), JSON.stringify(reqPatch?.body?.tags));
 FIXTURES['/tags'] = tagsPlain;
 qc.removeQueries({ queryKey: ['tag-sections'] });
+
+console.log('\nContent stage: In Editing and Edited added');
+await mount(el(EditMetadataDialog, { asset: { ...fromDrive, contentStage: null, tags: ['Audio'] }, onClose: () => {} }));
+await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
+await press(document.querySelector('.modal [aria-label="Content stage"]'), 'Content stage');
+const stageChoices = [...document.querySelectorAll('.select-menu .select-option-label')].map((o) => o.textContent);
+check('the dropdown keeps its four stages, first',
+  stageChoices.slice(0, 4).join('|') === 'Raw uploaded material|Cleaned / sorted material|Final approved assets|Published / used assets', stageChoices.join(' | '));
+check('then In Editing and Edited, and nothing else',
+  stageChoices.slice(4).join('|') === 'In Editing|Edited', stageChoices.join(' | '));
+check('Raw, Cleaned / Sorted, Approved, Final and Published / Used are not offered',
+  !['Raw', 'Cleaned / Sorted', 'Approved', 'Final', 'Published / Used'].some((n) => stageChoices.includes(n)), stageChoices.join(' | '));
+await press([...document.querySelectorAll('.select-menu .select-option')].find((o) => o.textContent.trim() === 'In Editing'), 'In Editing');
+await press(footBtn(/Save changes/), 'Save changes');
+const stagePatch = [...calls].reverse().find((c) => c.method === 'PATCH' && c.path === '/assets/a2');
+check('choosing one saves it as the Content stage', stagePatch?.body?.contentStage === 'In Editing', JSON.stringify(stagePatch?.body));
 
 console.log('\nSyncing with Google Drive');
 function SyncButton() {
@@ -1551,7 +1568,7 @@ const nameSection = async (text) => {
 await press([...document.querySelectorAll('.select-menu .select-option')].find((o) => /New section/.test(o.textContent)), 'New section…');
 await nameSection('Format');
 const clashText = document.querySelector('.note[role="alert"]')?.textContent ?? '';
-check('a name like a section there is asks which was meant', /Did you mean/.test(clashText) && clashText.includes('Format / use'), clashText);
+check('a name like a section there is asks which was meant', /Did you mean/.test(clashText) && clashText.includes('Media Format'), clashText);
 const sectionAt = calls.length;
 await press([...document.querySelectorAll('.btn')].find((b) => /add “Format” as a separate section/.test(b.textContent)), 'create anyway');
 const forced = calls.slice(sectionAt).find((c) => c.method === 'POST' && c.path === '/tags/sections');
@@ -1590,16 +1607,17 @@ check('the version is in the sidebar', foot?.querySelector('.build-tag')?.textCo
 check('just above whoever is signed in',
   !!foot && foot.firstElementChild?.classList.contains('build-tag') && /Test Admin/.test(foot.lastElementChild?.textContent ?? ''));
 check('and no longer at the foot of the page', !document.querySelector('.main > footer'));
-check('the version is the next one', BUILD_TAG === 'SK-V6.3.0', BUILD_TAG);
+check('the version is the next one, without SK', BUILD_TAG === 'V6.3.1', BUILD_TAG);
 const versionBtn = foot?.querySelector('button.build-tag');
 check('the version is a button', !!versionBtn && versionBtn.getAttribute('aria-haspopup') === 'dialog');
 await press(versionBtn, 'version');
 const versionDialog = document.querySelector('.modal[aria-label="What’s new"]');
 check('clicking it opens What’s new', !!versionDialog);
-check('naming this version and its day', /SK-V6\.3\.0/.test(versionDialog?.querySelector('.modal-head')?.textContent ?? ''), versionDialog?.querySelector('.modal-head')?.textContent);
+check('naming this version and its day', /V6\.3\.1/.test(versionDialog?.querySelector('.modal-head')?.textContent ?? ''), versionDialog?.querySelector('.modal-head')?.textContent);
 check('with what this version changed', /In this version/.test(versionDialog?.textContent ?? '') && versionDialog.querySelectorAll('section:first-of-type .version-notes li').length > 0);
 const earlierVersions = [...(versionDialog?.querySelectorAll('details.version-earlier summary .version-tag') ?? [])].map((n) => n.textContent);
-check('and every version before it, folded', earlierVersions[0] === 'SK-V6.2.8' && earlierVersions.includes('SK-V6.0.0') && !earlierVersions.includes('SK-V6.3.0'), earlierVersions.slice(0, 4).join());
+check('and every version before it, folded', earlierVersions[0] === 'V6.3.0' && earlierVersions.includes('V6.0.0') && !earlierVersions.includes('V6.3.1')
+  && !earlierVersions.some((v) => v.startsWith('SK')), earlierVersions.slice(0, 4).join());
 await act(async () => { document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
 check('Escape closes it', !document.querySelector('.modal[aria-label="What’s new"]'));
 await press(foot?.querySelector('button.build-tag'), 'version');

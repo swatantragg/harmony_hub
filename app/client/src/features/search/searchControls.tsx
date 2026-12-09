@@ -32,7 +32,7 @@ export const FACETS: { key: string; label: string; hint?: string }[] = [
   { key: 'artist', label: 'Release artist' },
   { key: 'language', label: 'Language' },
   { key: 'mood', label: 'Mood' },
-  { key: 'contentStage', label: 'Content stage', hint: 'Raw uploaded, cleaned / sorted, final approved or published / used. “Not set” is the files nobody has given a stage yet.' },
+  { key: 'contentStage', label: 'Content stage', hint: 'Raw uploaded, cleaned / sorted, in editing, edited, final approved or published / used. “Not set” is the files nobody has given a stage yet.' },
   { key: 'year', label: 'Release year' },
   { key: 'review', label: 'New from Drive', hint: 'Added straight to Google Drive and not reviewed by anybody yet' },
 ];

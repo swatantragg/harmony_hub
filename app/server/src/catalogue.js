@@ -2,6 +2,40 @@ import {
   SONG_TAGS, ARTIST_TAGS, EVENT_TAGS, MOOD_TAGS, SHEET_SECTIONS,
 } from './tag-vocabulary.js';
 
+// V6.3.1: Production Stage stopped being a tag section — where a file is in
+// its life is its Content stage, one field, not a tag beside it. The sheet
+// still lists the column (tag-vocabulary.js is generated from it), so it is
+// left out here rather than there.
+const { 'Production Stage': SHEET_PRODUCTION_STAGE, ...SHEET_TAG_SECTIONS } = SHEET_SECTIONS;
+
+/** The Production Stage tag names, in the order work moves through them. */
+export const PRODUCTION_STAGES = ['Raw', 'Cleaned / Sorted', 'In Editing', 'Edited', 'Approved', 'Final', 'Published / Used'];
+
+/**
+ * The Content stage each Production Stage tag stands for. Five of them say the
+ * same as a stage the dropdown already had, so they are that stage; In Editing
+ * and Edited are stages of their own.
+ */
+export const STAGE_FOR_PRODUCTION_TAG = {
+  Raw: 'Raw uploaded material',
+  'Cleaned / Sorted': 'Cleaned / sorted material',
+  'In Editing': 'In Editing',
+  Edited: 'Edited',
+  Approved: 'Final approved assets',
+  Final: 'Final approved assets',
+  'Published / Used': 'Published / used assets',
+};
+
+/**
+ * Tag sections taken out, with every name each listed. Their tags come off
+ * every file and folder once (services/tag-tidy.js); a Production Stage tag
+ * fills in the file's Content stage first, when it has none.
+ */
+export const RETIRED_TAG_SECTIONS = {
+  'Format / use': ['Promo', 'Reel', 'Teaser', 'BTS', 'Master', 'Demo', 'Lyric Video'],
+  'Production Stage': [...new Set([...PRODUCTION_STAGES, ...(SHEET_PRODUCTION_STAGE ?? [])])],
+};
+
 export const FAMILIES = ['Audio', 'Video', 'Image', 'Document'];
 
 export const ASSET_TYPES = [
@@ -75,14 +109,15 @@ export const CONTROLLED_TAGS = claimOnce({
   // The sheet's "Mood" column joins this list rather than starting a second
   // mood section beside it.
   'Mood / theme': ['Romantic', 'Sad', 'Party', 'Acoustic', 'Viral', 'Festive', 'Devotional', ...MOOD_TAGS],
-  'Format / use': ['Promo', 'Reel', 'Teaser', 'BTS', 'Master', 'Demo', 'Lyric Video'],
+  // 'Format / use' was here until V6.3.1: see RETIRED_TAG_SECTIONS.
   Song: SONG_TAGS,
   Artist: ARTIST_TAGS,
   Event: EVENT_TAGS,
   // Media Format, Genre, Folder Tags, Goongoonalo Category, Orientation,
-  // Production Stage, Platform, Theme & Context, Festival — one per column of
-  // the label's sheet of tag sections. See scripts/build-tag-vocabulary.mjs.
-  ...SHEET_SECTIONS,
+  // Platform, Theme & Context, Festival — one per column of the label's sheet
+  // of tag sections (Production Stage is Content stage now). See
+  // scripts/build-tag-vocabulary.mjs.
+  ...SHEET_TAG_SECTIONS,
 });
 
 // The three above are long enough that the picker searches them rather than
@@ -103,6 +138,9 @@ export const CONTENT_STAGES = [
   'Cleaned / sorted material',
   'Final approved assets',
   'Published / used assets',
+  // V6.3.1: the two Production Stage tags that were not a stage already.
+  'In Editing',
+  'Edited',
 ];
 
 /** A shoot date is a calendar day, written YYYY-MM-DD. */

@@ -46,17 +46,19 @@ const SONGS = [
   ['Aaj Ki Raat', 3, 'Hindi', 'Party', 'INH252600403', 5],
 ];
 
+// No Format / use or Production Stage tags since V6.3.1: those sections are
+// retired, and where a file is in its life is its contentStage.
 const RECIPE = [
-  { type: 'Song Cover', ext: '.svg', mime: 'image/svg+xml', tags: ['Promo'] },
-  { type: 'Master Audio', ext: '.wav', mime: 'audio/wav', tags: ['Master'], version: 'Final Master' },
-  { type: 'Audio Snippet', ext: '.wav', mime: 'audio/wav', tags: ['Promo', 'Viral'] },
-  { type: 'Reel - BTS/MV', ext: '.mp4', mime: 'video/mp4', tags: ['Reel', 'BTS', 'Viral'], version: 'V2' },
+  { type: 'Song Cover', ext: '.svg', mime: 'image/svg+xml', tags: ['Viral'] },
+  { type: 'Master Audio', ext: '.wav', mime: 'audio/wav', tags: [], version: 'Final Master', contentStage: 'Final approved assets' },
+  { type: 'Audio Snippet', ext: '.wav', mime: 'audio/wav', tags: ['Viral'] },
+  { type: 'Reel - BTS/MV', ext: '.mp4', mime: 'video/mp4', tags: ['Viral'], version: 'V2' },
   { type: 'Lyrics', ext: '.txt', mime: 'text/plain', tags: [] },
-  { type: 'Banner Image', ext: '.svg', mime: 'image/svg+xml', tags: ['Promo'] },
-  { type: 'Horizontal Video', ext: '.mp4', mime: 'video/mp4', tags: ['Promo', 'Teaser'] },
+  { type: 'Banner Image', ext: '.svg', mime: 'image/svg+xml', tags: [] },
+  { type: 'Horizontal Video', ext: '.mp4', mime: 'video/mp4', tags: [] },
   { type: 'Credits / Metadata Sheet', ext: '.pdf', mime: 'application/pdf', tags: [] },
-  { type: 'Demo / Scratch', ext: '.wav', mime: 'audio/wav', tags: ['Demo'], version: 'V1' },
-  { type: 'BTS - Unedited Footage', ext: '.mp4', mime: 'video/mp4', tags: ['BTS'] },
+  { type: 'Demo / Scratch', ext: '.wav', mime: 'audio/wav', tags: [], version: 'V1', contentStage: 'Raw uploaded material' },
+  { type: 'BTS - Unedited Footage', ext: '.mp4', mime: 'video/mp4', tags: [] },
 ];
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
@@ -283,7 +285,7 @@ export async function seed({ log = console.log } = {}) {
       mood,
       isrc,
       releaseDate: iso(daysAgo),
-      tags: pick([mood, language, si % 3 === 0 ? 'Viral' : 'Promo'], 3),
+      tags: pick([mood, language, si % 3 === 0 ? 'Viral' : 'Festive'], 3),
       description: `${title} — ${language} ${mood.toLowerCase()} single by ${artist.name}.`,
       assets: [],
       createdAt: iso(daysAgo + 20),
@@ -331,6 +333,7 @@ export async function seed({ log = console.log } = {}) {
         durationSec: recipe.mime.startsWith('audio') ? 10 : recipe.mime.startsWith('video') ? 28 : null,
         dimensions: recipe.mime === 'image/svg+xml' ? (recipe.type === 'Banner Image' ? '1920×1080' : '1200×1200') : null,
         tags: [...recipe.tags, ...(si % 3 === 0 ? ['Viral'] : [])].filter((v, i2, a) => a.indexOf(v) === i2),
+        ...(recipe.contentStage ? { contentStage: recipe.contentStage } : {}),
         uploadedBy: editor._id,
         createdAt: uploadedAt,
         updatedAt: uploadedAt,

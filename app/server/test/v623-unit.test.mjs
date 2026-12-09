@@ -48,12 +48,18 @@ const SHEET_COLUMNS = [
   'Media Format', 'Genre', 'Folder Tags', 'Goongoonalo Category', 'Orientation',
   'Production Stage', 'Platform', 'Theme & Context', 'Festival',
 ];
+// Production Stage is in the sheet still, but since V6.3.1 it is the Content
+// stage field, not a tag section.
+const TAG_COLUMNS = SHEET_COLUMNS.filter((c) => c !== 'Production Stage');
 
 describe('tag sections from the label’s sheet', () => {
   test('every column the app did not have is a built-in section, in the sheet’s order, after the old five', () => {
     assert.deepEqual(Object.keys(vocab.SHEET_SECTIONS), SHEET_COLUMNS);
-    assert.deepEqual(TAG_SECTIONS, ['Mood / theme', 'Format / use', 'Song', 'Artist', 'Event', ...SHEET_COLUMNS]);
-    for (const section of SHEET_COLUMNS) assert.ok(CONTROLLED_TAGS[section].length > 0, `${section} has tags`);
+    // Format / use was the second of the old five until V6.3.1.
+    assert.deepEqual(TAG_SECTIONS, ['Mood / theme', 'Song', 'Artist', 'Event', ...TAG_COLUMNS]);
+    for (const section of TAG_COLUMNS) assert.ok(CONTROLLED_TAGS[section].length > 0, `${section} has tags`);
+    assert.equal(CONTROLLED_TAGS['Production Stage'], undefined);
+    assert.equal(CONTROLLED_TAGS['Format / use'], undefined);
   });
 
   test('the Song, Artist, Event and Mood columns add to the sections the app had, keeping what was there', () => {
@@ -74,7 +80,7 @@ describe('tag sections from the label’s sheet', () => {
     assert.deepEqual(CONTROLLED_TAGS.Orientation, ['Horizontal', 'Square', 'Vertical']);
     assert.deepEqual(CONTROLLED_TAGS['Goongoonalo Category'], ['G-Album', 'G-Aplifier', 'G-Event', 'G-Originals', 'G-Podcast', 'G-Poetry']);
     assert.ok(CONTROLLED_TAGS.Platform.includes('Instagram') && CONTROLLED_TAGS.Platform.includes('YouTube'));
-    assert.ok(CONTROLLED_TAGS['Production Stage'].includes('Cleaned / Sorted'));
+    assert.ok(vocab.SHEET_SECTIONS['Production Stage'].includes('Cleaned / Sorted'), 'still in the sheet');
   });
 
   test('a tag is in one section only: the catch-all gives way, and a list never repeats itself', () => {
@@ -113,8 +119,8 @@ describe('tag sections from the label’s sheet', () => {
     const names = sections.sectionNames('Genre', resolve);
     assert.ok(names.includes('Ghazal') && !names.includes('Devotional'));
     const listed = tags.sections().map((s) => s.group);
-    for (const section of SHEET_COLUMNS) assert.ok(listed.includes(section), `${section} on Manage tags`);
-    assert.ok(tags.sections().every((s) => !SHEET_COLUMNS.includes(s.group) || s.added === false), 'built in, so not deletable');
+    for (const section of TAG_COLUMNS) assert.ok(listed.includes(section), `${section} on Manage tags`);
+    assert.ok(tags.sections().every((s) => !TAG_COLUMNS.includes(s.group) || s.added === false), 'built in, so not deletable');
   });
 
   test('a section somebody added before the sheet listed it is built in now, and cannot be deleted', () => {

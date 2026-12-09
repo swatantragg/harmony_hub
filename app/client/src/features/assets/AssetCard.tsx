@@ -8,7 +8,7 @@ import { useAssetActions } from './assetActions';
 import { ShareButton } from '../shares/ShareButton';
 import { warmAsset } from './AssetPreview';
 import { bytes, duration } from '../../lib/format';
-import { CONTENT_STAGES } from '../../lib/assetTypes';
+import { STAGE_TONE } from '../../lib/assetTypes';
 import { isTimed, useDuration, useEnsureDurations } from '../../lib/durations';
 
 export const FAMILY_ICON: Record<Family, typeof Music2> = {
@@ -58,8 +58,8 @@ export function AssetList({
 /** Where a file is in its life, as a soft chip. "Not set" until somebody chooses. */
 export function StageChip({ stage }: { stage: string | null | undefined }) {
   if (!stage) return <span className="stage-chip none">Not set</span>;
-  const tone = CONTENT_STAGES.indexOf(stage as (typeof CONTENT_STAGES)[number]);
-  return <span className="stage-chip" data-stage={tone < 0 ? 'other' : tone}>{stage}</span>;
+  const tone = STAGE_TONE[stage];
+  return <span className="stage-chip" data-stage={tone ?? 'other'}>{stage}</span>;
 }
 
 function DurationCell({ asset }: { asset: Asset }) {
