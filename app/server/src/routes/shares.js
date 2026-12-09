@@ -1,5 +1,5 @@
 import express from 'express';
-import { db, persist, assetsUnderFolder } from '../db.js';
+import { db, persist, assetsUnderFolder, allAssets } from '../db.js';
 import { authenticate, optionalAuthenticate, requires, problem } from '../middleware/auth.js';
 import { context } from '../services/assets.js';
 import { alert, record, notify } from '../services/audit.js';
@@ -9,6 +9,8 @@ import { TTL, APP_ORIGIN, SHARE_PASSCODE, TRASH_DAYS } from '../config.js';
 import { uuid, token, hashPassword, verifyPassword } from '../util/crypto.js';
 import { LIMITS, str } from '../util/validate.js';
 import { hasExpired, neverExpires } from '../util/shares.js';
+import { fileListed } from '../services/listing.js';
+import { folderPaths } from '../services/folder-paths.js';
 
 export const sharesRouter = express.Router();
 export const publicShareRouter = express.Router();
@@ -35,6 +37,7 @@ const AUDIENCE_LABEL = {
 
 function shareKind(s) {
   if (s.target === 'FOLDER') return { family: null, assetType: null, kind: 'FOLDER' };
+  if (s.target === 'BUNDLE') return { family: null, assetType: null, kind: 'BUNDLE' };
   if (s.family) return { family: s.family, assetType: s.assetType ?? null, kind: s.family };
   const ctx = s.assetId ? context(s.assetId) : null;
   const family = ctx?.asset?.family ?? null;
@@ -68,6 +71,8 @@ const publicRecipient = (r, shareUrl) => ({
 const decorate = (s) => ({
   ...s,
   passcodeHash: undefined,
+  // A selection's list of files can run to hundreds; GET /:id/contents has it.
+  items: undefined,
   hasPasscode: Boolean(s.passcodeHash),
   recipients: (s.recipients || []).map((r) => publicRecipient(r, (t) => `${APP_ORIGIN}/#/s/${t}`)),
   ...shareKind(s),
@@ -91,6 +96,123 @@ const normaliseEmails = (list) =>
 
 const shareableRows = (folderId) =>
   assetsUnderFolder(folderId).filter(({ asset }) => !asset.deletedAt);
+
+// ── Selections ──────────────────────────────────────────────────────────────
+// One link to several things picked from a search: whole folders, and single
+// files of any kind. What was picked is what is shared — a file added to one of
+// the folders afterwards is not, and a file left out of one stays out — so the
+// list is stored, file by file, with the folder each came in under.
+
+const BUNDLE_MAX_FILES = 2000;
+const BUNDLE_MAX_FOLDERS = 200;
+const BUNDLE_NAME_MAX = 120;
+
+/** The files a selection shares, as allAssets() rows, in the order picked. */
+function bundleRows(share) {
+  const byId = new Map(allAssets().map((row) => [row.asset.assetId, row]));
+  const out = [];
+  for (const item of share.items ?? []) {
+    const row = byId.get(item.assetId);
+    if (row) out.push({ ...row, via: item.folderId ?? null });
+  }
+  return out;
+}
+
+/** Whether an asset is one of the files a selection shares. */
+const inBundle = (share, assetId) => (share.items ?? []).some((i) => i.assetId === assetId);
+
+/** The files a folder can share right now: below it at any depth, and in Drive. */
+const folderFiles = (folderId) => assetsUnderFolder(folderId).filter(({ asset }) => fileListed(asset));
+
+/**
+ * Reads a selection from a request: { folders: [{ folderId, assetIds? }],
+ * assetIds: [] }. A folder with no assetIds shares every file in it; with
+ * them, those of its files. Returns the stored form, or a problem.
+ */
+function readBundle(body) {
+  const folderSel = Array.isArray(body?.folders) ? body.folders : [];
+  const looseIds = Array.isArray(body?.assetIds) ? body.assetIds.map(String) : [];
+  if (folderSel.length > BUNDLE_MAX_FOLDERS) {
+    return { problem: [422, `A link can hold at most ${BUNDLE_MAX_FOLDERS} folders.`] };
+  }
+  const tree = folderPaths();
+  const seen = new Set();
+  const items = [];
+  const folders = [];
+  const summary = {};
+  let totalBytes = 0;
+  const take = (asset, folderId) => {
+    seen.add(asset.assetId);
+    items.push({ assetId: asset.assetId, folderId, name: asset.displayName, family: asset.family });
+    summary[asset.family] = (summary[asset.family] ?? 0) + 1;
+    totalBytes += asset.drive?.sizeBytes ?? 0;
+  };
+
+  for (const sel of folderSel) {
+    const folderId = String(sel?.folderId ?? '');
+    const folder = db.folders.find((f) => f._id === folderId && !f.deletedAt);
+    if (!folder) return { problem: [404, 'A folder in the selection is no longer in the catalogue.'] };
+    const rows = folderFiles(folderId);
+    const under = new Map(rows.map((r) => [r.asset.assetId, r.asset]));
+    const wanted = Array.isArray(sel.assetIds) ? sel.assetIds.map(String) : [...under.keys()];
+    const stray = wanted.find((id) => !under.has(id));
+    if (stray) {
+      return { problem: [422, `A file picked under “${folder.name}” is not in that folder, or is no longer in Drive.`] };
+    }
+    let picked = 0;
+    for (const id of wanted) {
+      if (seen.has(id)) continue;
+      take(under.get(id), folderId);
+      picked += 1;
+    }
+    if (picked === 0) continue;
+    folders.push({
+      folderId,
+      name: folder.name,
+      path: tree.byId.has(folderId) ? tree.pathOf(folderId).slice(0, -1).join(' > ') : '',
+      fileCount: picked,
+      folderFileCount: rows.length,
+    });
+  }
+
+  const byId = new Map(allAssets().map((row) => [row.asset.assetId, row.asset]));
+  for (const id of looseIds) {
+    if (seen.has(id)) continue;
+    const asset = byId.get(id);
+    if (!asset) return { problem: [404, 'A file in the selection is no longer in the catalogue.'] };
+    if (!fileListed(asset)) {
+      return { problem: [409, `“${asset.displayName}” is in the Drive bin or missing from Drive, so it cannot be shared.`] };
+    }
+    take(asset, null);
+  }
+
+  if (items.length === 0) return { problem: [422, 'Nothing was selected to share.'] };
+  if (items.length > BUNDLE_MAX_FILES) {
+    return { problem: [422, `A link can hold at most ${BUNDLE_MAX_FILES} files. This selection has ${items.length}.`] };
+  }
+  summary.folders = folders.length;
+  return { items, folders, summary, totalBytes };
+}
+
+/** A file as the share pages list it. */
+function fileEntry({ asset, song, artist, folder: parent }, extra = {}) {
+  return {
+    assetId: asset.assetId,
+    displayName: asset.displayName,
+    type: asset.type,
+    family: asset.family,
+    mimeType: asset.mimeType,
+    sizeBytes: asset.drive?.sizeBytes ?? 0,
+    version: asset.version,
+    durationSec: asset.durationSec ?? null,
+    dimensions: asset.dimensions ?? null,
+    songTitle: song?.title ?? null,
+    artistName: artist?.name ?? null,
+    folderName: parent?.name ?? null,
+    availability: asset.availability?.status ?? 'UNVERIFIED',
+    ...extra,
+  };
+}
 
 async function folderManifest(folder, { expiresIn, shareId }) {
   const rows = shareableRows(folder._id);
@@ -142,9 +264,10 @@ sharesRouter.post('/', requires('share:create'), async (req, res) => {
     expiresIn = '7d', canDownload = true, maxDownloads = null, note = '', passcode,
   } = req.body || {};
 
-  const target = rawTarget === 'FOLDER' || (!assetId && folderId) ? 'FOLDER' : 'ASSET';
-  const targetId = rawTargetId || (target === 'FOLDER' ? folderId : assetId);
-  if (!targetId) return problem(res, 422, 'Unprocessable Entity', 'Nothing was selected to share.');
+  const target = rawTarget === 'BUNDLE' ? 'BUNDLE'
+    : rawTarget === 'FOLDER' || (!assetId && folderId) ? 'FOLDER' : 'ASSET';
+  const targetId = target === 'BUNDLE' ? null : rawTargetId || (target === 'FOLDER' ? folderId : assetId);
+  if (!targetId && target !== 'BUNDLE') return problem(res, 422, 'Unprocessable Entity', 'Nothing was selected to share.');
 
   const noteCheck = str(note, { max: LIMITS.note, field: 'note', allowEmpty: true });
   if (noteCheck.problem) return problem(res, 422, 'Unprocessable Entity', noteCheck.problem);
@@ -191,7 +314,44 @@ sharesRouter.post('/', requires('share:create'), async (req, res) => {
   };
 
   let share;
-  if (target === 'FOLDER') {
+  if (target === 'BUNDLE') {
+    const bundle = readBundle(req.body);
+    if (bundle.problem) {
+      const [status, detail] = bundle.problem;
+      const title = { 404: 'Not Found', 409: 'Conflict' }[status] ?? 'Unprocessable Entity';
+      return problem(res, status, title, detail);
+    }
+    const nameCheck = str(req.body?.name, { max: BUNDLE_NAME_MAX, field: 'name', allowEmpty: true });
+    if (nameCheck.problem) return problem(res, 422, 'Unprocessable Entity', nameCheck.problem);
+    const n = bundle.items.length;
+    const name = nameCheck.value || `${n} file${n === 1 ? '' : 's'}`;
+    // Checked against Drive now, as a single file's link is: whatever turns out
+    // to be gone since the last sync is said before the link goes out.
+    const rows = bundleRows({ items: bundle.items });
+    await storage.verifyAssets(rows.map((r) => r.asset));
+    const gone = rows.filter((r) => r.asset.availability?.status === 'MISSING');
+    if (gone.length) {
+      return problem(
+        res, 409, 'Conflict',
+        `${gone.length === 1 ? `“${gone[0].asset.displayName}” is` : `${gone.length} of the files are`} not in Google Drive any more, so ${gone.length === 1 ? 'it' : 'they'} cannot be shared. Take ${gone.length === 1 ? 'it' : 'them'} out of the selection.`,
+      );
+    }
+    share = {
+      ...base,
+      assetId: null,
+      assetName: name,
+      targetName: name,
+      fileCount: n,
+      folderCount: bundle.folders.length,
+      totalBytes: bundle.totalBytes,
+      summary: bundle.summary,
+      folders: bundle.folders,
+      items: bundle.items,
+      query: typeof req.body?.query === 'string' ? req.body.query.trim().slice(0, 200) : null,
+      songTitle: null,
+      artistName: null,
+    };
+  } else if (target === 'FOLDER') {
     const folder = db.folders.find((f) => f._id === targetId && !f.deletedAt);
     if (!folder) return problem(res, 404, 'Not Found', 'No folder with that id.');
     const files = shareableRows(folder._id);
@@ -231,14 +391,267 @@ sharesRouter.post('/', requires('share:create'), async (req, res) => {
   persist();
   record(req, {
     action: 'SHARE_CREATE', entity: 'share', entityId: share._id,
-    label: `Shared ${share.targetName} for ${DURATION_LABEL[duration]} (${AUDIENCE_LABEL[audience]})`,
+    label: target === 'BUNDLE'
+      ? `Shared ${share.fileCount} file${share.fileCount === 1 ? '' : 's'}${share.folderCount ? ` in ${share.folderCount} folder${share.folderCount === 1 ? '' : 's'} and more` : ''} as “${share.targetName}” for ${DURATION_LABEL[duration]} (${AUDIENCE_LABEL[audience]})`
+      : `Shared ${share.targetName} for ${DURATION_LABEL[duration]} (${AUDIENCE_LABEL[audience]})`,
     after: {
       target, audience, expiresAt: share.expiresAt,
+      fileCount: share.fileCount,
       maxDownloads: share.maxDownloads, canDownload: share.canDownload,
       recipients: emails.length || null,
     },
   });
   res.status(201).json(decorate(share));
+});
+
+/**
+ * The files below a folder, for picking a selection: every one in Drive, at
+ * any depth, with the folder it is directly in.
+ */
+sharesRouter.get('/folders/:folderId/files', requires('share:create'), (req, res) => {
+  const folder = db.folders.find((f) => f._id === req.params.folderId && !f.deletedAt);
+  if (!folder) return problem(res, 404, 'Not Found', 'No folder with that id.');
+  const rows = folderFiles(folder._id);
+  res.json({
+    folderId: folder._id,
+    name: folder.name,
+    files: rows.map((row) => fileEntry(row, {
+      subfolder: row.folder && row.folder._id !== folder._id ? row.folder.name : null,
+    })),
+  });
+});
+
+/**
+ * What a link shares, for the person who made it: the folders, and every file
+ * with its kind, size and whether it is in Drive right now. A folder link lists
+ * what is in the folder today, as the link itself does.
+ */
+sharesRouter.get('/:id/contents', requires('share:create'), (req, res) => {
+  const share = db.shares.find((s) => s._id === req.params.id);
+  if (!share) return problem(res, 404, 'Not Found', 'No share with that id.');
+  const target = share.target ?? 'ASSET';
+  const tree = folderPaths();
+  const pathOf = (id) => (id && tree.byId.has(id) ? tree.pathOf(id).slice(0, -1).join(' > ') : '');
+
+  if (target === 'BUNDLE') {
+    const rows = bundleRows(share);
+    const byId = new Map(rows.map((r) => [r.asset.assetId, r]));
+    const files = (share.items ?? []).map((item) => {
+      const row = byId.get(item.assetId);
+      if (!row || row.asset.deletedAt) {
+        // Deleted from the catalogue since: listed by the name it was shared under.
+        return {
+          assetId: item.assetId, displayName: item.name, family: item.family, type: null, mimeType: null,
+          sizeBytes: 0, version: null, durationSec: null, dimensions: null, songTitle: null, artistName: null,
+          folderName: null, availability: 'MISSING', folderId: item.folderId ?? null, removed: true,
+        };
+      }
+      return fileEntry(row, { folderId: item.folderId ?? null, removed: false });
+    });
+    return res.json({
+      share: decorate(share),
+      folders: (share.folders ?? []).map((f) => ({ ...f, path: f.path ?? pathOf(f.folderId) })),
+      files,
+    });
+  }
+  if (target === 'FOLDER') {
+    const folder = db.folders.find((f) => f._id === share.targetId);
+    const rows = folder && !folder.deletedAt ? shareableRows(folder._id) : [];
+    return res.json({
+      share: decorate(share),
+      folders: folder ? [{
+        folderId: folder._id, name: folder.name, path: pathOf(folder._id),
+        fileCount: rows.length, folderFileCount: rows.length,
+      }] : [],
+      files: rows.map((row) => fileEntry(row, { folderId: share.targetId, removed: false })),
+    });
+  }
+  const ctx = context(share.targetId ?? share.assetId);
+  return res.json({
+    share: decorate(share),
+    folders: [],
+    files: ctx
+      ? [fileEntry(ctx, { folderId: null, removed: Boolean(ctx.asset.deletedAt) })]
+      : [{
+        assetId: share.assetId, displayName: share.assetName, family: share.family ?? null, type: share.assetType ?? null,
+        mimeType: null, sizeBytes: 0, version: null, durationSec: null, dimensions: null, songTitle: share.songTitle ?? null,
+        artistName: share.artistName ?? null, folderName: null, availability: 'MISSING', folderId: null, removed: true,
+      }],
+  });
+});
+
+/**
+ * Changes a link after it has gone out, keeping its address: who it is for,
+ * how long it works, downloading, its name and note — and which files it
+ * carries. New files for a folder link or a single file's link turn it into a
+ * selection: the files picked, fixed, at the same address.
+ *
+ * Everything is checked before anything changes, so a refused edit leaves the
+ * link as it was.
+ */
+sharesRouter.patch('/:id', requires('share:create'), async (req, res) => {
+  const share = db.shares.find((s) => s._id === req.params.id);
+  if (!share) return problem(res, 404, 'Not Found', 'No share with that id.');
+  if (share.revokedAt) return problem(res, 410, 'Gone', 'This link has been revoked. Make a new one instead.');
+  const body = req.body || {};
+  const changed = [];
+  const before = {
+    audience: share.audience ?? 'PUBLIC', expiresAt: share.expiresAt ?? null, canDownload: share.canDownload,
+    maxDownloads: share.maxDownloads ?? null, fileCount: share.fileCount ?? null, target: share.target ?? 'ASSET',
+    name: share.targetName ?? share.assetName ?? null, recipients: (share.allowedEmails || []).length || null,
+  };
+
+  let note;
+  if (body.note !== undefined) {
+    const check = str(body.note, { max: LIMITS.note, field: 'note', allowEmpty: true });
+    if (check.problem) return problem(res, 422, 'Unprocessable Entity', check.problem);
+    if (check.value !== (share.note ?? '')) note = check.value;
+  }
+
+  let name;
+  if (body.name !== undefined) {
+    const check = str(body.name, { max: BUNDLE_NAME_MAX, field: 'name', allowEmpty: true });
+    if (check.problem) return problem(res, 422, 'Unprocessable Entity', check.problem);
+    name = check.value || undefined;
+  }
+
+  let expiresAt;
+  if (body.expiresIn !== undefined && body.expiresIn !== null && body.expiresIn !== 'keep') {
+    if (!Object.hasOwn(DURATIONS, body.expiresIn)) {
+      return problem(res, 422, 'Unprocessable Entity', `How long a link works is one of ${Object.keys(DURATIONS).join(', ')}.`);
+    }
+    const lifespan = DURATIONS[body.expiresIn];
+    expiresAt = lifespan == null ? null : new Date(Date.now() + lifespan).toISOString();
+  }
+
+  let maxDownloads;
+  if (body.maxDownloads !== undefined) {
+    if (body.maxDownloads === null) maxDownloads = null;
+    else {
+      const n = Number(body.maxDownloads);
+      if (!Number.isInteger(n) || n < 1 || n > 100_000) {
+        return problem(res, 422, 'Unprocessable Entity', 'A download limit is a whole number from 1 to 100,000, or none.');
+      }
+      maxDownloads = n;
+    }
+  }
+
+  let access = null;
+  if (body.audience !== undefined || body.allowedEmails !== undefined) {
+    const audience = body.audience ?? share.audience ?? 'PUBLIC';
+    if (!AUDIENCES.includes(audience)) return problem(res, 422, 'Unprocessable Entity', 'Unknown audience for a link.');
+    const emails = audience === 'RESTRICTED' ? normaliseEmails(body.allowedEmails ?? share.allowedEmails) : [];
+    if (audience === 'RESTRICTED' && emails.length === 0) {
+      return problem(res, 422, 'Unprocessable Entity', 'A specific-allocation link needs at least one valid email address.');
+    }
+    if (emails.length > 200) return problem(res, 422, 'Unprocessable Entity', 'A link can be allocated to at most 200 addresses.');
+    access = { audience, emails };
+  }
+
+  let bundle = null;
+  if (body.files != null) {
+    bundle = readBundle(body.files);
+    if (bundle.problem) {
+      const [status, detail] = bundle.problem;
+      const title = { 404: 'Not Found', 409: 'Conflict' }[status] ?? 'Unprocessable Entity';
+      return problem(res, status, title, detail);
+    }
+    const rows = bundleRows({ items: bundle.items });
+    await storage.verifyAssets(rows.map((r) => r.asset));
+    const gone = rows.filter((r) => r.asset.availability?.status === 'MISSING');
+    if (gone.length) {
+      return problem(
+        res, 409, 'Conflict',
+        `${gone.length === 1 ? `“${gone[0].asset.displayName}” is` : `${gone.length} of the files are`} not in Google Drive any more, so ${gone.length === 1 ? 'it' : 'they'} cannot be shared. Take ${gone.length === 1 ? 'it' : 'them'} out of the selection.`,
+      );
+    }
+    const same = (share.target === 'BUNDLE')
+      && (share.items ?? []).length === bundle.items.length
+      && (share.items ?? []).every((it, i) => it.assetId === bundle.items[i].assetId && (it.folderId ?? null) === bundle.items[i].folderId);
+    if (same) bundle = null;
+  }
+
+  // ── Everything checked: now change it. ────────────────────────────────────
+  if (note !== undefined) { share.note = note; changed.push('note'); }
+  if (expiresAt !== undefined) { share.expiresAt = expiresAt; changed.push('how long it works'); }
+  if (body.canDownload !== undefined && Boolean(body.canDownload) !== Boolean(share.canDownload)) {
+    share.canDownload = Boolean(body.canDownload);
+    changed.push(share.canDownload ? 'downloading allowed' : 'preview only');
+  }
+  if (maxDownloads !== undefined && maxDownloads !== (share.maxDownloads ?? null)) {
+    share.maxDownloads = maxDownloads;
+    changed.push('download limit');
+  }
+
+  const issued = [];
+  const withdrawn = [];
+  if (access) {
+    const { audience, emails } = access;
+    const audienceChanged = audience !== (share.audience ?? 'PUBLIC');
+    if (audience === 'RESTRICTED') {
+      share.recipients ??= [];
+      // Somebody taken off loses their own link; somebody kept keeps theirs.
+      for (const r of share.recipients) {
+        if (!r.revokedAt && !emails.includes(r.email)) { r.revokedAt = new Date().toISOString(); withdrawn.push(r.email); }
+      }
+      for (const email of emails) {
+        if (share.recipients.some((r) => r.email === email && !r.revokedAt)) continue;
+        share.recipients = share.recipients.filter((r) => r.email !== email);
+        share.recipients.push(recipientFor(email));
+        issued.push(email);
+      }
+    }
+    // Opened up to everybody or to editors, the people already sent a link of
+    // their own keep it: it now works as the link itself does.
+    share.allowedEmails = emails;
+    share.audience = audience;
+    share.canEdit = audience === 'EDITOR';
+    if (audienceChanged) changed.push(`who it is for (${AUDIENCE_LABEL[audience]})`);
+    if (issued.length) changed.push(`${issued.length} new recipient${issued.length === 1 ? '' : 's'}`);
+    if (withdrawn.length) changed.push(`${withdrawn.length} recipient${withdrawn.length === 1 ? '' : 's'} withdrawn`);
+  }
+
+  if (bundle) {
+    const n = bundle.items.length;
+    const was = share.fileCount;
+    share.target = 'BUNDLE';
+    share.targetId = null;
+    share.assetId = null;
+    delete share.family;
+    delete share.assetType;
+    share.fileCount = n;
+    share.folderCount = bundle.folders.length;
+    share.totalBytes = bundle.totalBytes;
+    share.summary = bundle.summary;
+    share.folders = bundle.folders;
+    share.items = bundle.items;
+    share.songTitle = null;
+    share.artistName = null;
+    if (typeof body.query === 'string' && body.query.trim()) share.query = body.query.trim().slice(0, 200);
+    changed.push(`files (${was ?? '?'} → ${n})`);
+  }
+  if (name !== undefined && share.target === 'BUNDLE' && name !== share.targetName) {
+    share.targetName = name;
+    share.assetName = name;
+    changed.push('name');
+  }
+
+  if (changed.length === 0) return res.json(decorate(share));
+  share.updatedAt = new Date().toISOString();
+  share.updatedByName = req.user.name;
+  persist();
+  record(req, {
+    action: 'SHARE_UPDATE', entity: 'share', entityId: share._id,
+    label: `Changed the link to ${share.targetName ?? share.assetName}: ${changed.join(', ')}`,
+    before,
+    after: {
+      audience: share.audience ?? 'PUBLIC', expiresAt: share.expiresAt ?? null, canDownload: share.canDownload,
+      maxDownloads: share.maxDownloads ?? null, fileCount: share.fileCount ?? null, target: share.target,
+      name: share.targetName ?? share.assetName ?? null, recipients: (share.allowedEmails || []).length || null,
+      issued: issued.length ? issued : undefined, withdrawn: withdrawn.length ? withdrawn : undefined,
+    },
+  });
+  res.json(decorate(share));
 });
 
 sharesRouter.delete('/:id/recipients/:recipientId', requires('share:revoke'), (req, res) => {
@@ -521,6 +934,41 @@ publicShareRouter.get('/:token', optionalAuthenticate, async (req, res) => {
     recipient.lastAccessedAt = at;
     recipient.accessCount = Number(recipient.accessCount ?? 0) + 1;
   }
+  if (share.target === 'BUNDLE') {
+    const rows = bundleRows(share).filter(({ asset }) => !asset.deletedAt);
+    await storage.verifyAssets(rows.map((r) => r.asset));
+    const folderName = new Map((share.folders ?? []).map((f) => [f.folderId, f.name]));
+    const files = rows.map((row) => {
+      const status = row.asset.availability.status;
+      const shareable = status !== 'MISSING' && status !== 'TRASHED';
+      return fileEntry(row, {
+        // Which picked folder it came in under, for the page to group by.
+        group: row.via ? folderName.get(row.via) ?? null : null,
+        groupId: row.via ?? null,
+        subfolder: row.via && row.folder && row.folder._id !== row.via ? row.folder.name : null,
+        previewUrl: shareable
+          ? storage.signedUrl({
+            fileId: row.asset.drive.fileId, filename: row.asset.displayName, mimeType: row.asset.mimeType,
+            expiresIn: ttl, inline: true, purpose: 'share', assetId: row.asset.assetId, shareId: share._id,
+          })
+          : null,
+      });
+    });
+    persist();
+    return res.json({
+      ...common,
+      kind: 'BUNDLE',
+      bundle: {
+        name: share.targetName,
+        fileCount: files.length,
+        totalBytes: files.reduce((n, f) => n + (f.sizeBytes || 0), 0),
+        folders: (share.folders ?? []).map((f) => ({
+          folderId: f.folderId, name: f.name, fileCount: files.filter((x) => x.groupId === f.folderId).length,
+        })).filter((f) => f.fileCount > 0),
+      },
+      files,
+    });
+  }
   if ((share.target ?? 'ASSET') === 'FOLDER') {
     const folder = db.folders.find((f) => f._id === share.targetId && !f.deletedAt);
     if (!folder) return problem(res, 404, 'Not Found', 'The shared folder is no longer in the catalogue.');
@@ -572,14 +1020,18 @@ publicShareRouter.post('/:token/download', optionalAuthenticate, async (req, res
   if (capReached(share)) return problem(res, 429, 'Too Many Requests', 'This link has reached its download limit.');
   const wanted = req.body?.assetId;
   let assetId = share.targetId ?? share.assetId;
-  if ((share.target ?? 'ASSET') === 'FOLDER') {
+  if (share.target === 'BUNDLE') {
+    if (!wanted) return problem(res, 422, 'Unprocessable Entity', 'Name the file to download.');
+    if (!inBundle(share, wanted)) return problem(res, 403, 'Forbidden', 'That file is not one of the files on this link.');
+    assetId = wanted;
+  } else if ((share.target ?? 'ASSET') === 'FOLDER') {
     if (!wanted) return problem(res, 422, 'Unprocessable Entity', 'Name the file to download.');
     const inFolder = shareableRows(share.targetId).some(({ asset }) => asset.assetId === wanted);
     if (!inFolder) return problem(res, 403, 'Forbidden', 'That file is not in the shared folder.');
     assetId = wanted;
   }
   const ctx = context(assetId);
-  if (!ctx) return problem(res, 404, 'Not Found', 'The shared file is no longer catalogued.');
+  if (!ctx || ctx.asset.deletedAt) return problem(res, 404, 'Not Found', 'The shared file is no longer catalogued.');
   const { availability } = await storage.verifyAsset(ctx.asset);
   if (availability.status === 'MISSING') {
     return problem(res, 503, 'Service Unavailable', 'That file is not in storage right now.');
@@ -621,9 +1073,12 @@ publicShareRouter.post('/:token/download', optionalAuthenticate, async (req, res
 publicShareRouter.post('/:token/download-all', optionalAuthenticate, async (req, res) => {
   const { share, recipient } = resolveToken(req.params.token);
   if (!await openGate(share, req, res, recipient)) return;
-  if ((share.target ?? 'ASSET') !== 'FOLDER') return problem(res, 422, 'Unprocessable Entity', 'This link is a single file.');
+  const target = share.target ?? 'ASSET';
+  if (target !== 'FOLDER' && target !== 'BUNDLE') return problem(res, 422, 'Unprocessable Entity', 'This link is a single file.');
   if (!share.canDownload) return problem(res, 403, 'Forbidden', 'This link is preview-only.');
-  const rows = shareableRows(share.targetId);
+  const rows = target === 'BUNDLE'
+    ? bundleRows(share).filter(({ asset }) => !asset.deletedAt)
+    : shareableRows(share.targetId);
   const remaining = share.maxDownloads == null ? Infinity : share.maxDownloads - share.downloadCount;
   if (remaining <= 0) return problem(res, 429, 'Too Many Requests', 'This link has reached its download limit.');
 

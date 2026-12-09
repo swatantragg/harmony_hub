@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router';
 import {
   Download, Clock, ShieldOff, Loader2, LogIn, Users, Globe, PenLine,
-  UserCheck, FolderOpen, DownloadCloud,
+  UserCheck, FolderOpen, DownloadCloud, Layers, Folder as FolderIcon, Music2, Film,
+  Image as ImageIcon, FileText, Files,
 } from 'lucide-react';
 import { Brandmark, ThemeToggle } from '../../components/ui';
 import { FilePreview } from '../preview/FilePreview';
@@ -28,10 +29,13 @@ interface SharedFile {
   availability: string;
   previewUrl: string | null;
   subfolder?: string | null;
+  /** On a selection: the picked folder it came in under, or null. */
+  group?: string | null;
+  groupId?: string | null;
 }
 
 interface Resolved {
-  kind: 'ASSET' | 'FOLDER';
+  kind: 'ASSET' | 'FOLDER' | 'BUNDLE';
   share: {
     target: string;
     audience: ShareAudience;
@@ -50,6 +54,7 @@ interface Resolved {
   previewUrl?: string;
   availability?: string;
   folder?: { name: string; description: string; tags: string[]; fileCount: number; totalBytes: number };
+  bundle?: { name: string; fileCount: number; totalBytes: number; folders: { folderId: string; name: string; fileCount: number }[] };
   files?: SharedFile[];
 }
 
@@ -70,7 +75,7 @@ export function PublicShare() {
     api<Resolved>(`/s/${token}`)
       .then((r) => {
         setData(r);
-        if (r.kind === 'FOLDER' && r.files?.length) setOpen(r.files[0].assetId);
+        if ((r.kind === 'FOLDER' || r.kind === 'BUNDLE') && r.files?.length) setOpen(r.files[0].assetId);
       })
       .catch((e: Error) =>
         setError({
@@ -123,7 +128,7 @@ export function PublicShare() {
     }
   };
 
-  const wide = data?.kind === 'FOLDER';
+  const wide = data?.kind === 'FOLDER' || data?.kind === 'BUNDLE';
 
   return (
     <div className="plain-page" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
@@ -162,6 +167,15 @@ export function PublicShare() {
           </div>
         ) : !data ? (
           <div className="panel"><div className="panel-body col" style={{ alignItems: 'center', padding: 50 }}><Loader2 size={22} color="var(--ink-3)" /></div></div>
+        ) : data.kind === 'BUNDLE' ? (
+          <BundleShare
+            data={data}
+            open={open}
+            setOpen={setOpen}
+            busy={busy}
+            onDownload={download}
+            onDownloadAll={downloadAll}
+          />
         ) : data.kind === 'FOLDER' ? (
           <FolderShare
             data={data}
@@ -341,55 +355,188 @@ function FolderShare({
           </div>
         </div>
 
-        <div className="panel">
-          {active ? (
-            <div className="panel-body stack-3">
-              <div>
-                <div className="row-tight" style={{ marginBottom: 6 }}>
-                  <span className="eyebrow">{active.type}</span>
-                  <span className="tag">{KIND_LABEL[previewKind(active.mimeType, active.displayName)]}</span>
-                </div>
-                <h2 className="t-h3" style={{ wordBreak: 'break-word' }}>{active.displayName}</h2>
-                <div className="t-small" style={{ marginTop: 3 }}>
-                  {active.songTitle ? `${active.songTitle} · ` : ''}{bytes(active.sizeBytes)}
-                </div>
-              </div>
+        <SharedFilePane data={data} active={active} busy={busy} onDownload={onDownload} empty="This folder has no files in it." />
+      </div>
+    </div>
+  );
+}
 
-              {active.previewUrl ? (
-                <FilePreview
-                  url={active.previewUrl}
-                  file={{
-                    displayName: active.displayName,
-                    mimeType: active.mimeType,
-                    sizeBytes: active.sizeBytes,
-                    durationSec: active.durationSec,
-                    dimensions: active.dimensions,
-                    seed: active.assetId,
-                  }}
-                  height={300}
-                  onDownload={data.share.canDownload ? () => onDownload(active.assetId, active.displayName) : undefined}
-                />
-              ) : (
-                <div className="note danger">
-                  <ShieldOff size={15} />
-                  <div>This file is not available right now ({active.availability.toLowerCase()}), so it cannot be previewed or downloaded.</div>
-                </div>
-              )}
-
-              {data.share.canDownload && active.previewUrl && (
-                <button
-                  className="btn btn-primary btn-block"
-                  onClick={() => onDownload(active.assetId, active.displayName)}
-                  disabled={busy === active.assetId || data.share.downloadsRemaining === 0}
-                >
-                  {busy === active.assetId ? <Loader2 size={15} /> : <Download size={15} />} Download this file
-                </button>
-              )}
+/** The file open on a folder or selection page: its preview, and its download. */
+function SharedFilePane({
+  data, active, busy, onDownload, empty,
+}: {
+  data: Resolved;
+  active: SharedFile | null;
+  busy: string | null;
+  onDownload: (assetId: string, name: string) => void;
+  empty: string;
+}) {
+  return (
+    <div className="panel">
+      {active ? (
+        <div className="panel-body stack-3">
+          <div>
+            <div className="row-tight" style={{ marginBottom: 6 }}>
+              <span className="eyebrow">{active.type}</span>
+              <span className="tag">{KIND_LABEL[previewKind(active.mimeType, active.displayName)]}</span>
             </div>
+            <h2 className="t-h3" style={{ wordBreak: 'break-word' }}>{active.displayName}</h2>
+            <div className="t-small" style={{ marginTop: 3 }}>
+              {active.songTitle ? `${active.songTitle} · ` : ''}{bytes(active.sizeBytes)}
+            </div>
+          </div>
+
+          {active.previewUrl ? (
+            <FilePreview
+              url={active.previewUrl}
+              file={{
+                displayName: active.displayName,
+                mimeType: active.mimeType,
+                sizeBytes: active.sizeBytes,
+                durationSec: active.durationSec,
+                dimensions: active.dimensions,
+                seed: active.assetId,
+              }}
+              height={300}
+              onDownload={data.share.canDownload ? () => onDownload(active.assetId, active.displayName) : undefined}
+            />
           ) : (
-            <div className="panel-body t-small" style={{ padding: 30 }}>This folder has no files in it.</div>
+            <div className="note danger">
+              <ShieldOff size={15} />
+              <div>This file is not available right now ({active.availability.toLowerCase()}), so it cannot be previewed or downloaded.</div>
+            </div>
+          )}
+
+          {data.share.canDownload && active.previewUrl && (
+            <button
+              className="btn btn-primary btn-block"
+              onClick={() => onDownload(active.assetId, active.displayName)}
+              disabled={busy === active.assetId || data.share.downloadsRemaining === 0}
+            >
+              {busy === active.assetId ? <Loader2 size={15} /> : <Download size={15} />} Download this file
+            </button>
           )}
         </div>
+      ) : (
+        <div className="panel-body t-small" style={{ padding: 30 }}>{empty}</div>
+      )}
+    </div>
+  );
+}
+
+const GROUP_ICON: Record<string, typeof Files> = {
+  Audio: Music2, Video: Film, Image: ImageIcon, Document: FileText,
+};
+const GROUP_LABEL: Record<string, string> = {
+  Audio: 'Audio', Video: 'Video', Image: 'Images', Document: 'Documents',
+};
+
+/**
+ * A link to several things picked from a search: each picked folder with its
+ * files under it, then the files picked on their own, by kind.
+ */
+function BundleShare({
+  data, open, setOpen, busy, onDownload, onDownloadAll,
+}: {
+  data: Resolved;
+  open: string | null;
+  setOpen: (id: string) => void;
+  busy: string | null;
+  onDownload: (assetId: string, name: string) => void;
+  onDownloadAll: () => void;
+}) {
+  const bundle = data.bundle!;
+  const files = data.files ?? [];
+  const active = files.find((f) => f.assetId === open) ?? files[0] ?? null;
+
+  const groups: { key: string; label: string; icon: typeof Files; files: SharedFile[] }[] = [];
+  for (const folder of bundle.folders) {
+    groups.push({ key: `f:${folder.folderId}`, label: folder.name, icon: FolderIcon, files: files.filter((f) => f.groupId === folder.folderId) });
+  }
+  const loose = files.filter((f) => !f.groupId || !bundle.folders.some((x) => x.folderId === f.groupId));
+  for (const family of ['Audio', 'Video', 'Image', 'Document']) {
+    const of = loose.filter((f) => f.family === family);
+    if (of.length) groups.push({ key: family, label: GROUP_LABEL[family], icon: GROUP_ICON[family], files: of });
+  }
+  const other = loose.filter((f) => !GROUP_ICON[f.family]);
+  if (other.length) groups.push({ key: 'Other', label: 'Other files', icon: Files, files: other });
+
+  const KIND_WORDS: Record<string, [string, string]> = {
+    Audio: ['audio', 'audio'], Video: ['video', 'videos'], Image: ['image', 'images'], Document: ['document', 'documents'],
+  };
+  const kinds = Object.entries(KIND_WORDS)
+    .map(([k, words]) => [words, files.filter((f) => f.family === k).length] as const)
+    .filter(([, n]) => n > 0)
+    .map(([[one, many], n]) => pluralise(n, one, many));
+
+  return (
+    <div className="stack-4">
+      <div className="panel">
+        <div className="panel-body stack-3">
+          <div className="spread" style={{ alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
+            <div style={{ minWidth: 0 }}>
+              <div className="row-tight" style={{ marginBottom: 6 }}>
+                <Layers size={15} color="var(--indigo)" />
+                <span className="eyebrow">Shared files</span>
+              </div>
+              <h1 className="t-h2" style={{ wordBreak: 'break-word' }}>{bundle.name}</h1>
+              <div className="t-small" style={{ marginTop: 3 }}>
+                {pluralise(bundle.fileCount, 'file')}
+                {bundle.folders.length > 0 && ` · ${pluralise(bundle.folders.length, 'folder')}`}
+                {kinds.length > 1 && ` · ${kinds.join(', ')}`}
+                {' · '}{bytes(bundle.totalBytes)}
+              </div>
+            </div>
+            {data.share.canDownload && files.length > 0 && (
+              <button className="btn btn-spark" onClick={onDownloadAll} disabled={busy === 'all' || data.share.downloadsRemaining === 0}>
+                {busy === 'all' ? <Loader2 size={15} /> : <DownloadCloud size={15} />} Download everything
+              </button>
+            )}
+          </div>
+          {data.share.note && <p className="t-body" style={{ margin: 0 }}>{data.share.note}</p>}
+          <ShareMeta data={data} />
+        </div>
+      </div>
+
+      <div className="split">
+        <div className="panel" style={{ overflow: 'hidden', alignSelf: 'start' }}>
+          <div className="panel-head"><span className="t-h3"><Users size={14} style={{ verticalAlign: -2 }} /> What is on this link</span></div>
+          <div style={{ maxHeight: 520, overflowY: 'auto' }}>
+            {groups.map((g) => {
+              const Icon = g.icon;
+              return (
+                <div key={g.key}>
+                  <div className="share-group-head">
+                    <Icon size={13} />
+                    <span className="truncate">{g.label}</span>
+                    <span className="t-small" style={{ marginLeft: 'auto', flex: 'none' }}>{g.files.length}</span>
+                  </div>
+                  {g.files.map((f) => (
+                    <button
+                      key={f.assetId}
+                      className={`nav-item ${active?.assetId === f.assetId ? 'active' : ''}`}
+                      style={{ borderRadius: 0, alignItems: 'flex-start', padding: '10px 14px 10px 26px', width: '100%' }}
+                      onClick={() => setOpen(f.assetId)}
+                    >
+                      <span className="grow" style={{ minWidth: 0, textAlign: 'left' }}>
+                        <span className="truncate" style={{ display: 'block', fontSize: 15, fontWeight: 600, color: 'var(--ink)' }}>
+                          {f.displayName}
+                        </span>
+                        <span className="t-small" style={{ display: 'block', fontSize: 13.5 }}>
+                          {f.subfolder ? `${f.subfolder} · ` : ''}
+                          {KIND_LABEL[previewKind(f.mimeType, f.displayName)]} · {bytes(f.sizeBytes)}
+                          {f.availability !== 'AVAILABLE' ? ` · ${f.availability.toLowerCase()}` : ''}
+                        </span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <SharedFilePane data={data} active={active} busy={busy} onDownload={onDownload} empty="Nothing on this link can be opened right now." />
       </div>
     </div>
   );

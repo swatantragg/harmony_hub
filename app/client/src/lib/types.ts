@@ -216,7 +216,7 @@ export interface ActivityEntry {
   timestamp: string;
 }
 export type ShareAudience = 'PUBLIC' | 'EDITOR' | 'RESTRICTED';
-export type ShareTarget = 'ASSET' | 'FOLDER';
+export type ShareTarget = 'ASSET' | 'FOLDER' | 'BUNDLE';
 export interface ShareRecipient {
   _id: string;
   email: string;
@@ -262,6 +262,65 @@ export interface Share {
   exhausted: boolean;
   /** null when the link never expires — there is no remaining time to report. */
   remainingMs: number | null;
+  /** A selection (BUNDLE): how many folders it holds, its size, and files per kind. */
+  folderCount?: number;
+  totalBytes?: number;
+  summary?: Partial<Record<Family | 'folders', number>>;
+  /** The search a selection was picked from, when it was. */
+  query?: string | null;
+}
+
+/** A file as a link's contents list it. */
+export interface SharedItem {
+  assetId: string;
+  displayName: string;
+  type: string | null;
+  family: Family | null;
+  mimeType: string | null;
+  sizeBytes: number;
+  durationSec: number | null;
+  songTitle: string | null;
+  artistName: string | null;
+  /** The folder it sits in directly. */
+  folderName: string | null;
+  availability: Availability;
+  /** The picked folder it came in under; null when picked on its own. */
+  folderId: string | null;
+  /** Deleted from the catalogue since the link was made. */
+  removed: boolean;
+}
+export interface SharedFolder {
+  folderId: string;
+  name: string;
+  path: string;
+  /** Files of it on the link. */
+  fileCount: number;
+  /** Files in it when the link was made. */
+  folderFileCount: number;
+}
+export interface ShareContents {
+  share: Share;
+  folders: SharedFolder[];
+  files: SharedItem[];
+}
+
+/** One name offered while a search is typed. */
+export interface SearchSuggestion {
+  name: string;
+  kind: 'artist' | 'song' | 'event' | 'tag';
+  /** The tag section it is in: Artist, Song, Event, Mood / theme… */
+  section: string;
+  fileCount: number;
+  /** After "and": files with this and everything before it. */
+  together: number | null;
+}
+export interface SearchSuggestResponse {
+  op: 'and' | 'or' | null;
+  before: string;
+  partial: string;
+  /** The names the new one joins, after "and" or "or". */
+  with: string[];
+  suggestions: SearchSuggestion[];
 }
 export interface FacetValue { value: string; count: number }
 export interface AssetTypeDef {

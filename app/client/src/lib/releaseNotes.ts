@@ -17,6 +17,35 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: 'SK-V6.3.0',
+    date: '2026-12-09',
+    headline: 'A link can be changed after it is sent — its files and who it is for — and Share sits beside the ⋮ on every file and folder.',
+    highlights: [
+      'Every link on Share links has an Edit button, and so does the window that shows what a link shares. Change which files are on it, who can open it, how long it works, downloading, the download limit, its name and the note. The address stays the same, so whoever has it sees the change straight away.',
+      'Change the files opens the picker with the link’s files already ticked. Untick what should come off, or search for more files and folders to put on. A folder link given files of its own becomes a selection of exactly those.',
+      'Who is this link for? is now called Manage access, when making a link and when changing one. Narrowing a link to named people gives each of them a link of their own; taking somebody off withdraws theirs and keeps everybody else’s.',
+      'Share is now a button beside the ⋮ on every file and folder — in lists, at the top of a file’s window and at the top of a folder’s page — instead of an entry inside the menu.',
+      'On Share links, the table can be scrolled sideways from a bar above it as well as below — the top one stays in view under the search bar while you scroll down — or by holding the right mouse button down and dragging. The Shared column stays fixed on the left while the rest scrolls.',
+      'On Share links, Copy, Edit and Revoke are now in a ⋮ menu at the end of each row, as on files and folders, with See what it shares. The ⋮ stays in view on the right however far the table is scrolled.',
+      'In the Share picker, the list to pick from is taller. Below it, everything picked is laid out in full: a table of the folders, then a table each for audio, video, images and documents. Scroll down to it, or press See the list. Each table can leave all its files out, or put them back, in one go.',
+    ],
+  },
+  {
+    version: 'SK-V6.2.8',
+    date: '2026-12-09',
+    headline: 'The search box suggests names as you type; Share sends folders and files from a search on one link; the Song field lists every song, and Edit details asks for the details every file needs.',
+    highlights: [
+      'Typing in the search box on Home suggests the names it could be: an artist, a song, an event or any tag, with how many files each has. “raju sing” offers Raju Singh. Pick one with the mouse, or with ↑ ↓ and Enter.',
+      'After and (or +, a comma, &) it suggests the names that are on the same files as what you typed before it, and how many files have both: “Raju Singh and ” offers the artists, songs and events Raju Singh’s files are tagged with. After or (or |) it suggests more of the same kind — other artists, for an artist. Having picked a name, “and…” and “or…” are offered to carry on.',
+      'Share, beside the search on Home, opens a picker over 80% of the screen. Tick folders and files from the results — any mix of audio, video, images and documents. Ticking a folder brings every file in it. Everything picked is listed in a table at the bottom, folder by folder and by kind, where any file can be left out or put back. Then choose the usual link options, and get one link to all of it.',
+      'The link opens a page listing each folder with its files, then the files picked on their own, with a preview and a download for each and Download everything. What was picked is what is shared: a file added to one of those folders later is not on the link.',
+      'On Share links, clicking a link opens what it shares over 80% of the screen: its folders and every file, with its kind, type, size and whether it is in Google Drive now. Selections have a tab of their own.',
+      'The Song field in Edit details lists every song on the Songs page — every tag in the Song section and every release — and can be searched. It shows that it is loading while the songs arrive. Choosing a song tags the file with it, so it shows on that song’s page; choosing another swaps the tag.',
+      'Edit details now needs Content type, Content stage and Song (No song is an answer), and at least one Media Format, Format / use and Production Stage tag. Those three tag sections are listed first and marked Required; Save says what is still missing and points at it. For a file with no Media Format, it offers the one its type suggests.',
+      'A dropdown that is still loading says so, with a spinner, instead of looking empty.',
+    ],
+  },
+  {
     version: 'SK-V6.2.7',
     date: '2026-12-08',
     headline: 'A new tag section that matches one already there asks which you meant; Imported and Adopted are no longer offered as tags.',

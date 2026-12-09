@@ -14,6 +14,7 @@ import { normalise } from '../services/vocabulary.js';
 import { CUSTOM, sectionResolver } from '../services/tag-sections.js';
 import { linksText } from '../services/links.js';
 import { aboutMatcher, folderAboutMatcher } from '../services/directory.js';
+import { suggest } from '../services/suggest.js';
 import {
   artistTagIndex, describeQuery, groupsMatch, parseQuery,
 } from '../services/search-query.js';
@@ -652,6 +653,47 @@ searchRouter.get('/inventory', (req, res) => {
 searchRouter.get('/facets', (req, res) => {
   const { facets } = runSearch(req.query);
   res.json(facets);
+});
+
+/**
+ * Names to finish a search with, as it is typed: tags, artists, songs and
+ * events. After "and" they are the names on the files that match so far, with
+ * how many have both; after "or", more of the same kind.
+ */
+searchRouter.get('/suggest', (req, res) => {
+  const q = String(req.query.q ?? '');
+  if (q.length > 200) return problem(res, 422, 'Unprocessable Entity', 'That search term is too long.');
+  res.json(suggest(q, { search: (text) => runSearch({ q: text }, { withFacets: false }).results }));
+});
+
+/** The most files the share picker lists from one search. */
+export const PICK_MAX = 2000;
+
+/**
+ * Every file a search finds, lean: enough to tick it for a share link and say
+ * what it is. The results list pages and carries everything about a file;
+ * picking from a search wants all of it at once and very little about each.
+ */
+searchRouter.get('/pick', (req, res) => {
+  const q = String(req.query.q ?? '');
+  if (q.length > 200) return problem(res, 422, 'Unprocessable Entity', 'That search term is too long.');
+  const { results } = runSearch(req.query, { withFacets: false });
+  res.json({
+    total: results.length,
+    truncated: results.length > PICK_MAX,
+    data: results.slice(0, PICK_MAX).map(({ asset, song, folder }) => ({
+      assetId: asset.assetId,
+      displayName: asset.displayName,
+      type: asset.type,
+      family: asset.family,
+      mimeType: asset.mimeType,
+      sizeBytes: asset.drive?.sizeBytes ?? 0,
+      folderId: folder?._id ?? null,
+      folderName: folder?.name ?? null,
+      songTitle: song?.title ?? null,
+      availability: asset.availability?.status ?? 'UNVERIFIED',
+    })),
+  });
 });
 
 searchRouter.get('/quick', (req, res) => {

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Share2, Ban, Clock, Download, Globe, PenLine, UserCheck, Folder as FolderIcon,
-  FileIcon, Search, Infinity as InfinityIcon,
+  Share2, Ban, Clock, Copy, Download, Eye, Globe, PenLine, UserCheck, Folder as FolderIcon,
+  FileIcon, Search, Infinity as InfinityIcon, Layers,
 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { CopyButton, EmptyState, Skeleton, useToast, useDebounced, ConfirmDialog } from '../../components/ui';
@@ -11,14 +11,20 @@ import { countdown, date, pluralise, relative } from '../../lib/format';
 import type { Share } from '../../lib/types';
 import { useMemo, useState } from 'react';
 import { useSession } from '../../app/session';
+import { ShareContentsDialog } from './ShareContents';
+import { ShareSelection } from './ShareSelection';
+import { ScrollX } from '../../components/ScrollX';
+import { RowMenu, type RowAction } from '../../components/RowMenu';
+import { copyText } from '../../lib/clipboard';
 
 const CATEGORIES = [
   { id: 'all', label: 'All', match: () => true },
+  { id: 'selections', label: 'Selections', match: (s: Share) => s.target === 'BUNDLE' },
   { id: 'folders', label: 'Folders', match: (s: Share) => s.target === 'FOLDER' },
-  { id: 'songs', label: 'Songs', match: (s: Share) => s.target !== 'FOLDER' && s.family === 'Audio' },
-  { id: 'images', label: 'Images', match: (s: Share) => s.target !== 'FOLDER' && s.family === 'Image' },
-  { id: 'videos', label: 'Videos', match: (s: Share) => s.target !== 'FOLDER' && s.family === 'Video' },
-  { id: 'documents', label: 'Documents', match: (s: Share) => s.target !== 'FOLDER' && s.family === 'Document' },
+  { id: 'songs', label: 'Songs', match: (s: Share) => s.target === 'ASSET' && s.family === 'Audio' },
+  { id: 'images', label: 'Images', match: (s: Share) => s.target === 'ASSET' && s.family === 'Image' },
+  { id: 'videos', label: 'Videos', match: (s: Share) => s.target === 'ASSET' && s.family === 'Video' },
+  { id: 'documents', label: 'Documents', match: (s: Share) => s.target === 'ASSET' && s.family === 'Document' },
 ] as const;
 
 const SHARE_SORTS = [
@@ -36,11 +42,24 @@ const STATES = [
   ['never', 'Never expires'],
 ] as const;
 
+/** "12 files · 2 folders · 8 audio, 3 videos, 1 image" for a selection. */
+function bundleSummary(s: Share) {
+  const parts = [pluralise(s.fileCount, 'file')];
+  if (s.folderCount) parts.push(pluralise(s.folderCount, 'folder'));
+  const kinds = ([['Audio', 'audio', 'audio'], ['Video', 'video', 'videos'], ['Image', 'image', 'images'], ['Document', 'document', 'documents']] as const)
+    .filter(([k]) => s.summary?.[k])
+    .map(([k, one, many]) => pluralise(s.summary![k]!, one, many));
+  if (kinds.length > 1) parts.push(kinds.join(', '));
+  return parts.join(' · ');
+}
+
 /** A link with no expiry sorts after every dated one, never before. */
 const remaining = (s: Share) => (s.remainingMs == null ? Number.POSITIVE_INFINITY : s.remainingMs);
 
 export function ShareManager() {
   const [revoking, setRevoking] = useState<Share | null>(null);
+  const [viewing, setViewing] = useState<Share | null>(null);
+  const [editing, setEditing] = useState<Share | null>(null);
   const [category, setCategory] = useState<string>('all');
   const [sort, setSort] = useState<ShareSort>('newest');
   const [stateFilter, setStateFilter] = useState('');
@@ -91,6 +110,47 @@ export function ShareManager() {
   const openEnded = live.filter((s) => s.neverExpires ?? s.expiresAt == null).length;
 
   const isLive = (s: Share) => !s.revokedAt && !s.expired && !s.exhausted;
+  /**
+   * Whether the link went out person by person. A link opened up again after
+   * being for named people keeps their links working, but the one to copy is
+   * its own again.
+   */
+  const perPerson = (s: Share) => (s.audience ?? 'PUBLIC') === 'RESTRICTED' && (s.recipients?.length ?? 0) > 0;
+
+  const copyLink = async (s: Share) => {
+    if (await copyText(s.url)) toast({ kind: 'ok', title: 'Link copied', body: s.url });
+    else toast({ kind: 'warn', title: 'The browser would not copy it', body: `Copy it by hand: ${s.url}` });
+  };
+
+  /** A link's ⋮ menu: what was Copy, Edit and Revoke along the row, as files and folders have it. */
+  const rowActions = (s: Share): RowAction[] => [
+    {
+      label: 'See what it shares',
+      icon: <Eye size={16} />,
+      onSelect: () => setViewing(s),
+    },
+    {
+      label: 'Copy link',
+      icon: <Copy size={16} />,
+      hidden: !isLive(s),
+      disabled: perPerson(s),
+      disabledReason: 'Each person has a link of their own — copy theirs under Link type.',
+      onSelect: () => { copyLink(s); },
+    },
+    {
+      label: 'Edit link',
+      icon: <PenLine size={16} />,
+      hidden: !can('share:create') || Boolean(s.revokedAt),
+      onSelect: () => setEditing(s),
+    },
+    {
+      label: 'Revoke',
+      icon: <Ban size={16} />,
+      danger: true,
+      hidden: !can('share:revoke') || Boolean(s.revokedAt),
+      onSelect: () => setRevoking(s),
+    },
+  ];
 
   const countFor = (id: string) =>
     (data?.data ?? []).filter(CATEGORIES.find((c) => c.id === id)!.match).length;
@@ -105,7 +165,7 @@ export function ShareManager() {
       if (stateFilter === 'revoked' && !s.revokedAt) return false;
       if (stateFilter === 'never' && !(s.neverExpires ?? s.expiresAt == null)) return false;
       if (term) {
-        const hay = `${s.targetName ?? ''} ${s.assetName ?? ''} ${s.songTitle ?? ''} ${s.artistName ?? ''} ${s.createdByName ?? ''} ${s.note ?? ''}`.toLowerCase();
+        const hay = `${s.query ?? ''} ${s.targetName ?? ''} ${s.assetName ?? ''} ${s.songTitle ?? ''} ${s.artistName ?? ''} ${s.createdByName ?? ''} ${s.note ?? ''}`.toLowerCase();
         if (!hay.includes(term)) return false;
       }
       return true;
@@ -212,7 +272,7 @@ export function ShareManager() {
         <EmptyState
           icon={<Share2 size={26} />}
           title="No links yet"
-          body="Open any file and press Share."
+          body="Open any file and press Share, or search on Home and press Share to send several at once."
         />
       ) : rows.length === 0 ? (
         <EmptyState
@@ -221,35 +281,51 @@ export function ShareManager() {
           body="Try the All tab, or clear the search."
         />
       ) : (
-        <div className="panel" style={{ overflow: 'hidden' }}>
-          <div className="table-scroll">
-            <table className="tbl">
+        // clip, not hidden: hidden would make the panel the box the bar over
+        // the table sticks inside, and the panel itself never scrolls.
+        <div className="panel" style={{ overflow: 'clip' }}>
+          <ScrollX label="Share links">
+            <table className="tbl shares-tbl">
               <thead>
-                <tr><th>Shared</th><th>Link type</th><th>Status</th><th>Expires</th><th>Downloads</th><th>Created by</th><th /></tr>
+                <tr>
+                  <th>Shared</th><th>Link type</th><th>Status</th><th>Expires</th><th>Downloads</th><th>Created by</th>
+                  <th className="shares-actions" aria-label="Actions" />
+                </tr>
               </thead>
               <tbody>
                 {paged.rows.map((s) => {
                   const st = state(s);
                   const Audience = AUDIENCE_ICON[s.audience ?? 'PUBLIC'] ?? Globe;
                   const isFolder = s.target === 'FOLDER';
+                  const isBundle = s.target === 'BUNDLE';
                   return (
-                    <tr key={s._id} style={{ cursor: 'default' }}>
+                    <tr
+                      key={s._id}
+                      className="clickable"
+                      onClick={(e) => {
+                        // A click on a button, a link or a copy box is that control's, not the row's.
+                        if ((e.target as HTMLElement).closest('button, a, input')) return;
+                        setViewing(s);
+                      }}
+                      title="See everything this link shares"
+                    >
                       <td>
                         <div className="row-tight" style={{ fontWeight: 600 }}>
-                          {isFolder ? <FolderIcon size={13} color="var(--info)" /> : <FileIcon size={13} color="var(--ink-3)" />}
+                          {isBundle ? <Layers size={13} color="var(--indigo)" />
+                            : isFolder ? <FolderIcon size={13} color="var(--info)" /> : <FileIcon size={13} color="var(--ink-3)" />}
                           {s.targetName ?? s.assetName}
                         </div>
                         <div className="t-small">
-                          {isFolder ? `${pluralise(s.fileCount, 'file')} · ` : s.songTitle ? `${s.songTitle} · ` : ''}
+                          {isBundle ? `${bundleSummary(s)} · ` : isFolder ? `${pluralise(s.fileCount, 'file')} · ` : s.songTitle ? `${s.songTitle} · ` : ''}
                           {s.canDownload ? 'download allowed' : 'preview only'}
                           {s.note ? ` · ${s.note}` : ''}
                         </div>
                       </td>
                       <td className="t-small">
                         <span className="row-tight"><Audience size={12} /> {s.audienceLabel ?? 'Open to all'}</span>
-                        {s.recipients && s.recipients.length > 0 ? (
+                        {perPerson(s) ? (
                           <div className="stack-1" style={{ marginTop: 6 }}>
-                            {s.recipients.map((r) => (
+                            {(s.recipients ?? []).map((r) => (
                               <div key={r._id} className="row-tight" style={{ fontSize: 13, gap: 8, opacity: r.revokedAt ? .5 : 1 }}>
                                 <span style={{ textDecoration: r.revokedAt ? 'line-through' : 'none' }}>{r.email}</span>
                                 {r.revokedAt ? (
@@ -298,29 +374,31 @@ export function ShareManager() {
                         <span className="row-tight"><Download size={12} /> {s.downloadCount}{s.maxDownloads ? ` / ${s.maxDownloads}` : ''}</span>
                       </td>
                       <td className="t-small">{s.createdByName}</td>
-                      <td>
-                        <div className="row-tight" style={{ justifyContent: 'flex-end' }}>
-                          {st.label === 'Live' && !(s.recipients && s.recipients.length > 0) && (
-                            <CopyButton value={s.url} label="Copy" />
-                          )}
-                          {can('share:revoke') && !s.revokedAt && (
-                            <button className="btn btn-danger btn-sm" onClick={() => setRevoking(s)}>
-                              <Ban size={12} /> Revoke
-                            </button>
-                          )}
-                        </div>
+                      <td className="shares-actions">
+                        <RowMenu actions={rowActions(s)} label={`Actions for ${s.targetName ?? s.assetName}`} />
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
-          </div>
+          </ScrollX>
           <div className="panel-body" style={{ paddingTop: 0 }}>
             <Pagination {...paged.bind} noun="link" sizes={LIST_PAGE_SIZES} />
           </div>
         </div>
       )}
+
+      {viewing && (
+        <ShareContentsDialog
+          share={viewing}
+          live={isLive(viewing)}
+          onClose={() => setViewing(null)}
+          onEdit={can('share:create') ? () => { setEditing(viewing); setViewing(null); } : undefined}
+        />
+      )}
+
+      {editing && <ShareSelection editing={editing} onClose={() => setEditing(null)} />}
 
       {revoking && (
         <ConfirmDialog

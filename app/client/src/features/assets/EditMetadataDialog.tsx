@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useAssetTypes } from '../../lib/vocabulary';
-import { AlertTriangle, Info, Link2, Plus, X } from 'lucide-react';
+import { normaliseTag, useAssetTypes, useTagSections } from '../../lib/vocabulary';
+import { AlertTriangle, Info, Link2, Loader2, Plus, X } from 'lucide-react';
 import { Modal, useDebounced, useToast } from '../../components/ui';
 import { Select } from '../../components/Select';
 import { DateField } from '../../components/DateField';
@@ -14,13 +14,30 @@ import { api } from '../../lib/api';
 import type { Asset } from '../../lib/types';
 import { LINK_INFO, linkProblem, LINKS_MAX } from './links';
 import { InfoTip } from '../../components/InfoTip';
+import type { DirectoryEntry } from '../directory/Directory';
 
 export { REMARKS_MAX };
 
-const STAGE_OPTIONS = [
-  { value: '', label: 'Not set', hint: 'Nobody has said yet' },
-  ...CONTENT_STAGES.map((s) => ({ value: s, label: s })),
-];
+// Content stage is required here, so there is no "Not set" to choose: a file
+// that has none shows the placeholder until somebody picks one.
+const STAGE_OPTIONS = CONTENT_STAGES.map((s) => ({ value: s, label: s }));
+
+/**
+ * Tag sections a file needs at least one tag from before its details can be
+ * saved — the label's sheet asks for them on every file.
+ */
+export const REQUIRED_TAG_SECTIONS = ['Media Format', 'Format / use', 'Production Stage'];
+
+/** "Video" for a video: the Media Format tag a file's family suggests. */
+const MEDIA_FORMAT_FOR: Record<string, string> = {
+  Audio: 'Audio', Video: 'Video', Image: 'Image', Document: 'Document',
+};
+
+/**
+ * The Song field's value: `release:<id>` for a name with a release in the
+ * catalogue, `tag:<key>` for one that is only a tag in the Song section.
+ */
+const songValue = (e: Pick<DirectoryEntry, 'key' | 'releaseId'>) => (e.releaseId ? `release:${e.releaseId}` : `tag:${e.key}`);
 
 /**
  * Everything about a file in one place — its name, what it is, where it is in
@@ -39,6 +56,8 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
   const [language, setLanguage] = useState(asset.languageSource === 'file' ? asset.language ?? '' : '');
   const [folderId, setFolderId] = useState(asset.folderId ?? '');
   const [songId, setSongId] = useState(asset.songId ?? '');
+  const [attempted, setAttempted] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
   const [links, setLinks] = useState<{ url: string; label: string }[]>(
     () => (asset.links ?? []).map((l) => ({ url: l.url, label: l.label ?? '' })),
   );
@@ -76,17 +95,100 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
   }, [typedName, asset.assetId, asset.displayName]);
   const nameBlocked = !name.trim() || (nameChanged && nameProblems.length > 0);
 
-  // Files arrive from Google Drive tied to no release. Choosing one here puts
-  // the file on that song's page, and its title and artist into search.
-  const { data: songs } = useQuery({
-    queryKey: ['songs', 'options'],
-    queryFn: () => api<{ data: { _id: string; title: string; artistName?: string }[] }>('/songs'),
+  // The songs are the Songs page's: every tag in the Song section, and every
+  // release in the catalogue. Choosing one tags the file with it, so it shows
+  // on that song's page and search finds it by it; a song with a release also
+  // puts the file on the release.
+  const { data: songDir, isPending: songsLoading, isError: songsFailed, refetch: refetchSongs } = useQuery({
+    queryKey: ['directory', 'songs'],
+    queryFn: () => api<{ data: DirectoryEntry[] }>('/directory/songs'),
     staleTime: 60_000,
   });
-  const songOptions = [
-    { value: '', label: 'No song' },
-    ...(songs?.data ?? []).map((s) => ({ value: s._id, label: s.artistName ? `${s.title} — ${s.artistName}` : s.title })),
+  const songEntries = songDir?.data ?? [];
+  const songByKey = useMemo(() => new Map(songEntries.map((e) => [e.key, e])), [songEntries]);
+  const keyOfName = (name: string) => normaliseTag(name) || name.trim().toLowerCase();
+
+  /** The Song tag on the file now, as a directory entry — the first, if several. */
+  const songTagEntry = useMemo(() => {
+    for (const t of tags) {
+      const e = songByKey.get(keyOfName(t));
+      if (e?.tagged) return e;
+    }
+    return null;
+  }, [tags, songByKey]);
+
+  const currentSong = songId
+    ? songEntries.find((e) => e.releaseId === songId) ?? null
+    : songTagEntry;
+  const songSelected = songId ? `release:${songId}` : currentSong ? songValue(currentSong) : '';
+
+  const songOptions = useMemo(() => {
+    const out = [
+      { value: '', label: 'No song', hint: 'This file was not made for one song', pinned: true },
+      ...songEntries.map((e) => ({
+        value: songValue(e),
+        label: e.name,
+        hint: e.release && e.tagged ? 'Song tag · release in the catalogue' : e.release ? 'Release in the catalogue' : 'Song tag',
+        meta: e.fileCount > 0 ? `${e.fileCount} file${e.fileCount === 1 ? '' : 's'}` : undefined,
+      })),
+    ];
+    // Until the list arrives — or if the file's release is not in it — the
+    // song the file is on still shows by name rather than as nothing.
+    if (songId && !songEntries.some((e) => e.releaseId === songId)) {
+      out.push({ value: `release:${songId}`, label: asset.songTitle ?? 'This file’s release', hint: 'Release in the catalogue', meta: undefined });
+    }
+    return out;
+  }, [songEntries, songId, asset.songTitle]);
+
+  const chooseSong = (value: string) => {
+    const next = value.startsWith('release:')
+      ? songEntries.find((e) => e.releaseId === value.slice('release:'.length)) ?? null
+      : value.startsWith('tag:') ? songByKey.get(value.slice('tag:'.length)) ?? null : null;
+    // The song tag goes with the song: the old one off, the new one on.
+    setTags((prev) => {
+      let out = prev;
+      if (currentSong?.tagged) out = out.filter((t) => keyOfName(t) !== currentSong.key);
+      if (next?.tagged && !out.some((t) => keyOfName(t) === next.key)) out = [...out, next.name];
+      return out;
+    });
+    setSongId(next?.releaseId ?? (value.startsWith('release:') ? value.slice('release:'.length) : ''));
+  };
+
+  // ── What has to be filled in ─────────────────────────────────────────────
+  const { data: sections } = useTagSections();
+  const missingSections = REQUIRED_TAG_SECTIONS.filter((group) => {
+    const section = sections?.find((s) => normaliseTag(s.group) === normaliseTag(group));
+    // Not served (yet): nothing to pick from, so nothing to insist on.
+    if (!section || section.names.length === 0) return false;
+    const names = new Set(section.names.map(normaliseTag));
+    return !tags.some((t) => names.has(normaliseTag(t)));
+  });
+  const missing = [
+    ...(!type ? ['Content type'] : []),
+    ...(!contentStage ? ['Content stage'] : []),
+    ...missingSections.map((g) => `a ${g} tag`),
   ];
+  const suggestedFormat = MEDIA_FORMAT_FOR[family];
+  const fillFormat = () => {
+    if (suggestedFormat && !tags.some((t) => normaliseTag(t) === normaliseTag(suggestedFormat))) setTags([...tags, suggestedFormat]);
+  };
+
+  const trySave = () => {
+    if (missing.length) {
+      setAttempted(true);
+      toast({
+        kind: 'warn',
+        title: 'Some required details are missing',
+        body: `Fill in ${missing.join(', ')} to save.`,
+      });
+      requestAnimationFrame(() => {
+        body.current?.closest('.modal')?.querySelector('[aria-invalid="true"]')
+          ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+      return;
+    }
+    save.mutate();
+  };
 
   const save = useMutation({
     mutationFn: async () => {
@@ -135,12 +237,19 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
       onClose={onClose}
       footer={
         <>
+          {missing.length > 0 && (
+            <span className="t-small required-summary" style={{ marginRight: 'auto', color: attempted ? 'var(--danger-ink)' : undefined }}>
+              <AlertTriangle size={14} style={{ flex: 'none', marginTop: 2 }} />
+              <span>Still needed: {missing.join(', ')}</span>
+            </span>
+          )}
           <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" disabled={save.isPending || nameBlocked || linksBlocked} onClick={() => save.mutate()}>Save changes</button>
+          <button className="btn btn-primary" disabled={save.isPending || nameBlocked || linksBlocked} onClick={trySave}>Save changes</button>
         </>
       }
     >
-      <div className="stack-4">
+      <div className="stack-4" ref={body}>
+        <div className="hint"><span className="req-mark">*</span> Required — Content type, Content stage, Song (No song is an answer), and a Media Format, Format / use and Production Stage tag.</div>
         <div className="field">
           <div className="label-row">
             <label className="label" htmlFor="edit-file-name">File name</label>
@@ -164,10 +273,10 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
         </div>
 
         <div className="row" style={{ gap: 12, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-          <TypePicker value={type} onChange={setType} label="Content type" />
+          <TypePicker value={type} onChange={setType} label="Content type" required invalid={attempted && !type} />
           <div className="field" style={{ flex: '1 1 210px', minWidth: 190 }}>
             <div className="label-row">
-              <label className="label" id="content-stage-label">Content stage</label>
+              <label className="label" id="content-stage-label">Content stage<span className="req-mark" aria-hidden>*</span></label>
               <InfoTip label="About content stages" className="sm" size={12}>
                 <p>Where the file is in its life: straight from the shoot, cleaned up and sorted, approved as final, or published and used.</p>
               </InfoTip>
@@ -176,9 +285,12 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
               value={contentStage}
               onChange={setContentStage}
               options={STAGE_OPTIONS}
-              placeholder="Not set"
+              placeholder="Choose a stage…"
               ariaLabel="Content stage"
+              invalid={attempted && !contentStage}
+              keepOrder
             />
+            {attempted && !contentStage && <div className="field-problem" role="alert">Choose where this file is in its life.</div>}
           </div>
         </div>
 
@@ -285,19 +397,38 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
 
         <div className="field">
           <div className="label-row">
-            <label className="label">Song</label>
+            <label className="label">Song<span className="req-mark" aria-hidden>*</span></label>
             <InfoTip label="About the song" className="sm" size={12}>
-              <p>Which release this file was made for. It then shows on that song&rsquo;s page, and search finds it by the song and the artist too.</p>
+              <p>
+                Which song this file was made for — any song on the Songs page. Choosing one tags the file with it, so it shows on
+                that song&rsquo;s page and search finds it by it. A song with a release in the catalogue also puts the file on the
+                release. Choose No song for a file that was not made for one.
+              </p>
             </InfoTip>
+            {songsLoading && <span className="hint row-tight"><Loader2 size={12} className="spin" /> Loading songs…</span>}
           </div>
           <Select
-            value={songId}
-            onChange={setSongId}
+            // Until the songs arrive a file on a Song tag would read "No song",
+            // which is not true yet; the placeholder says they are coming.
+            value={songsLoading && !songId ? '\u0000loading' : songSelected}
+            placeholder="Loading songs…"
+            onChange={chooseSong}
             options={songOptions}
             searchable
-            searchPlaceholder="Find a song or artist"
+            searchPlaceholder="Find a song"
             ariaLabel="Song"
+            loading={songsLoading}
+            loadingLabel="Loading songs from the Songs page…"
           />
+          {songsFailed && (
+            <div className="field-problem" role="alert">
+              The songs could not be loaded.
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => refetchSongs()}>Try again</button>
+            </div>
+          )}
+          {!songsLoading && !songsFailed && songEntries.length === 0 && (
+            <div className="hint">No songs yet. Add one to the Song section in Manage tags, or as a tag below, and it is listed here.</div>
+          )}
         </div>
 
         <FolderPicker
@@ -328,7 +459,19 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
           />
         </div>
 
-        <TagPicker value={tags} onChange={setTags} />
+        {attempted && missingSections.includes('Media Format') && suggestedFormat && (
+          <div className="note warn">
+            <AlertTriangle size={15} />
+            <div className="grow">This is a {family.toLowerCase()} file. Tag its Media Format as <b>{suggestedFormat}</b>?</div>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={fillFormat}>Tag it {suggestedFormat}</button>
+          </div>
+        )}
+        <TagPicker
+          value={tags}
+          onChange={setTags}
+          requiredSections={REQUIRED_TAG_SECTIONS}
+          flagMissing={attempted}
+        />
       </div>
     </Modal>
   );

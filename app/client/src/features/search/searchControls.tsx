@@ -154,6 +154,24 @@ export interface AssetSearch {
   pinned: Record<string, string>;
 }
 
+/**
+ * What a search finds by, without paging or sorting: the words, the filters
+ * and whatever the page pins. The content inventory and the share picker ask
+ * with it, so they cover exactly what the results do.
+ */
+export function searchScope(search: Pick<AssetSearch, 'q' | 'selected' | 'matchAll' | 'shotFrom' | 'shotTo' | 'pinned'>) {
+  const s = search.selected;
+  return {
+    q: search.q,
+    availability: s.availability, family: s.family, type: s.type, artistId: s.artist, artistTag: s.artistTag,
+    language: s.language, mood: s.mood, tags: s.tags, contentStage: s.contentStage, year: s.year,
+    folderId: s.folder, review: s.review,
+    shotFrom: search.shotFrom || undefined, shotTo: search.shotTo || undefined,
+    match: search.matchAll ? 'all' : undefined,
+    ...search.pinned,
+  };
+}
+
 /** A YYYY-MM-DD day from the address, or '' when it is not one. */
 const validDay = (v: string | null) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) && fromISO(v) ? v : '');
 

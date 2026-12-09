@@ -1378,7 +1378,9 @@ a.sync-item-name:hover { color: var(--indigo-deep); }
 .search-row-actions > .select { width: auto; max-width: 280px; }
 .select.select-md { font-size: var(--fs-small); font-weight: 600; padding-left: 16px; }
 .search-row .searchbar.lg ~ .search-row-actions > .btn,
-.search-row .searchbar.lg ~ .search-row-actions > .select { border-radius: var(--r-lg); }
+.search-row .searchbar.lg ~ .search-row-actions > .select,
+.search-row .suggest-wrap ~ .search-row-actions > .btn,
+.search-row .suggest-wrap ~ .search-row-actions > .select { border-radius: var(--r-lg); }
 .filters-btn { flex: none; gap: 8px; padding-left: 18px; padding-right: 18px; border-radius: var(--r-md); }
 .filters-btn-count {
   font-family: var(--mono); font-size: 13px; font-weight: 700; line-height: 1;
@@ -1718,3 +1720,250 @@ a.row-menu-item { text-decoration: none; }
 .tag-tools .tag-search-all { flex: 1 1 220px; max-width: 360px; }
 .tag-order button { min-width: 46px; justify-content: center; }
 .tag-tools .tag-search-all { padding: 7px 12px; box-shadow: none; }
+
+/* ── Suggestions under the Home search box (SK-V6.2.8) ───────────────────── */
+.search-row > .suggest-wrap { flex: 1 1 380px; min-width: 0; position: relative; display: flex; }
+.suggest-wrap > .searchbar { flex: 1 1 auto; min-width: 0; }
+.suggest-list {
+  position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 40;
+  background: var(--surface); border: 1px solid var(--line-2); border-radius: var(--r-lg);
+  box-shadow: var(--shadow-lg); padding: 6px; animation: fade var(--t-fast);
+}
+.suggest-head { padding: 8px 10px 6px; }
+.suggest-head b { color: var(--ink); text-transform: none; letter-spacing: 0; }
+.suggest-items { list-style: none; margin: 0; padding: 0; max-height: min(52vh, 420px); overflow-y: auto; }
+.suggest-item {
+  display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: var(--r-md);
+  cursor: pointer; min-height: 44px;
+}
+.suggest-item.active { background: var(--indigo-wash); }
+.suggest-icon {
+  width: 30px; height: 30px; border-radius: 9px; flex: none; display: flex; align-items: center; justify-content: center;
+  background: var(--surface-2); color: var(--ink-2);
+}
+.suggest-icon[data-kind="artist"] { background: var(--indigo-soft); color: var(--indigo-deep); }
+.suggest-icon[data-kind="song"] { background: var(--ok-soft, var(--surface-2)); color: var(--ok); }
+.suggest-icon[data-kind="event"] { background: var(--warn-soft, var(--surface-2)); color: var(--warn, var(--ink-2)); }
+.suggest-name { flex: 1 1 auto; min-width: 0; font-size: 16.5px; font-weight: 600; color: var(--ink); }
+.suggest-name mark { background: none; color: var(--indigo); font-weight: 800; }
+.suggest-kind {
+  flex: none; font-size: 13px; font-weight: 600; color: var(--ink-3); padding: 2px 9px;
+  border: 1px solid var(--line-2); border-radius: var(--r-pill); max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.suggest-count { flex: none; font-family: var(--mono); font-size: 13.5px; color: var(--ink-3); min-width: 9ch; text-align: right; }
+.suggest-foot {
+  display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  padding: 8px 10px 4px; border-top: 1px solid var(--line); margin-top: 4px;
+}
+.suggest-foot kbd {
+  font-family: var(--mono); font-size: 12px; padding: 1px 5px; margin-right: 3px;
+  border: 1px solid var(--line-2); border-radius: 5px; background: var(--surface-2);
+}
+.suggest-next { display: flex; align-items: center; gap: 10px; padding: 8px 10px; flex-wrap: wrap; }
+@media (max-width: 560px) {
+  .suggest-kind, .suggest-foot > span:last-child { display: none; }
+}
+
+/* ── A dialog that is a workspace: 80% of the screen, over a heavier blur ── */
+.scrim.blur { backdrop-filter: blur(10px) saturate(.9); -webkit-backdrop-filter: blur(10px) saturate(.9); }
+.modal.cover { width: 80vw; height: 80vh; height: 80dvh; max-width: none; max-height: none; }
+.modal-body.fill { overflow: hidden; display: flex; flex-direction: column; }
+@media (max-width: 900px) {
+  .modal.cover { width: 100%; height: 94vh; height: 94dvh; }
+}
+
+/* ── Picking folders and files from a search to share ────────────────────── */
+/* The dialog scrolls as a whole: a tall list to pick from, then everything
+   picked laid out in full, one table per kind. */
+.modal-body.pick-body { scroll-padding-top: 12px; }
+.pick { display: flex; flex-direction: column; gap: 18px; }
+/* In a dialog whose body does not scroll (.fill: what a link shares), the
+   column takes the height left and its table scrolls inside it. Without this
+   the column grows to fit every row and the dialog clips the rest. */
+.modal-body.fill > .pick { flex: 1 1 auto; min-height: 0; gap: 14px; }
+.pick-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.pick-tabs { display: flex; gap: 8px; flex-wrap: wrap; }
+.pick-tabs .chip:disabled { opacity: .45; cursor: default; }
+.pick-filter { flex: 1 1 240px; min-width: 0; max-width: 420px; margin-left: auto; padding: 8px 12px; }
+.pick-filter input { font-size: 16px; width: 0; }
+.pick-list {
+  /* Fills the dialog's first screen, leaving the top of the picked tables in sight. */
+  height: calc(80vh - 370px); height: calc(80dvh - 370px); min-height: 340px;
+  flex: none; overflow-y: auto; overscroll-behavior: contain;
+  border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface);
+}
+.pick-section-head {
+  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 10px;
+  padding: 10px 16px; background: var(--surface-2); border-bottom: 1px solid var(--line);
+}
+.pick-section-head .t-h3 { margin: 0; font-size: 16px; }
+.pick-row {
+  display: grid; grid-template-columns: 22px 34px minmax(0, 1fr) auto; gap: 14px; align-items: center;
+  padding: 12px 16px; border-bottom: 1px solid var(--line); cursor: pointer; transition: background var(--t-fast);
+}
+.pick-row:hover { background: var(--surface-2); }
+.pick-row.on { background: color-mix(in srgb, var(--indigo-wash) 55%, transparent); }
+.pick-icon { width: 28px; height: 28px; }
+.pick-row .pick-icon { width: 34px; height: 34px; }
+.pick-icon[data-family="Folder"], .pick-icon[data-family="Other"] { --fam-a: var(--info-soft); --fam-b: var(--info-soft); --fam-ink: var(--info); }
+.pick-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pick-name { font-weight: 600; color: var(--ink); font-size: 16px; }
+.pick-meta { font-family: var(--mono); white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+.pick-check { accent-color: var(--indigo); width: 18px; height: 18px; margin: 0; cursor: pointer; }
+.pick-empty { padding: 14px 16px; color: var(--ink-3); }
+.pick-summary { margin-right: auto; display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.pick-see { margin-left: 8px; }
+
+/* Everything picked: a table of folders, then one per kind of file. */
+.picked { display: flex; flex-direction: column; gap: 18px; padding-top: 6px; border-top: 1px solid var(--line); scroll-margin-top: 0; }
+.picked-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding-top: 12px; }
+.picked-head h3 { margin: 0; }
+.picked-empty {
+  padding: 22px 18px; color: var(--ink-3); text-align: center;
+  border: 1px dashed var(--line-2); border-radius: var(--r-lg);
+}
+.picked-block {
+  border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--surface);
+  overflow: hidden; scroll-margin-top: 12px;
+}
+.picked-block-head {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 10px 16px; background: var(--surface-2); border-bottom: 1px solid var(--line);
+}
+.picked-block-head .t-h3 { margin: 0; font-size: 16px; }
+/* Fixed columns, so the tables line up one under another. */
+/* Fixed columns truncate a long name instead of widening the table. */
+.table-scroll > .tbl.pick-table { table-layout: fixed; min-width: 760px; }
+.pick-table col.c-check { width: 52px; }
+.pick-table col.c-type { width: 18%; }
+.pick-table col.c-from { width: 26%; }
+.pick-table col.c-files { width: 150px; }
+.pick-table col.c-mix { width: 22%; }
+.pick-table col.c-where { width: 22%; }
+.pick-table col.c-size { width: 112px; }
+.pick-table col.c-x { width: 56px; }
+.pick-table td { padding-top: 11px; padding-bottom: 11px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pick-table td .row-tight { min-width: 0; }
+.pick-table td:last-child { overflow: visible; text-overflow: clip; padding-left: 4px; padding-right: 12px; text-align: right; }
+.picked-name { min-width: 0; }
+.picked-path { display: block; max-width: 100%; }
+.picked-own { color: var(--ink-3); }
+.pick-table tr.off td:not(:first-child) { opacity: .5; }
+.pick-table tr.off td:nth-child(2) span { text-decoration: line-through; }
+@media (max-width: 900px) {
+  .pick-list { height: calc(94vh - 370px); height: calc(94dvh - 370px); }
+}
+@media (max-width: 720px) {
+  .pick-filter { flex-basis: 100%; max-width: none; margin-left: 0; }
+  .pick-section-head .pick-hint { display: none; }
+  /* The footer: the tally on a line of its own, the buttons under it. */
+  .pick-summary { flex: 1 1 100%; margin-right: 0; }
+  .modal-foot .pick-see { flex: none; margin-left: auto; }
+  /* On a phone each table scrolls sideways at its natural width instead. */
+  .table-scroll > .tbl.pick-table { table-layout: auto; min-width: max-content; }
+  .pick-table td { overflow: visible; }
+  .picked-name, .picked-path { max-width: 26ch; }
+  .pick-row { grid-template-columns: 22px 30px minmax(0, 1fr); gap: 10px; padding: 10px 12px; }
+  .pick-row .pick-icon { width: 30px; height: 30px; }
+  .pick-row .pick-meta { display: none; }
+}
+
+/* Changing a link: its files at a glance, and the picker's opening hint. */
+.edit-files {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2);
+}
+.pick-start { display: flex; align-items: center; gap: 12px; padding: 28px 20px; color: var(--ink-2); }
+@media (max-width: 560px) { .edit-files .btn { flex: 1 1 100%; justify-content: center; } }
+.pick > .suggest-wrap { flex: none; }
+
+/* Share, beside a file's or folder's ⋮ instead of inside it. */
+.row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
+.row-share-trigger { flex: none; color: var(--indigo); opacity: .85; transition: opacity var(--t-fast); }
+.row-share-trigger:hover { opacity: 1; }
+.row-share-trigger.is-off, .share-trigger.is-off { opacity: .35; cursor: not-allowed; }
+.share-trigger { gap: 8px; padding-left: 13px; padding-right: 15px; }
+@media (max-width: 560px) {
+  .row-item .row-share-trigger { position: absolute; top: 8px; right: 50px; }
+  .row-item:has(.row-share-trigger) .row-main { padding-right: 88px; }
+  .drawer-head-actions .share-trigger { padding: 0; width: 40px; height: 40px; justify-content: center; }
+  .drawer-head-actions .share-trigger-label { display: none; }
+}
+
+/* ── What a link shares ──────────────────────────────────────────────────── */
+.contents-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.contents-tile {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--r-md);
+  border: 1px solid var(--line); background: var(--surface); cursor: pointer; text-align: left; color: var(--ink);
+}
+.contents-tile.on { border-color: var(--indigo); box-shadow: 0 0 0 3px var(--indigo-tint); }
+.contents-tile:disabled { opacity: .5; cursor: default; }
+.contents-tile b { font-size: 20px; font-family: var(--mono); display: block; line-height: 1.1; }
+.contents-tile .t-small { display: block; }
+.contents-table-wrap { flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-lg); }
+.contents-table td.t-mono { white-space: nowrap; }
+.contents-table tr.group td { background: var(--surface-2); font-weight: 600; }
+.contents-table tr.child td:first-child { padding-left: 40px; }
+.contents-table tbody tr { cursor: default; }
+.shares-tbl tbody tr.clickable { cursor: pointer; }
+
+/* ── A wide table, scrolled sideways three ways (ScrollX) ─────────────────── */
+/* The bar over the table stays in view under the top bar while the table is. */
+.scrollx-rail {
+  position: sticky; top: calc(var(--topbar-h) + env(safe-area-inset-top, 0px)); z-index: 4;
+  background: var(--surface); border-bottom: 1px solid var(--line);
+}
+.scrollx-hint { padding: 7px 14px 2px; font-size: 13px; color: var(--ink-3); }
+.scrollx-top { overflow-x: auto; overflow-y: hidden; height: 16px; }
+.scrollx-top::-webkit-scrollbar { height: 12px; }
+.scrollx-top::-webkit-scrollbar-thumb { border-width: 2px; }
+.scrollx.panning, .scrollx.panning * { cursor: grabbing !important; user-select: none; }
+.scrollx-body:focus-visible { outline: 2px solid var(--indigo); outline-offset: -2px; }
+@media (pointer: coarse) { .scrollx-hint { display: none; } }
+
+/* Share links: the Shared column stays put while the rest scrolls under it. */
+.shares-tbl th:first-child,
+.shares-tbl td:first-child {
+  position: sticky; left: 0; z-index: 2; background: var(--surface);
+  min-width: 240px; max-width: 360px; white-space: normal;
+  box-shadow: inset -1px 0 0 var(--line);
+}
+.shares-tbl th:first-child { z-index: 3; }
+.shares-tbl tbody tr:hover td:first-child { background: var(--surface-2); }
+.scrollx.scrolled .shares-tbl th:first-child,
+.scrollx.scrolled .shares-tbl td:first-child { box-shadow: inset -1px 0 0 var(--line), 10px 0 12px -10px rgba(0, 0, 0, .3); }
+@media (max-width: 560px) {
+  .shares-tbl th:first-child, .shares-tbl td:first-child { min-width: 150px; max-width: 46vw; }
+}
+/* Its ⋮ stays in reach on the right, as a file's does in a file list. */
+.shares-tbl th.shares-actions,
+.shares-tbl td.shares-actions {
+  position: sticky; right: 0; z-index: 2; width: 1px; padding-left: 6px; padding-right: 8px;
+  background: var(--surface); box-shadow: inset 1px 0 0 var(--line);
+}
+.shares-tbl th.shares-actions { z-index: 3; }
+.shares-tbl tbody tr:hover td.shares-actions { background: var(--surface-2); }
+.shares-tbl .row-menu-trigger { opacity: 1; color: var(--ink-2); }
+.share-group-head {
+  display: flex; align-items: center; gap: 8px; padding: 9px 14px; min-width: 0;
+  background: var(--surface-2); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  font-weight: 700; font-size: 14.5px; color: var(--ink-2); position: sticky; top: 0; z-index: 1;
+}
+
+/* ── A dropdown still loading, or a required one left empty (SK-V6.2.8) ──── */
+.select-spinner { flex: none; color: var(--indigo); margin-left: 6px; }
+.select-loading {
+  display: flex; align-items: center; gap: 9px; padding: 12px 10px;
+  font-size: 15.5px; color: var(--ink-2);
+}
+.select-loading .spin { color: var(--indigo); }
+.select-trigger.invalid { border-color: var(--danger); box-shadow: 0 0 0 3px var(--danger-soft); }
+.req-mark { color: var(--danger); font-weight: 700; margin-left: 2px; }
+.req-chip {
+  font-size: 11.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  padding: 1px 7px; border-radius: var(--r-pill); color: var(--danger-ink); background: var(--danger-soft);
+}
+.req-chip.done { color: var(--ok-ink); background: var(--ok-soft); }
+.field-problem { color: var(--danger-ink); font-size: var(--fs-key); display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.tag-section-missing { border-radius: var(--r-md); outline: 2px solid color-mix(in srgb, var(--danger) 55%, transparent); outline-offset: 6px; }
+.required-summary { display: flex; align-items: flex-start; gap: 9px; }

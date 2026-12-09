@@ -195,6 +195,15 @@ const reviewQueue = {
 };
 FIXTURES['/review'] = reviewQueue;
 FIXTURES['/songs'] = { data: [{ _id: 's1', title: 'Raag', artistName: 'Asha' }], total: 1 };
+// The Song field lists the Songs page: releases, and tags in the Song section.
+const dirEntry = (name, extra) => ({
+  key: name.toLowerCase().replace(/[^a-z0-9]+/g, ''), name, tagged: false, release: false, releaseId: null,
+  fileCount: 0, folderCount: 0, totalBytes: 0, byFamily: {}, ...extra,
+});
+FIXTURES['/directory/songs'] = { kind: 'songs', section: 'Song', total: 2, data: [
+  dirEntry('Raag', { release: true, releaseId: 's1', fileCount: 2 }),
+  dirEntry('Dil Se', { tagged: true, fileCount: 5 }),
+] };
 FIXTURES['/admin/storage/sync/history'] = {
   data: [{
     _id: 'sync_1', runId: 'run-1', startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(),
@@ -266,6 +275,16 @@ globalThis.fetch = async (url, init = {}) => {
       expiresAt: new Date(Date.now() + 6e5).toISOString(), maxDownloads: 10, canDownload: true,
       target: 'FOLDER', fileCount: 9, recipients: [],
     }), { status: 201, headers: { 'content-type': 'application/json' } });
+  }
+  if (/^\/shares\/[^/]+$/.test(path) && init.method === 'PATCH') {
+    const body = init.body ? JSON.parse(init.body) : {};
+    const audience = body.audience ?? 'PUBLIC';
+    return new Response(JSON.stringify({
+      _id: path.split('/').pop(), url: 'http://x/#/s/tok9', audience, target: 'BUNDLE',
+      audienceLabel: { PUBLIC: 'Open to all', EDITOR: 'Editor', RESTRICTED: 'Specific allocation' }[audience],
+      expiresAt: new Date(Date.now() + 864e5).toISOString(), maxDownloads: body.maxDownloads ?? null, canDownload: body.canDownload ?? true,
+      fileCount: 2, recipients: (body.allowedEmails ?? []).map((email, i) => ({ _id: `r${i}`, email, url: `http://x/#/s/r${i}`, revokedAt: null })),
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
   }
   if (path === '/folders' && /review=pending/.test(String(url))) {
     return new Response(JSON.stringify({ data: pendingFolders, total: pendingFolders.length }), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -417,6 +436,11 @@ const press = async (node, what) => {
 
 const menuItem = (label) => [...document.querySelectorAll('.row-menu-item')].find((b) => b.textContent.trim() === label);
 const footBtn = (re) => [...document.querySelectorAll('.modal-foot .btn')].find((b) => re.test(b.textContent));
+/** Shuts whichever ⋮ menu is open, by pressing its trigger again. */
+const escapeMenu = async () => {
+  const open = document.querySelector('[aria-expanded="true"].row-menu-trigger, [aria-expanded="true"].drawer-menu-trigger');
+  if (open) await press(open, 'close the menu');
+};
 const rowNamed = (name) => [...document.querySelectorAll('.row-item')].find((r) => r.querySelector('.row-title')?.textContent === name);
 const modalTitle = () => document.querySelector('.modal .t-h2')?.textContent ?? '';
 
@@ -482,11 +506,16 @@ await mount(el(FolderList));
 
 await press(rowNamed('Masters').querySelector('.row-menu-trigger'), 'folder menu trigger');
 const entries = [...document.querySelectorAll('.row-menu-item')].map((b) => b.textContent.trim());
-check('the menu opens with all six verbs', entries.length === 6, entries.join(', '));
+check('the menu opens with all five verbs', entries.length === 5, entries.join(', '));
 check('one of them downloads the folder’s tags', entries.includes('Download tags (Excel)'), entries.join(', '));
+check('Share is not in the menu any more', !entries.includes('Share folder'), entries.join(', '));
+await escapeMenu();
 
-const shareEntry = menuItem('Share folder');
-check('Share is offered on a folder whose files are all in subfolders', shareEntry && !shareEntry.disabled);
+// SK-V6.3.0: Share is a button beside the ⋮.
+const shareEntry = rowNamed('Masters').querySelector('.row-share-trigger');
+check('Share sits beside the ⋮, before it',
+  !!shareEntry && shareEntry.nextElementSibling?.classList.contains('row-menu-trigger'), shareEntry?.outerHTML.slice(0, 80));
+check('Share is offered on a folder whose files are all in subfolders', shareEntry && shareEntry.getAttribute('aria-disabled') !== 'true');
 
 await press(shareEntry, 'Share folder');
 check('pressing Share opens the share dialog', /Share this folder/.test(modalTitle()), modalTitle());
@@ -532,7 +561,7 @@ await mount(el(AssetList, { assets: [asset], onOpen: () => { failures.push('the 
 await press(document.querySelector('.tbl .row-menu-trigger'), 'file menu trigger');
 const fileEntries = [...document.querySelectorAll('.row-menu-item')].map((b) => b.textContent.trim());
 check('the file menu opens with Drive first, then Edit file and the other verbs',
-  fileEntries.join(' | ') === 'Open in Drive | Show in Drive folder | Edit file | Share file | Move to folder | Rename | Delete',
+  fileEntries.join(' | ') === 'Open in Drive | Show in Drive folder | Edit file | Move to folder | Rename | Delete',
   fileEntries.join(', '));
 check('and no separate Edit details entry', !fileEntries.some((t) => /Edit details/.test(t)));
 check('no Download for somebody who may not download', !fileEntries.includes('Download'));
@@ -553,9 +582,10 @@ await press(footBtn(/Move here/), 'Move here');
 const assetMove = calls.find((c) => c.method === 'POST' && c.path === '/folders/none/assets');
 check('the file is moved back to the root', assetMove?.body?.assetIds?.[0] === 'a1', JSON.stringify(assetMove?.body));
 
-await press(document.querySelector('.tbl .row-menu-trigger'), 'file menu trigger');
-await press(menuItem('Share file'), 'Share file');
-check('pressing Share opens the share dialog', /Share outside/.test(modalTitle()), modalTitle());
+const fileShare = document.querySelector('.tbl .row-actions .row-share-trigger');
+check('a file’s Share sits beside its ⋮', !!fileShare && fileShare.nextElementSibling?.classList.contains('row-menu-trigger'));
+await press(fileShare, 'Share file');
+check('pressing Share opens the share dialog, not the file', /Share outside/.test(modalTitle()), modalTitle());
 await press(document.querySelector('.modal-head .btn-icon'), 'close');
 check('the dialog closes', !document.querySelector('.scrim'));
 
@@ -572,13 +602,16 @@ await press(drawerMenu, 'drawer Actions');
 const drawerEntries = [...document.querySelectorAll('.row-menu-item')].map((b) => b.textContent.trim());
 check('the Actions menu has Drive first, and every verb once',
   drawerEntries[0] === 'Open in Drive'
-  && ['Show in Drive folder', 'Go to its folder here', 'Edit file', 'Share file', 'Move to folder', 'Rename', 'Delete']
+  && ['Show in Drive folder', 'Go to its folder here', 'Edit file', 'Move to folder', 'Rename', 'Delete']
     .every((l) => drawerEntries.filter((e) => e === l).length === 1),
   drawerEntries.join(', '));
 check('and no second way to say the same thing',
   !drawerEntries.some((t) => /^(Drive folder|Open folder|Open in Google Drive|Edit details)$/.test(t)), drawerEntries.join(', '));
-const drawerShare = menuItem('Share file');
-check('the drawer offers Share', !!drawerShare && !drawerShare.disabled);
+check('Share is not in the Actions menu', !drawerEntries.includes('Share file'), drawerEntries.join(', '));
+await escapeMenu();
+const drawerShare = document.querySelector('.drawer .drawer-head-actions .share-trigger');
+check('the drawer offers Share beside Actions', !!drawerShare && drawerShare.getAttribute('aria-disabled') !== 'true'
+  && drawerShare.nextElementSibling?.classList.contains('drawer-menu-trigger'));
 await press(drawerShare, 'drawer Share');
 check('the share dialog opens over the drawer', /Share outside/.test(modalTitle()), modalTitle());
 check('the drawer is still behind it', !!document.querySelector('.drawer'));
@@ -586,8 +619,7 @@ await press(document.querySelector('.modal-head .btn-icon'), 'close the dialog')
 check('closing the dialog leaves the drawer open', !document.querySelector('.scrim') && !!document.querySelector('.drawer'));
 check('the page stays locked while the drawer is up', document.body.style.overflow === 'hidden');
 const escape = () => act(async () => { document.body.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
-await press(document.querySelector('.drawer .drawer-menu-trigger'), 'drawer Actions');
-await press(menuItem('Share file'), 'drawer Share file');
+await press(document.querySelector('.drawer .share-trigger'), 'drawer Share');
 await escape();
 check('Escape closes only the dialog on top, not the file window under it', !document.querySelector('.scrim') && drawerClosed === 0, String(drawerClosed));
 await escape();
@@ -602,10 +634,9 @@ await press(footBtn(/Cancel/), 'Cancel');
 console.log('\nFolder detail');
 await mount(el(FolderDetail), '/folders/fo1');
 check('the folder page renders', /Masters/.test(document.querySelector('.t-h1')?.textContent ?? ''));
-const headerTrigger = document.querySelector('.page-head, .spread')?.querySelector('.row-menu-trigger')
-  ?? document.querySelector('.row-menu-trigger');
-await press(headerTrigger, 'folder page menu trigger');
-await press(menuItem('Share folder'), 'Share folder');
+const headerShare = document.querySelector('.share-trigger');
+check('the folder page has Share beside its ⋮', !!headerShare && headerShare.nextElementSibling?.classList.contains('row-menu-trigger'));
+await press(headerShare, 'Share folder');
 check('Share works from the folder page too', /Share this folder/.test(modalTitle()), modalTitle());
 await press(document.querySelector('.modal-head .btn-icon'), 'close');
 const tabLabels = () => [...document.querySelectorAll('.tab')].map((t) => t.textContent.trim());
@@ -824,14 +855,73 @@ check('and Enter opens New folder with that name',
 await press([...(topModal()?.querySelectorAll('.modal-foot .btn') ?? [])].find((b) => /Cancel/.test(b.textContent)), 'Cancel');
 check('cancelling leaves the details editor open', modalTitle() === 'Edit file details', modalTitle());
 await mount(el(EditMetadataDialog, { asset: fromDrive, onClose: () => {} }));
-const songTrigger = document.querySelector('[aria-label="Song"].select-trigger');
-check('a file can be put on a song', !!songTrigger);
-await press(songTrigger, 'song dropdown');
-check('the songs are offered, with their artist', optionTexts().includes('Raag — Asha'), optionTexts().join(' | '));
-await press([...document.querySelectorAll('.select-menu .select-option')].find((o) => /Raag — Asha/.test(o.textContent)), 'Raag');
+const songTrigger = () => document.querySelector('[aria-label="Song"].select-trigger');
+check('a file can be put on a song', !!songTrigger());
+check('Song is marked required', /Song\s*\*/.test(songTrigger()?.closest('.field')?.querySelector('.label')?.textContent ?? ''));
+await press(songTrigger(), 'song dropdown');
+check('the song dropdown has a search box', !!searchInput());
+check('every song on the Songs page is offered — releases and Song tags', optionTexts().includes('Raag') && optionTexts().includes('Dil Se'), optionTexts().join(' | '));
+check('No song is first', optionTexts()[0] === 'No song', optionTexts().join(' | '));
+await typeInto(searchInput(), 'dil');
+check('searching narrows the songs', optionTexts().join(' | ') === 'No song | Dil Se', optionTexts().join(' | '));
+await typeInto(searchInput(), '');
+await press([...document.querySelectorAll('.select-menu .select-option')].find((o) => /^Raag/.test(o.textContent)), 'Raag');
+const patchesBefore = calls.filter((c) => c.method === 'PATCH' && c.path === '/assets/a2').length;
+await press(footBtn(/Save changes/), 'Save changes');
+check('a file with no content stage is not saved', calls.filter((c) => c.method === 'PATCH' && c.path === '/assets/a2').length === patchesBefore);
+check('and the footer says what is still needed', /Still needed: Content stage/.test(document.querySelector('.modal-foot')?.textContent ?? ''), document.querySelector('.modal-foot')?.textContent);
+const stageTrigger = () => document.querySelector('[aria-label="Content stage"].select-trigger');
+check('and the stage is pointed at', stageTrigger()?.getAttribute('aria-invalid') === 'true');
+check('with no Not set to fall back on', (await (async () => { await press(stageTrigger(), 'stage dropdown'); return !optionTexts().includes('Not set'); })()), optionTexts().join(' | '));
+await press([...document.querySelectorAll('.select-menu .select-option')].find((o) => /Final approved assets/.test(o.textContent)), 'Final approved');
 await press(footBtn(/Save changes/), 'Save changes');
 const songPatch = [...calls].reverse().find((c) => c.method === 'PATCH' && c.path === '/assets/a2');
 check('saving sends the song', songPatch?.body?.songId === 's1', JSON.stringify(songPatch?.body));
+check('and the stage', songPatch?.body?.contentStage === 'Final approved assets', JSON.stringify(songPatch?.body));
+
+await mount(el(EditMetadataDialog, { asset: { ...fromDrive, contentStage: 'Final approved assets' }, onClose: () => {} }));
+await press(songTrigger(), 'song dropdown');
+await press([...document.querySelectorAll('.select-menu .select-option')].find((o) => /^Dil Se/.test(o.textContent)), 'Dil Se');
+check('a song that is a Song tag tags the file with it', !!document.querySelector('.modal button.chip.on') && [...document.querySelectorAll('.modal button.chip.on')].some((b) => b.textContent === 'Dil Se'));
+await press(songTrigger(), 'song dropdown');
+await press([...document.querySelectorAll('.select-menu .select-option')].find((o) => /^No song/.test(o.textContent)), 'No song');
+check('and No song takes the tag off again', ![...document.querySelectorAll('.modal button.chip.on')].some((b) => b.textContent === 'Dil Se'));
+await press(songTrigger(), 'song dropdown');
+await press([...document.querySelectorAll('.select-menu .select-option')].find((o) => /^Dil Se/.test(o.textContent)), 'Dil Se');
+await press(footBtn(/Save changes/), 'Save changes');
+const tagSongPatch = [...calls].reverse().find((c) => c.method === 'PATCH' && c.path === '/assets/a2');
+check('saving a tag song sends the tag, not a release', tagSongPatch?.body?.tags?.includes('Dil Se') && !('songId' in (tagSongPatch?.body ?? {})), JSON.stringify(tagSongPatch?.body));
+
+console.log('\nRequired tag sections');
+const tagsPlain = FIXTURES['/tags'];
+FIXTURES['/tags'] = { ...tagsPlain, sections: [
+  { group: 'Mood / theme', names: ['Romantic'], searchable: false, fileable: true },
+  { group: 'Media Format', names: ['Audio', 'Video'], searchable: false, fileable: true },
+  { group: 'Format / use', names: ['Master', 'Reel'], searchable: false, fileable: true },
+  { group: 'Production Stage', names: ['Final Mix', 'Rough'], searchable: false, fileable: true },
+  ...tagsPlain.sections.filter((x) => x.group !== 'Mood / theme'),
+] };
+qc.removeQueries({ queryKey: ['tag-sections'] });
+await mount(el(EditMetadataDialog, { asset: { ...fromDrive, contentStage: 'Final approved assets', tags: [] }, onClose: () => {} }));
+await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
+const sectionOrder = [...document.querySelectorAll('.modal [data-tag-section]')].map((n) => n.dataset.tagSection);
+check('the required sections are listed first', sectionOrder.slice(0, 3).join() === 'Media Format,Format / use,Production Stage', sectionOrder.join());
+check('each marked Required', document.querySelectorAll('.modal .req-chip:not(.done)').length === 3);
+const before3 = calls.filter((c) => c.method === 'PATCH' && c.path === '/assets/a2').length;
+await press(footBtn(/Save changes/), 'Save changes');
+check('Save is refused without them', calls.filter((c) => c.method === 'PATCH' && c.path === '/assets/a2').length === before3);
+check('and says which', /Media Format tag.*Format \/ use tag.*Production Stage tag/.test(document.querySelector('.modal-foot')?.textContent ?? ''), document.querySelector('.modal-foot')?.textContent);
+check('pointing at each empty section', document.querySelectorAll('.modal .tag-section-missing').length === 3);
+await press([...document.querySelectorAll('.modal .btn')].find((b) => /Tag it Audio/.test(b.textContent)), 'Tag it Audio');
+const chipNamed = (name) => [...document.querySelectorAll('.modal button.chip')].find((b) => b.textContent === name);
+await press(chipNamed('Master'), 'Master');
+await press(chipNamed('Final Mix'), 'Final Mix');
+check('each section is Done once it has one', document.querySelectorAll('.modal .req-chip.done').length === 3 && !document.querySelector('.modal .tag-section-missing'));
+await press(footBtn(/Save changes/), 'Save changes');
+const reqPatch = [...calls].reverse().find((c) => c.method === 'PATCH' && c.path === '/assets/a2');
+check('then it saves, with the three tags', ['Audio', 'Master', 'Final Mix'].every((t) => reqPatch?.body?.tags?.includes(t)), JSON.stringify(reqPatch?.body?.tags));
+FIXTURES['/tags'] = tagsPlain;
+qc.removeQueries({ queryKey: ['tag-sections'] });
 
 console.log('\nSyncing with Google Drive');
 function SyncButton() {
@@ -1191,9 +1281,10 @@ await press(typeRow('Master Audio'), 'Master Audio');
 check('a kind of file narrows the search to it', /type=Master\+Audio/.test(document.body.dataset.where ?? ''), document.body.dataset.where);
 const row = document.querySelector('.search-row');
 const rowActions = [...(row?.querySelector('.search-row-actions')?.children ?? [])];
-check('sort, verify and Filters sit on the search box’s line, Filters last',
-  !!row && row.firstElementChild?.classList.contains('searchbar')
+check('sort, verify, Share and Filters sit on the search box’s line, Filters last',
+  !!row && row.firstElementChild?.classList.contains('suggest-wrap') && !!row.firstElementChild.querySelector('.searchbar input')
   && rowActions.some((b) => /Verify \d+ in Drive/.test(b.textContent))
+  && rowActions.some((b) => b.textContent.trim() === 'Share')
   && rowActions.some((b) => b.classList.contains('select-trigger'))
   && rowActions.at(-1)?.classList.contains('filters-btn'),
   rowActions.map((b) => b.textContent.trim()).join(' | '));
@@ -1499,16 +1590,16 @@ check('the version is in the sidebar', foot?.querySelector('.build-tag')?.textCo
 check('just above whoever is signed in',
   !!foot && foot.firstElementChild?.classList.contains('build-tag') && /Test Admin/.test(foot.lastElementChild?.textContent ?? ''));
 check('and no longer at the foot of the page', !document.querySelector('.main > footer'));
-check('the version is the next one', BUILD_TAG === 'SK-V6.2.7', BUILD_TAG);
+check('the version is the next one', BUILD_TAG === 'SK-V6.3.0', BUILD_TAG);
 const versionBtn = foot?.querySelector('button.build-tag');
 check('the version is a button', !!versionBtn && versionBtn.getAttribute('aria-haspopup') === 'dialog');
 await press(versionBtn, 'version');
 const versionDialog = document.querySelector('.modal[aria-label="What’s new"]');
 check('clicking it opens What’s new', !!versionDialog);
-check('naming this version and its day', /SK-V6\.2\.7/.test(versionDialog?.querySelector('.modal-head')?.textContent ?? ''), versionDialog?.querySelector('.modal-head')?.textContent);
+check('naming this version and its day', /SK-V6\.3\.0/.test(versionDialog?.querySelector('.modal-head')?.textContent ?? ''), versionDialog?.querySelector('.modal-head')?.textContent);
 check('with what this version changed', /In this version/.test(versionDialog?.textContent ?? '') && versionDialog.querySelectorAll('section:first-of-type .version-notes li').length > 0);
 const earlierVersions = [...(versionDialog?.querySelectorAll('details.version-earlier summary .version-tag') ?? [])].map((n) => n.textContent);
-check('and every version before it, folded', earlierVersions[0] === 'SK-V6.2.6' && earlierVersions.includes('SK-V6.0.0') && !earlierVersions.includes('SK-V6.2.7'), earlierVersions.slice(0, 4).join());
+check('and every version before it, folded', earlierVersions[0] === 'SK-V6.2.8' && earlierVersions.includes('SK-V6.0.0') && !earlierVersions.includes('SK-V6.3.0'), earlierVersions.slice(0, 4).join());
 await act(async () => { document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
 check('Escape closes it', !document.querySelector('.modal[aria-label="What’s new"]'));
 await press(foot?.querySelector('button.build-tag'), 'version');
@@ -1582,7 +1673,7 @@ const typeInto = async (node, value, what) => {
   });
 };
 const linked = {
-  ...asset, assetId: 'a8', displayName: 'hook.wav', durationSec: 120,
+  ...asset, assetId: 'a8', displayName: 'hook.wav', durationSec: 120, contentStage: 'Final approved assets',
   drive: { ...asset.drive, fileId: 'f8', name: 'hook.wav' },
   links: [{ url: 'https://www.instagram.com/p/abc', label: 'Instagram reel', addedAt: new Date().toISOString(), addedBy: 'u1', addedByName: 'Test Admin' }],
   chapters: [],
@@ -1971,6 +2062,130 @@ check('and back', manageShown().join() === 'Romantic,Raju,Sonu', manageShown().j
 localStorage.removeItem('gcloud.tags.order');
 delete FIXTURES['/directory/artists'];
 delete FIXTURES['/directory/artists/Zephyr%20Quill'];
+}
+
+// ── SK-V6.3.0: changing a link after it went out; Manage access ───────────
+console.log('\nChanging a link');
+{
+  const { ShareDialog } = await server.ssrLoadModule('/src/features/shares/ShareDialog.tsx');
+  const typeIn = (node, value) => act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set;
+    setter.call(node, value);
+    node.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  });
+  const sent = {
+    _id: 'sh9', url: 'http://x/#/s/tok9', target: 'BUNDLE', targetName: 'Picks', assetName: 'Picks',
+    audience: 'PUBLIC', audienceLabel: 'Open to all', allowedEmails: [], recipients: [], canDownload: true, maxDownloads: 10,
+    note: 'for the label', expiresAt: new Date(Date.now() + 864e5).toISOString(), neverExpires: false, expired: false,
+    remainingMs: 864e5, revokedAt: null, fileCount: 2, createdAt: new Date().toISOString(), createdByName: 'Test Admin',
+  };
+  const draft = { name: 'Picks', query: '', folders: [{ folderId: 'fo1', assetIds: ['a1'] }], assetIds: ['a2'], fileCount: 2, folderCount: 1, totalBytes: 2000 };
+  let filesOpened = 0;
+  await mount(el(ShareDialog, { bundle: draft, editing: sent, onEditFiles: () => { filesOpened += 1; }, onClose: () => {} }));
+  check('Edit opens “Edit the link”', modalTitle() === 'Edit the link', modalTitle());
+  const editLabels = [...document.querySelectorAll('.modal .label')].map((l) => l.textContent);
+  check('“Manage access” replaces “Who is this link for?”',
+    editLabels.includes('Manage access') && !editLabels.some((l) => /Who is this link for/.test(l)), editLabels.join(', '));
+  check('the access the link has now is chosen', [...document.querySelectorAll('.modal .choice.on')].some((c) => /Open to all/.test(c.textContent)));
+  check('how long it works starts at “As it is”', [...document.querySelectorAll('.modal .chip.on')].some((c) => /^As it is/.test(c.textContent)));
+  check('its note is filled in', [...document.querySelectorAll('.modal input')].some((i) => i.value === 'for the label'));
+  check('its files are summed up', /2 files/.test(document.querySelector('.edit-files')?.textContent ?? ''));
+  await press([...document.querySelectorAll('.edit-files .btn')].find((b) => /Change the files/.test(b.textContent)), 'Change the files');
+  check('Change the files hands over to the picker', filesOpened === 1);
+  await press([...document.querySelectorAll('.modal .choice')].find((c) => /Specific allocation/.test(c.textContent)), 'Specific allocation');
+  check('Save waits for an address', footBtn(/Save changes/)?.disabled === true);
+  await typeIn(document.querySelector('.modal input[aria-label="Recipient email"]'), 'ana@label.test');
+  await press([...document.querySelectorAll('.modal .btn')].find((b) => b.textContent.trim() === 'Add'), 'Add');
+  await press(footBtn(/Save changes/), 'Save changes');
+  const edited = [...calls].reverse().find((c) => c.method === 'PATCH' && c.path === '/shares/sh9');
+  check('Save sends the change to the same link',
+    edited?.body?.audience === 'RESTRICTED' && edited.body.allowedEmails?.join() === 'ana@label.test', JSON.stringify(edited?.body));
+  check('an expiry left “as it is” is not sent', edited && !('expiresIn' in edited.body), JSON.stringify(edited?.body));
+  check('unchanged files are not sent', edited && !('files' in edited.body), JSON.stringify(edited?.body));
+  check('the rest is sent as it stands', edited?.body?.maxDownloads === 10 && edited.body.canDownload === true && edited.body.note === 'for the label' && edited.body.name === 'Picks', JSON.stringify(edited?.body));
+  check('then “Link updated”, with each person’s own link', modalTitle() === 'Link updated' && document.querySelectorAll('.modal input.mono').length === 1, modalTitle());
+
+  await mount(el(ShareDialog, { bundle: draft, editing: sent, filesChanged: true, onEditFiles: () => {}, onClose: () => {} }));
+  check('changed files are flagged', /changed/.test(document.querySelector('.edit-files')?.textContent ?? ''));
+  await press([...document.querySelectorAll('.modal .chip')].find((c) => /^30 days/.test(c.textContent)), '30 days');
+  await press(footBtn(/Save changes/), 'Save changes');
+  const edited2 = [...calls].reverse().find((c) => c.method === 'PATCH' && c.path === '/shares/sh9');
+  check('changed files are sent, folder by folder', JSON.stringify(edited2?.body?.files) === JSON.stringify({ folders: draft.folders, assetIds: ['a2'] }), JSON.stringify(edited2?.body?.files));
+  check('a new expiry is sent', edited2?.body?.expiresIn === '30d', JSON.stringify(edited2?.body));
+
+  const folderShare = { ...sent, _id: 'sh10', target: 'FOLDER', targetName: 'Masters' };
+  await mount(el(ShareDialog, { bundle: { ...draft, name: 'Masters' }, editing: folderShare, onEditFiles: () => {}, onClose: () => {} }));
+  check('a folder link warns that new files fix it to the ones picked', /fixes it to the ones picked/.test(document.querySelector('.modal-body')?.textContent ?? ''));
+  check('and has no name field until its files change', !document.querySelector('#bundle-name'));
+}
+
+// ── SK-V6.3.0: a link's Copy, Edit and Revoke in a ⋮ menu ────────────────
+console.log('\nShare links ⋮ menu');
+{
+  const { ShareManager } = await server.ssrLoadModule('/src/features/shares/ShareManager.tsx');
+  const base = {
+    target: 'BUNDLE', audienceLabel: 'Open to all', allowedEmails: [], recipients: [], canDownload: true, maxDownloads: 10,
+    downloadCount: 0, note: '', expiresAt: new Date(Date.now() + 864e5).toISOString(), neverExpires: false, expired: false,
+    exhausted: false, remainingMs: 864e5, revokedAt: null, fileCount: 2, createdAt: new Date().toISOString(), createdByName: 'Test Admin',
+  };
+  FIXTURES['/shares'] = { total: 3, data: [
+    { ...base, _id: 'live1', url: 'http://x/#/s/live1', targetName: 'Live picks', audience: 'PUBLIC' },
+    { ...base, _id: 'pp1', url: 'http://x/#/s/pp1', targetName: 'Per person', audience: 'RESTRICTED', audienceLabel: 'Specific allocation',
+      allowedEmails: ['ana@label.test'], recipients: [{ _id: 'r1', email: 'ana@label.test', url: 'http://x/#/s/r1', revokedAt: null, accessCount: 0, downloadCount: 0 }],
+      createdAt: new Date(Date.now() - 1e4).toISOString() },
+    { ...base, _id: 'gone1', url: 'http://x/#/s/gone1', targetName: 'Old revoked', audience: 'PUBLIC', revokedAt: new Date().toISOString(),
+      createdAt: new Date(Date.now() - 2e4).toISOString() },
+  ] };
+  FIXTURES['/shares/live1/contents'] = {
+    share: FIXTURES['/shares'].data[0], folders: [],
+    files: [{ assetId: 'a1', displayName: 'track_1.wav', type: 'Master Audio', family: 'Audio', mimeType: 'audio/wav', sizeBytes: 1000,
+      durationSec: null, songTitle: null, artistName: null, folderName: null, availability: 'AVAILABLE', folderId: null, removed: false }],
+  };
+  const who = useSession.getState().user;
+  useSession.setState({ user: { ...who, permissions: [...who.permissions, 'share:revoke'] } });
+  let copied = null;
+  Object.defineProperty(globalThis.navigator, 'clipboard', { value: { writeText: async (v) => { copied = v; } }, configurable: true });
+  qc.removeQueries({ queryKey: ['shares'] });
+  await mount(el(ShareManager));
+  await wait(80);
+  const linkRow = (name) => [...document.querySelectorAll('.shares-tbl tbody tr')].find((r) => r.querySelector('td')?.textContent.includes(name));
+  const menuOf = async (name) => {
+    await press(linkRow(name)?.querySelector('.row-menu-trigger'), `⋮ of ${name}`);
+    return [...document.querySelectorAll('.row-menu-item')].map((b) => b.textContent.trim());
+  };
+  const closeMenu = async (name) => { const t = linkRow(name)?.querySelector('.row-menu-trigger[aria-expanded="true"]'); if (t) await press(t, 'close ⋮'); };
+  check('no Copy, Edit or Revoke buttons along the rows any more',
+    ![...document.querySelectorAll('.shares-tbl tbody td.shares-actions .btn')].some((b) => /^(Copy|Edit|Revoke)$/.test(b.textContent.trim())));
+  check('every link has a ⋮', document.querySelectorAll('.shares-tbl tbody tr .row-menu-trigger').length === 3);
+  const live = await menuOf('Live picks');
+  check('a live link’s ⋮: See what it shares, Copy link, Edit link, Revoke', live.join(' | ') === 'See what it shares | Copy link | Edit link | Revoke', live.join(', '));
+  check('Revoke is marked dangerous', menuItem('Revoke')?.classList.contains('danger'));
+  await press(menuItem('Copy link'), 'Copy link');
+  check('Copy link copies the link', copied === 'http://x/#/s/live1', String(copied));
+  check('and says so', /Link copied/.test(document.querySelector('.toast')?.textContent ?? ''), document.querySelector('.toast')?.textContent);
+  check('pressing an entry does not open the row', !document.querySelector('.modal'));
+  const pp = await menuOf('Per person');
+  check('a per-person link offers Copy link, greyed, saying why', pp.includes('Copy link') && menuItem('Copy link')?.disabled === true
+    && /link of their own/.test(menuItem('Copy link')?.title ?? ''), pp.join(', '));
+  await closeMenu('Per person');
+  const gone = await menuOf('Old revoked');
+  check('a revoked link: only See what it shares', gone.join(' | ') === 'See what it shares', gone.join(', '));
+  await press(menuItem('See what it shares'), 'See what it shares');
+  check('See what it shares opens the link’s contents', /Old revoked/.test(modalTitle()), modalTitle());
+  await press(document.querySelector('.modal-head button[aria-label="Close"]'), 'close');
+  await menuOf('Live picks');
+  await press(menuItem('Revoke'), 'Revoke');
+  check('Revoke asks first', /Revoke this link/.test(modalTitle()), modalTitle());
+  await press(footBtn(/Revoke now/), 'Revoke now');
+  check('then revokes that link', calls.some((c) => c.method === 'DELETE' && c.path === '/shares/live1'));
+  await menuOf('Live picks');
+  await press(menuItem('Edit link'), 'Edit link');
+  await wait(80);
+  check('Edit link opens the link for changing', /Edit the link/.test(modalTitle()), modalTitle());
+  check('with the files it has', /1 file/.test(document.querySelector('.edit-files')?.textContent ?? ''), document.querySelector('.edit-files')?.textContent);
+  useSession.setState({ user: who });
+  delete FIXTURES['/shares'];
+  delete FIXTURES['/shares/live1/contents'];
 }
 await act(async () => { root.unmount(); });
 console.error = origError;

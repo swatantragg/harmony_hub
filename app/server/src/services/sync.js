@@ -171,6 +171,14 @@ function repointShares(target, from, to) {
     if (share.targetId === from && (share.target ?? 'ASSET') === target) share.targetId = to;
     if (target === 'FOLDER' && share.folderId === from) share.folderId = to;
     if (target === 'ASSET' && share.assetId === from) share.assetId = to;
+    // A selection lists its files and folders one by one.
+    if (share.target === 'BUNDLE') {
+      for (const item of share.items ?? []) {
+        if (target === 'ASSET' && item.assetId === from) item.assetId = to;
+        if (target === 'FOLDER' && item.folderId === from) item.folderId = to;
+      }
+      if (target === 'FOLDER') for (const f of share.folders ?? []) if (f.folderId === from) f.folderId = to;
+    }
   }
 }
 
