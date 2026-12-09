@@ -65,7 +65,7 @@ const FIXTURES = `
     <nav class="sidebar-nav"><div class="nav-group">
       <a class="nav-item active"><svg width="17" height="17"></svg><span class="nav-text">Everything</span></a><a class="nav-item"><svg width="17" height="17"></svg><span class="nav-text">Storage health</span><span class="badge-count">13000</span><span class="nav-dot danger"></span></a>
       <a class="nav-item"><svg width="17" height="17"></svg><span class="nav-text">Manage tags</span></a></div></nav>
-    <div class="sidebar-foot"><div class="build-tag">SK-V6.3.0</div><button class="nav-item user-button"><span class="grow truncate nav-text"><span>Swatantra Goongoonalo</span><span class="t-small">Admin</span></span></button></div>
+    <div class="sidebar-foot"><div class="build-tag">V6.3.1</div><button class="nav-item user-button"><span class="grow truncate nav-text"><span>Swatantra Goongoonalo</span><span class="t-small">Admin</span></span></button></div>
   </aside>
   <div class="main">
     <div class="topbar"><button class="btn btn-ghost btn-icon topbar-menu"><svg width="18" height="18"></svg></button>
@@ -169,7 +169,7 @@ const FIXTURES = `
 
 <div class="pwa-dock"><div class="pwa-card wide">
   <svg width="17" height="17"></svg>
-  <div class="grow"><div class="pwa-title">Updated to <span class="pwa-version">SK-V5.0.1</span></div>
+  <div class="grow"><div class="pwa-title">Updated to <span class="pwa-version">V5.0.1</span></div>
     <div class="pwa-body">Text now sizes itself to the device, and nothing needs scrolling sideways.</div>
     <ul class="pwa-notes">${Array.from({ length: 8 }, (_, i) => `<li>Highlight number ${i + 1}, written at about the length these actually run to in a release note.</li>`).join('')}</ul>
   </div>

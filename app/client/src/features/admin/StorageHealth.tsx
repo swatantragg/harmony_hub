@@ -83,7 +83,7 @@ function TestLeftovers() {
           <b>{pluralise(data.total, 'folder')} left in Google Drive by the automated tests.</b>{' '}
           <InfoTip label="More about this" className="sm" size={12}>
             <p>
-              Before SK-V5.1.0 every run of <span className="t-mono">npm test</span> made real, empty
+              Before V5.1.0 every run of <span className="t-mono">npm test</span> made real, empty
               folders called “Harness folder …” and “Harness tags …” in this Drive, and the sync then listed
               them here as ordinary folders. The tests can no longer reach Drive.
             </p>

@@ -70,11 +70,12 @@ const search = (params) => admin.send(`/api/search?${new URLSearchParams(params)
 const ids = (res) => res.body.data.map((a) => a.assetId).sort();
 
 describe('Edit file details: content stage, shoot date, remarks', () => {
-  test('the catalogue offers the four content stages', async () => {
+  test('the catalogue offers the content stages, In Editing and Edited among them', async () => {
     const res = await admin.send('/api/assets/catalogue');
     assert.equal(res.status, 200);
     assert.deepEqual(res.body.contentStages, [
       'Raw uploaded material', 'Cleaned / sorted material', 'Final approved assets', 'Published / used assets',
+      'In Editing', 'Edited',
     ]);
   });
 

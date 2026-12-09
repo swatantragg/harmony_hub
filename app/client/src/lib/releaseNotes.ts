@@ -17,7 +17,19 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
-    version: 'SK-V6.3.0',
+    version: 'V6.3.1',
+    date: '2026-12-10',
+    headline: 'Production Stage is now part of Content stage; Format / use and the leftover “Imported” tags are gone; the version reads V6.3.1.',
+    highlights: [
+      'The Content stage dropdown in Edit details now also offers In Editing and Edited, which were tags under Production Stage. Its four stages are still there.',
+      'Production Stage is no longer a tag section. Every file that carried one of its tags and had no Content stage now has the matching Content stage: Raw → Raw uploaded material, Cleaned / Sorted → Cleaned / sorted material, Approved or Final → Final approved assets, Published / Used → Published / used assets, In Editing and Edited as they are (the furthest along, when a file had more than one). Then the tags came off every file and folder.',
+      'Format / use is no longer a tag section either, and Promo, Reel, Teaser, BTS, Master, Demo and Lyric Video came off every file and folder. Edit details now asks only for a Media Format tag, besides Content type, Content stage and Song.',
+      'The “Imported” and “Adopted” tags that Google Drive sync used to put on files are gone from every file and folder. V6.2.7 stopped adding them but left them on what already had them, so they still showed on rows, in Filters, on Manage tags and in the tags sheet.',
+      'The version no longer starts with SK: this one is V6.3.1, and What’s new lists the earlier ones the same way.',
+    ],
+  },
+  {
+    version: 'V6.3.0',
     date: '2026-12-09',
     headline: 'A link can be changed after it is sent — its files and who it is for — and Share sits beside the ⋮ on every file and folder.',
     highlights: [
@@ -31,7 +43,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V6.2.8',
+    version: 'V6.2.8',
     date: '2026-12-09',
     headline: 'The search box suggests names as you type; Share sends folders and files from a search on one link; the Song field lists every song, and Edit details asks for the details every file needs.',
     highlights: [
@@ -46,7 +58,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V6.2.7',
+    version: 'V6.2.7',
     date: '2026-12-08',
     headline: 'A new tag section that matches one already there asks which you meant; Imported and Adopted are no longer offered as tags.',
     highlights: [
@@ -55,7 +67,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V6.2.6',
+    version: 'V6.2.6',
     date: '2026-12-07',
     headline: 'Security updates.',
     highlights: [
@@ -64,7 +76,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V6.2.5',
+    version: 'V6.2.5',
     date: '2026-12-07',
     headline: 'Click the version number to see what changed.',
     highlights: [
@@ -72,7 +84,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V6.2.4',
+    version: 'V6.2.4',
     date: '2026-12-07',
     headline: 'Artists, Songs and a new Events page list every name tagged in that section and open everything about it; time stamps warn as soon as a time runs past the end, and can be copied and pasted as a list.',
     highlights: [
@@ -87,7 +99,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V6.2.3',
+    version: 'V6.2.3',
     date: '2026-12-07',
     headline: 'Tags gain the sections from the Vivek sheet, a file has one Actions menu, previews open faster, files can carry links, and audio and video can be split into time stamps.',
     highlights: [
@@ -100,7 +112,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V6.2.2',
+    version: 'V6.2.2',
     date: '2026-12-05',
     headline: 'Files say where they are in their life and when they were shot, folders can be searched, and tags can be filed under new sections.',
     highlights: [
@@ -116,7 +128,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V6.2.1',
+    version: 'V6.2.1',
     date: '2026-12-05',
     headline: 'Manage tags says how many tags are in use, and the tags themselves can be downloaded as a list.',
     highlights: [
@@ -126,7 +138,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V6.2.0',
+    version: 'V6.2.0',
     date: '2026-12-04',
     headline: 'Search shows what a song or event has — and what it is missing — before the files, and every tag can be downloaded as an Excel sheet.',
     highlights: [
@@ -147,7 +159,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V6.1.1',
+    version: 'V6.1.1',
     date: '2026-12-02',
     headline: 'The folders match Google Drive exactly, and every folder can be arranged by name, size or number of files.',
     highlights: [
@@ -164,7 +176,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V6.1.0',
+    version: 'V6.1.0',
     date: '2026-12-02',
     headline: 'Files are added in Google Drive now, and the library keeps up with every change made there.',
     highlights: [
@@ -181,7 +193,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V6.0.1',
+    version: 'V6.0.1',
     date: '2026-10-27',
     headline: 'Opening Duplicates no longer makes the whole app unavailable.',
     highlights: [
@@ -190,7 +202,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V6.0.0',
+    version: 'V6.0.0',
     date: '2026-10-27',
     headline: 'Folders open instantly, and the crashes caused by the server running out of memory are fixed.',
     highlights: [
@@ -204,7 +216,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V5.3.0',
+    version: 'V5.3.0',
     date: '2026-10-05',
     headline: 'Uploading huge files no longer freezes the page — and a single file can now be up to 750 GB.',
     highlights: [
@@ -217,7 +229,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V5.2.0',
+    version: 'V5.2.0',
     date: '2026-09-29',
     headline: 'A folder can hand its tags to the files inside it, and every folder list can be searched.',
     highlights: [
@@ -230,7 +242,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V5.1.0',
+    version: 'V5.1.0',
     date: '2026-09-29',
     headline: 'Uploading many files shows where they are all going, and anything added straight to Drive is marked New.',
     highlights: [
@@ -243,7 +255,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V5.0.1',
+    version: 'V5.0.1',
     date: '2026-09-28',
     headline: 'Text now sizes itself to the device, and nothing needs scrolling sideways.',
     highlights: [
@@ -257,7 +269,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V5.0.0',
+    version: 'V5.0.0',
     date: '2026-09-28',
     headline: 'Tags can now be renamed and deleted across every file at once — and searching is four to seventeen times faster.',
     highlights: [
@@ -272,7 +284,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V4.8.1',
+    version: 'V4.8.1',
     date: '2026-09-28',
     headline: 'The Song, Artist and Event tag lists are rebuilt from the content sheets.',
     highlights: [
@@ -282,7 +294,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V4.8.0',
+    version: 'V4.8.0',
     date: '2026-09-28',
     headline: 'Search is four to seventeen times faster, and the Drive space bar reads as free space.',
     highlights: [
@@ -294,7 +306,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V4.7.2',
+    version: 'V4.7.2',
     date: '2026-09-18',
     headline: 'Sign-in fixes: new accounts work straight away, and Google comes back to the right address.',
     highlights: [
@@ -305,7 +317,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V4.7.1',
+    version: 'V4.7.1',
     date: '2026-09-17',
     headline: 'Songs, artists and events are now tags you pick, not names you retype.',
     highlights: [
@@ -315,7 +327,7 @@ export const RELEASE_NOTES: ReleaseNote[] = [
     ],
   },
   {
-    version: 'SK-V4.7.0',
+    version: 'V4.7.0',
     date: '2026-09-16',
     headline: 'Links that never lapse, results grouped by kind, and updates that announce themselves.',
     highlights: [

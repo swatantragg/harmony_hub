@@ -52,7 +52,7 @@ before(async () => {
     seed: {
       folders: [
         folder('fx_top', 'GG Launch Event'),
-        folder('fx_reels', 'Reels', 'fx_top', { tags: ['Promo'] }),
+        folder('fx_reels', 'Reels', 'fx_top', { tags: ['Instagram'] }),
         folder('fx_other', 'Other'),
       ],
       unfiled: [
@@ -235,7 +235,8 @@ describe('GET /api/tags/export.xlsx', () => {
 
 // ── The tag list: one row per tag, not per file ─────────────────────────────
 // In use here: Romantic (two files — one in the Drive bin, which still carries
-// it), Party and Studio Session (one file each), Promo (one folder). Every
+// it), Party and Studio Session (one file each), Instagram (one folder; it was
+// Promo until V6.3.1 retired Format / use). Every
 // other built-in tag is on nothing.
 
 describe('GET /api/tags/list.xlsx', () => {
@@ -269,7 +270,7 @@ describe('GET /api/tags/list.xlsx', () => {
 
     const at = (name) => rows.find((r) => r[0] === name);
     assert.deepEqual(at('Romantic').slice(0, 6), ['Romantic', 'Mood / theme', 'In use', 2, 0, 'Yes']);
-    assert.deepEqual(at('Promo').slice(0, 6), ['Promo', 'Format / use', 'In use', 0, 1, 'Yes']);
+    assert.deepEqual(at('Instagram').slice(0, 6), ['Instagram', 'Platform', 'In use', 0, 1, 'Yes']);
     assert.deepEqual(at('Studio Session').slice(0, 6), ['Studio Session', 'Recording', 'In use', 1, 0, 'No']);
     assert.deepEqual(at('Sad').slice(0, 5), ['Sad', 'Mood / theme', 'Not in use', 0, 0]);
     assert.equal(rows[0][0], 'Romantic', 'most used first');
@@ -280,7 +281,7 @@ describe('GET /api/tags/list.xlsx', () => {
 
   test('only the tags in use, most used first', async () => {
     const book = readWorkbook((await download('/api/tags/list.xlsx?status=used')).body);
-    assert.deepEqual(names(book), ['Romantic', 'Party', 'Studio Session', 'Promo']);
+    assert.deepEqual(names(book), ['Romantic', 'Party', 'Studio Session', 'Instagram']);
     assert.match(Object.fromEntries(book.sheets['Export details'].slice(1)).Tags, /in use/);
   });
 
@@ -305,9 +306,9 @@ describe('GET /api/tags/list.xlsx', () => {
 
   test('ordered by name, or by category', async () => {
     assert.deepEqual(names(readWorkbook((await download('/api/tags/list.xlsx?status=used&order=name')).body)),
-      ['Party', 'Promo', 'Romantic', 'Studio Session']);
+      ['Instagram', 'Party', 'Romantic', 'Studio Session']);
     const byGroup = readWorkbook((await download('/api/tags/list.xlsx?status=used&order=group')).body);
-    assert.deepEqual(byGroup.sheets.Tags.slice(1).map((r) => r[1]), ['Mood / theme', 'Mood / theme', 'Format / use', 'Recording']);
+    assert.deepEqual(byGroup.sheets.Tags.slice(1).map((r) => r[1]), ['Mood / theme', 'Mood / theme', 'Platform', 'Recording']);
   });
 
   test('a bad option is a 422, and the download is in the activity log', async () => {

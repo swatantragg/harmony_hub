@@ -39,7 +39,8 @@ const asset = (id, name, folderId, tags = [], extra = {}) => ({
 });
 
 const MOOD = CONTROLLED_TAGS['Mood / theme'][0];
-const FORMAT = CONTROLLED_TAGS['Format / use'][0];
+// A built-in tag of a section other than Mood / theme (Format / use until V6.3.1).
+const FORMAT = CONTROLLED_TAGS.Platform[0];
 const ARTIST = CONTROLLED_TAGS.Artist[0];
 const EVENT = CONTROLLED_TAGS.Event[0];
 

@@ -15,7 +15,7 @@ import {
 } from './config.js';
 import { connect, connectionInfo, disconnect } from './db/mongo.js';
 import { ensureIndexes } from './db/models.js';
-import { db, flushNow, isEmpty, load, readMeta } from './db.js';
+import { db, flushNow, isEmpty, load, readMeta, writeMeta } from './db.js';
 import { seed } from './seed.js';
 import { ensureAccounts } from './services/accounts.js';
 import * as storage from './services/storage.js';
@@ -27,7 +27,8 @@ import {
   authenticate, clientAddress, identifyForRateLimit, problem, requires,
 } from './middleware/auth.js';
 import { requireCsrf, seedCsrf } from './middleware/csrf.js';
-import { notify, sweepAudit } from './services/audit.js';
+import { notify, record, sweepAudit } from './services/audit.js';
+import { RETIRED_TIDY_MARK, describeTidy, tidyTags } from './services/tag-tidy.js';
 import { sweep as sweepSessions } from './services/sessions.js';
 import { MongoRateLimitStore, sweep as sweepRateLimits } from './services/ratelimit-store.js';
 import { sweep as sweepOtp } from './services/otp.js';
@@ -428,7 +429,22 @@ async function main() {
 
   const accountChanges = await ensureAccounts({ log: () => {} });
 
-  const meta = await readMeta();
+  let meta = await readMeta();
+  // V6.3.1: tags nothing should carry any more — "Imported" and "Adopted" every
+  // boot, a retired section's tags once (services/tag-tidy.js).
+  const retiredDone = Boolean(meta?.[RETIRED_TIDY_MARK]);
+  const tidied = tidyTags({ retired: !retiredDone });
+  if (!retiredDone) {
+    await writeMeta({ [RETIRED_TIDY_MARK]: new Date().toISOString() });
+    meta = await readMeta();
+  }
+  if (tidied.changed) {
+    record({ ip: '127.0.0.1', user: { sub: null, name: 'system', role: 'system' } }, {
+      action: 'TAG_TIDY', entity: 'tag', entityId: null,
+      label: `Tidied tags at start-up: ${describeTidy(tidied)}`,
+      after: tidied,
+    });
+  }
   const assetCount = db.songs.reduce((n, s) => n + s.assets.length, 0) + db.unfiled.length;
 
   // Chapters cut before a restart: no job points at them any more.
@@ -465,6 +481,7 @@ async function main() {
     console.log(`  Loaded       ${loaded.total} documents${seeded ? ' (freshly seeded)' : ''}`);
     if (meta?.seededAt) console.log(`  Seeded at    ${meta.seededAt}`);
     for (const line of accountChanges) console.log(`  Accounts     ${line}`);
+    if (tidied.changed) console.log(`  Tags         ${describeTidy(tidied)}`);
     console.log('  ─────────────────────────────────────────────');
     if (NODE_ENV !== 'production') {
       console.log(`  Sign in      ${FOUNDING_ADMIN.email}`);

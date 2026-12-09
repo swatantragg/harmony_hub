@@ -832,7 +832,7 @@ tagsRouter.get('/export.xlsx', requires('asset:read'), (req, res) => {
 tagsRouter.patch('/:id/promote', requires('admin:users'), (req, res) => {
   const tag = db.tags.find((t) => t._id === req.params.id);
   if (!tag) return problem(res, 404, 'Not Found', 'No tag with that id.');
-  const group = oneOf(req.body?.group, Object.keys(CONTROLLED_TAGS), { field: 'group', fallback: 'Format / use' });
+  const group = oneOf(req.body?.group, Object.keys(CONTROLLED_TAGS), { field: 'group', fallback: 'Mood / theme' });
   if (group.problem) return problem(res, 422, 'Unprocessable Entity', group.problem);
   tag.type = 'controlled';
   tag.group = group.value;

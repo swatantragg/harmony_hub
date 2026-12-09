@@ -1579,7 +1579,6 @@ a.sync-item-name:hover { color: var(--indigo-deep); }
 
 /* A file's ⋮ in a list: always in view, the way a folder's is. */
 .asset-tbl .row-menu-trigger { opacity: 1; color: var(--ink-2); }
-.asset-tbl .tbl-actions { box-shadow: -1px 0 0 var(--line); }
 
 /* Menu: a heading over a group (a file's links), links that are links, a hint line. */
 .row-menu { max-height: min(76vh, 640px); overflow-y: auto; }
@@ -1939,7 +1938,7 @@ a.row-menu-item { text-decoration: none; }
 .shares-tbl th.shares-actions,
 .shares-tbl td.shares-actions {
   position: sticky; right: 0; z-index: 2; width: 1px; padding-left: 6px; padding-right: 8px;
-  background: var(--surface); box-shadow: inset 1px 0 0 var(--line);
+  background: var(--surface);
 }
 .shares-tbl th.shares-actions { z-index: 3; }
 .shares-tbl tbody tr:hover td.shares-actions { background: var(--surface-2); }

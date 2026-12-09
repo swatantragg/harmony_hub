@@ -43,7 +43,8 @@ describe('a new section close to one there is', () => {
     const res = await create('Format');
     assert.equal(res.status, 409, JSON.stringify(res.body));
     assert.equal(res.body.type, 'https://gcloud.internal/problems/similar-section-exists');
-    assert.ok(res.body.suggestions.includes('Format / use'), res.body.suggestions.join());
+    // Format / use went in V6.3.1; Media Format shares the word.
+    assert.ok(res.body.suggestions.includes('Media Format'), res.body.suggestions.join());
     assert.equal(res.body.section, undefined, 'not the same section, so none is picked for them');
   });
 
@@ -59,9 +60,9 @@ describe('a new section close to one there is', () => {
   });
 
   test('the same name, however spelt, names the one there is', async () => {
-    const res = await create('format / USE');
+    const res = await create('media  FORMAT');
     assert.equal(res.status, 409);
-    assert.equal(res.body.section, 'Format / use');
+    assert.equal(res.body.section, 'Media Format');
   });
 
   test('confirmed, a near one is made after all', async () => {

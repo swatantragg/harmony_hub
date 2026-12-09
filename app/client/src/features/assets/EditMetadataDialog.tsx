@@ -26,7 +26,8 @@ const STAGE_OPTIONS = CONTENT_STAGES.map((s) => ({ value: s, label: s }));
  * Tag sections a file needs at least one tag from before its details can be
  * saved — the label's sheet asks for them on every file.
  */
-export const REQUIRED_TAG_SECTIONS = ['Media Format', 'Format / use', 'Production Stage'];
+// V6.3.1: Format / use is gone, and Production Stage is the Content stage field.
+export const REQUIRED_TAG_SECTIONS = ['Media Format'];
 
 /** "Video" for a video: the Media Format tag a file's family suggests. */
 const MEDIA_FORMAT_FOR: Record<string, string> = {
@@ -249,7 +250,7 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
       }
     >
       <div className="stack-4" ref={body}>
-        <div className="hint"><span className="req-mark">*</span> Required — Content type, Content stage, Song (No song is an answer), and a Media Format, Format / use and Production Stage tag.</div>
+        <div className="hint"><span className="req-mark">*</span> Required — Content type, Content stage, Song (No song is an answer), and a Media Format tag.</div>
         <div className="field">
           <div className="label-row">
             <label className="label" htmlFor="edit-file-name">File name</label>
@@ -278,7 +279,7 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
             <div className="label-row">
               <label className="label" id="content-stage-label">Content stage<span className="req-mark" aria-hidden>*</span></label>
               <InfoTip label="About content stages" className="sm" size={12}>
-                <p>Where the file is in its life: straight from the shoot, cleaned up and sorted, approved as final, or published and used.</p>
+                <p>Where the file is in its life: straight from the shoot, cleaned up and sorted, in editing, edited, approved as final, or published and used. In Editing and Edited were tags under Production Stage until V6.3.1.</p>
               </InfoTip>
             </div>
             <Select

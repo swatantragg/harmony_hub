@@ -77,9 +77,10 @@ after(async () => { await stop(); });
 const patch = (id, body) => admin.send(`/api/assets/${id}`, { method: 'PATCH', body });
 const search = (q) => admin.send(`/api/search?${new URLSearchParams({ q })}`);
 const found = (res) => res.body.data.map((a) => a.assetId).sort();
+// Production Stage left the tag sections in V6.3.1 (it is Content stage now).
 const SHEET_SECTIONS = [
   'Media Format', 'Genre', 'Folder Tags', 'Goongoonalo Category', 'Orientation',
-  'Production Stage', 'Platform', 'Theme & Context', 'Festival',
+  'Platform', 'Theme & Context', 'Festival',
 ];
 
 // ── Tag sections ────────────────────────────────────────────────────────────
@@ -90,6 +91,7 @@ describe('tag sections from the sheet', () => {
     assert.equal(res.status, 200);
     const byGroup = Object.fromEntries(res.body.sections.map((s) => [s.group, s]));
     for (const section of SHEET_SECTIONS) assert.ok(byGroup[section]?.names.length, `${section} in the picker`);
+    assert.ok(!byGroup['Production Stage'] && !byGroup['Format / use'], 'the retired sections are not offered');
     assert.ok(byGroup.Festival.names.includes('Diwali'));
     assert.ok(!byGroup['Theme & Context'].names.includes('Diwali'), 'not twice');
     assert.ok(byGroup.Platform.names.includes('Instagram'));

@@ -13,7 +13,7 @@ let admin;
 const now = new Date().toISOString();
 
 const folder = (id, name, extra = {}) => ({
-  _id: id, name, description: '', tags: ['Imported'], parentId: null, driveFolderId: null,
+  _id: id, name, description: '', tags: ['Session'], parentId: null, driveFolderId: null,
   driveWebViewLink: null, songId: null, artistId: null, createdBy: 'harness',
   createdAt: now, updatedAt: now, deletedAt: null, ...extra,
 });
@@ -36,6 +36,8 @@ const asset = (id, folderId, tags, extra = {}) => ({
 const tagsOf = async (id) => (await admin.send(`/api/assets/${id}`)).body.tags;
 const edit = (body) => admin.send('/api/folders/folder_top', { method: 'PATCH', body });
 
+// 'Session' stands for a tag the files already had, 'Viral' for one being added.
+// (They were 'Imported' and 'Promo' until V6.3.1 took both out of use.)
 before(async () => {
   await start({
     seed: {
@@ -44,9 +46,9 @@ before(async () => {
         folder('folder_inner', 'Stems', { parentId: 'folder_top' }),
       ],
       unfiled: [
-        asset('top_1', 'folder_top', ['Imported'], { origin: 'DRIVE', reviewedAt: null }),
-        asset('top_2', 'folder_top', ['Imported', 'Sad']),
-        asset('inner_1', 'folder_inner', ['Imported']),
+        asset('top_1', 'folder_top', ['Session'], { origin: 'DRIVE', reviewedAt: null }),
+        asset('top_2', 'folder_top', ['Session', 'Sad']),
+        asset('inner_1', 'folder_inner', ['Session']),
       ],
     },
   });
@@ -58,20 +60,20 @@ after(async () => { await stop(); });
 
 describe('editing a folder’s tags', () => {
   test('by default only the folder changes', async () => {
-    const res = await edit({ tags: ['Imported', 'Promo'] });
+    const res = await edit({ tags: ['Session', 'Viral'] });
     assert.equal(res.status, 200);
     assert.equal(res.body.tagScope, 'folder');
     assert.equal(res.body.filesTagged, 0);
-    assert.deepEqual(await tagsOf('top_1'), ['Imported']);
+    assert.deepEqual(await tagsOf('top_1'), ['Session']);
   });
 
   test('can carry the change onto the files directly inside', async () => {
-    const res = await edit({ tags: ['Promo', 'Romantic'], tagScope: 'files' });
+    const res = await edit({ tags: ['Viral', 'Romantic'], tagScope: 'files' });
     assert.equal(res.status, 200);
     assert.equal(res.body.filesTagged, 2);
-    assert.deepEqual(await tagsOf('top_1'), ['Promo', 'Romantic'], 'the tag taken off the folder comes off the file');
-    assert.deepEqual(await tagsOf('top_2'), ['Sad', 'Promo', 'Romantic'], 'a tag only the file had stays');
-    assert.deepEqual(await tagsOf('inner_1'), ['Imported'], 'a subfolder is not reached');
+    assert.deepEqual(await tagsOf('top_1'), ['Viral', 'Romantic'], 'the tag taken off the folder comes off the file');
+    assert.deepEqual(await tagsOf('top_2'), ['Sad', 'Viral', 'Romantic'], 'a tag only the file had stays');
+    assert.deepEqual(await tagsOf('inner_1'), ['Session'], 'a subfolder is not reached');
   });
 
   test('a file from Drive tagged this way is reviewed', async () => {
@@ -79,20 +81,20 @@ describe('editing a folder’s tags', () => {
   });
 
   test('can reach every file in its subfolders as well', async () => {
-    const res = await edit({ tags: ['Promo', 'Romantic'], tagScope: 'tree' });
+    const res = await edit({ tags: ['Viral', 'Romantic'], tagScope: 'tree' });
     assert.equal(res.status, 200);
     assert.equal(res.body.filesTagged, 1, 'only the file that was missing them changes');
-    assert.deepEqual(await tagsOf('inner_1'), ['Imported', 'Promo', 'Romantic']);
+    assert.deepEqual(await tagsOf('inner_1'), ['Session', 'Viral', 'Romantic']);
   });
 
   test('never repeats a tag under another spelling', async () => {
-    await edit({ tags: ['promo', 'Romantic'], tagScope: 'files' });
+    await edit({ tags: ['viral', 'Romantic'], tagScope: 'files' });
     const tags = await tagsOf('top_2');
-    assert.equal(tags.filter((t) => t.toLowerCase() === 'promo').length, 1, tags.join(', '));
+    assert.equal(tags.filter((t) => t.toLowerCase() === 'viral').length, 1, tags.join(', '));
   });
 
   test('refuses a scope it does not know', async () => {
-    const res = await edit({ tags: ['Promo'], tagScope: 'everything' });
+    const res = await edit({ tags: ['Viral'], tagScope: 'everything' });
     assert.equal(res.status, 422);
   });
 

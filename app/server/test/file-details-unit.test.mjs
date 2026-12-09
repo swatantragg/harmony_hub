@@ -121,9 +121,10 @@ describe('moving a tag between sections', () => {
 // ── Content stage and shoot date ────────────────────────────────────────────
 
 describe('content stages and the shoot date', () => {
-  test('the four stages, in the order a file goes through them', () => {
+  test('the four stages, then In Editing and Edited (V6.3.1)', () => {
     assert.deepEqual(CONTENT_STAGES, [
       'Raw uploaded material', 'Cleaned / sorted material', 'Final approved assets', 'Published / used assets',
+      'In Editing', 'Edited',
     ]);
   });
 
