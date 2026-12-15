@@ -524,7 +524,7 @@ const ACTIVITY_SORTERS = {
   labelDesc: (a, b) => String(b.label).localeCompare(String(a.label)),
 };
 
-const activitySort = (value) => (ACTIVITY_SORTERS[value] ? String(value) : 'newest');
+const activitySort = (value) => (typeof value === 'string' && Object.hasOwn(ACTIVITY_SORTERS, value) ? value : 'newest');
 
 adminRouter.get('/activity', requires('admin:activity'), (req, res) => {
   const page = Math.max(1, Number(req.query.page) || 1);

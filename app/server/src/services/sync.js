@@ -303,6 +303,11 @@ const step = (phase, patch = {}) => {
 let recordHistory = null;
 export const setHistoryRecorder = (fn) => { recordHistory = typeof fn === 'function' ? fn : null; };
 
+// Work that follows a sync — reading edit timelines that just arrived — kept
+// out of the pass itself, so a slow Drive download never holds the mirror up.
+let afterSync = null;
+export const setAfterSync = (fn) => { afterSync = typeof fn === 'function' ? fn : null; };
+
 /** For the unit tests: the fold of duplicate rows on its own, without a Drive pass. */
 export const __test = { mergeDuplicates: (args) => mergeDuplicates(args) };
 
@@ -709,6 +714,9 @@ async function run({ runId, userId, trigger, mode, inventory }) {
   }
   finish({ summary, error: written ? null : state.lastError });
   announce(summary, { userId, trigger });
+  if (afterSync && written) {
+    Promise.resolve().then(() => afterSync(summary)).catch((err) => console.error('[drive-sync] after-sync work failed:', err.message));
+  }
   return state.lastSummary;
 }
 

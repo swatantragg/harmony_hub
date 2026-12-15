@@ -8,7 +8,7 @@ const STEPS = [
   {
     anchor: '[data-tour="search"]',
     title: 'Start by searching',
-    body: 'One box searches every file, song and artist. Results are individual files — not folders — so “punjabi reels tagged viral” lands you on exactly those clips.',
+    body: 'One box searches every file, song and artist, and answers questions such as “how do I export a timeline”. Results are individual files — not folders — so “punjabi reels tagged viral” lands you on exactly those clips.',
   },
   {
     anchor: '[data-tour="health"]',
@@ -18,7 +18,7 @@ const STEPS = [
   {
     anchor: '[data-tour="nav"]',
     title: 'Everything lives in the sidebar',
-    body: 'Artists hold songs, songs hold files. The sidebar opens when you point at it and closes by itself — the pin at its top keeps it open. Your profile, the theme and the version are at its foot. You can also press ⌘K anywhere to jump straight to a screen or a file.',
+    body: 'Artists hold songs, songs hold files. The sidebar opens when you point at it and closes by itself — the pin at its top keeps it open. Your profile, the theme and the version are at its foot. Press ⌘K anywhere to search: the box at the top finds files, opens screens and answers questions.',
   },
   {
     anchor: '[data-tour="drive"]',

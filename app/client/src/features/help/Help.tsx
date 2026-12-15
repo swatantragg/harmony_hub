@@ -1,5 +1,5 @@
-import type { CSSProperties } from 'react';
-import { Link } from 'react-router';
+import { useEffect, useState, type CSSProperties } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import {
   Search, ShieldCheck, Pencil, UploadCloud, Share2, History, Trash2,
   Command, RotateCcw, Users, Globe, PenLine, UserCheck, Eye, Link2, Rows3, RefreshCw, Inbox,
@@ -8,6 +8,8 @@ import { AvailabilityBadge, Brandmark, useToast } from '../../components/ui';
 import { STATUS_COPY } from '../../lib/assetTypes';
 import { tour } from '../../app/session';
 import type { Availability } from '../../lib/types';
+import { FAQ, FAQ_GROUPS, faqById } from '../../lib/faq';
+import { FaqEntry, ShareEditorGuide } from './Answers';
 
 const STATUSES: Availability[] = ['AVAILABLE', 'UNVERIFIED', 'TRASHED', 'RESTORING', 'MISSING', 'MISMATCH'];
 
@@ -139,12 +141,52 @@ const DELETE_LEVELS = [
 ];
 
 const SHORTCUTS: [string, string][] = [
-  ['⌘K  /  Ctrl-K', 'Open the command bar — jump to any screen or file'],
+  ['⌘K  /  Ctrl-K', 'Search from anywhere — files, screens and questions'],
   ['/', 'Same thing, one keystroke'],
   ['R', 'Go to Review'],
   ['?', 'Open this page'],
   ['Esc', 'Close whatever is open'],
 ];
+
+/**
+ * The questions, by subject. `?faq=` — from a search box, or a link somebody
+ * sent — opens that one and brings it into view.
+ */
+function Questions() {
+  const [params] = useSearchParams();
+  const asked = faqById(params.get('faq'))?.id ?? null;
+  const [open, setOpen] = useState<Set<string>>(() => new Set(asked ? [asked] : []));
+  useEffect(() => { if (asked) setOpen((was) => new Set(was).add(asked)); }, [asked]);
+  const toggle = (id: string) => setOpen((was) => {
+    const next = new Set(was);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
+  return (
+    <section id="faq">
+      <h2 className="t-h1" style={{ fontSize: 26, marginBottom: 8 }}>Frequently asked questions</h2>
+      <p className="t-body" style={{ marginBottom: 18, maxWidth: '62ch' }}>
+        You can also type a question into either search box — the one on Home or the one at the top of every page.
+      </p>
+      <div className="stack-4">
+        {FAQ_GROUPS.map((g) => (
+          <div key={g.key} className="panel faq-group">
+            <div className="panel-head faq-group-head">
+              <div>
+                <h3 className="t-h3">{g.title}</h3>
+                <p className="t-small muted" style={{ margin: 0 }}>{g.about}</p>
+              </div>
+              {g.key === 'export' && <ShareEditorGuide />}
+            </div>
+            {FAQ.filter((f) => f.group === g.key).map((f) => (
+              <FaqEntry key={f.id} item={f} open={open.has(f.id)} linked={asked === f.id} onToggle={() => toggle(f.id)} />
+            ))}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
 
 export function Help() {
   const toast = useToast();
@@ -163,7 +205,10 @@ export function Help() {
         </p>
       </div>
 
+      <Questions />
+
       <section className="stack-3">
+        <h2 className="t-h1" style={{ fontSize: 26 }}>The ideas behind it</h2>
         {CONCEPTS.map(({ icon: Icon, title, body }) => (
           <div key={title} className="panel">
             <div className="panel-body" style={{ display: 'flex', gap: 16 }}>

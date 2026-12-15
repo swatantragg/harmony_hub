@@ -221,13 +221,33 @@ return is prefixed with an apostrophe, because Excel, LibreOffice and Sheets par
 are all user-controlled, so `=HYPERLINK("http://…"&A1,"Open")` in a file name would
 otherwise become a live exfiltration link in somebody's downloaded report.
 
+### Requests and files made to break it
+
+One process answers everybody, so anything that can stop it or keep it busy is an outage.
+
+- **A handler that fails is an error, not the end of the process** (`util/async-routes.js`).
+  Express 4 ignores the promise an `async` handler returns, and Node exits on one nobody
+  handles. Until V6.4.0 a single unauthenticated `POST /api/auth/otp` with an object where
+  the token belongs ended the server for everybody.
+- **Keys that change what an object is** (`toString`, `valueOf`, `toJSON`, `__proto__`,
+  `constructor`, `prototype`) are dropped as a JSON body is read (`index.js`).
+- **Edit timelines are read from files anybody with the Drive folder can put there**
+  (`services/timeline-parse.js`). The XML reader looks at each character a fixed number of
+  times, so no file can hold the process; nothing a DOCTYPE declares is expanded or fetched;
+  a Premiere project is unpacked only as far as its first bytes; and the file, its
+  elements, its names and the record kept of it all have a most they may be.
+
+`test/v640-every-endpoint.test.mjs` takes the list of endpoints from the source, so one added
+later is checked the day it is written: 401 without a sign-in, 403 for a User on the
+administrator's, and never a 500 whatever is put in its fields.
+
 ### Continuous checks
 
 `.github/workflows/ci.yml` blocks a merge on: high or critical advisories in the runtime
 tree, TypeScript, the security regression suite in `server/test/` (ticket forgery, expired
 and cross-account tickets, `alg=none`, stale day stamps, refresh reuse, role escalation on
 every admin route, notification leakage, CSRF, passcode replay, rate-limit keying, share
-freeze, CSV formula injection), gitleaks, `scripts/audit.sh`, CodeQL and a Trivy scan of
+freeze, CSV formula injection, hostile timeline files, malformed input to every endpoint), gitleaks, `scripts/audit.sh`, CodeQL and a Trivy scan of
 the image. The dependency audit re-runs weekly, because advisories are published against
 code that has not changed.
 

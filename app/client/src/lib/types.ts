@@ -127,6 +127,19 @@ export interface Asset {
   reviewReason?: ReviewReason;
   /** The changes made in Drive that are waiting for a look, oldest first. */
   driveChanges?: DriveChange[];
+  /** Set when the file is an editor's timeline export (Edit timelines). */
+  timeline?: {
+    status: string;
+    /** Where it stands (Edit timelines' states): NEEDS_LINK, LINKED, … */
+    state?: import('./timelines').TimelineState;
+    stateLabel?: string;
+    kind: string | null;
+    kindLabel: string | null;
+    linked: boolean;
+    /** 'same_folder' when it was attached on its own. */
+    attachedBy?: string | null;
+    refCount: number;
+  } | null;
 }
 
 export type ReviewReason = 'NEW' | 'CHANGED' | null;

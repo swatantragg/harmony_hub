@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { useNavigate, useSearchParams, Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -19,7 +19,9 @@ import {
   FiltersButton, FiltersDialog, SearchActions, SearchResults, SearchStatus, useAssetSearch,
 } from '../search/searchControls';
 import { SearchInventory } from '../search/SearchInventory';
-import { SuggestingSearchBox } from '../search/SearchSuggest';
+import { SEARCH_HINT, SuggestingSearchBox } from '../search/SearchSuggest';
+import { useHomeSearch } from '../search/TopSearch';
+import { SearchAnswers } from '../help/Answers';
 import { ShareSelection } from '../shares/ShareSelection';
 
 const ARTISTS_ON_HOME = 5;
@@ -31,7 +33,7 @@ export function Dashboard() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [openAsset, setOpenAsset] = useState<string | null>(params.get('asset'));
-  // A link to a file — from the command bar or the sync history — opens its
+  // A link to a file — from the box at the top or the sync history — opens its
   // drawer even when Home is already the page on screen.
   const linkedAsset = params.get('asset');
   useEffect(() => { if (linkedAsset) setOpenAsset(linkedAsset); }, [linkedAsset]);
@@ -52,6 +54,10 @@ export function Dashboard() {
     const fromUrl = params.get('q') ?? '';
     if (fromUrl !== debounced.trim()) setText(fromUrl);
   }, [params.get('q')]);
+
+  // The box at the top of the page is this same search while Home is open.
+  useLayoutEffect(() => { useHomeSearch.setState({ box: { text, setText } }); }, [text]);
+  useLayoutEffect(() => () => useHomeSearch.setState({ box: null }), []);
 
   const { data, isLoading } = useQuery({
     queryKey: ['dashboard'],
@@ -91,6 +97,7 @@ export function Dashboard() {
                   <li><b>"quotes"</b> — exactly that phrase: <i>"rock and roll"</i>.</li>
                   <li>They combine: <i>Raju Singh + reel or teaser</i> is Raju Singh’s reels, and every teaser. “And” is read first.</li>
                 </ul>
+                <p><b>Or ask</b> — <i>how do I export a timeline from Premiere?</i> The answer comes first, then any files.</p>
                 <p>Plain words still work as before: <i>dil se reels</i> finds whatever matches any of them, best first. The line under the box says how a search was read.</p>
                 <p>
                   Every file carries a badge saying whether it is genuinely in Google Drive right now. That
@@ -111,8 +118,9 @@ export function Dashboard() {
             <SuggestingSearchBox
               text={text}
               setText={setText}
-              placeholder="Try “Raju Singh + Sonu Nigam”, a filename, an artist, an event or an ISRC"
+              placeholder={SEARCH_HINT}
               ariaLabel="Search the library"
+              library="live"
               trailing={(text || search.isSearching) && (
                 <button
                   type="button"
@@ -148,6 +156,7 @@ export function Dashboard() {
 
       {search.isSearching ? (
         <section className="stack-4">
+          <SearchAnswers q={search.q} />
           {/* The shape of what was found — folders, kinds of file, what is
               missing — and then the files, a section per kind. */}
           {(search.q.trim() || search.activeCount > 0) && <SearchInventory search={search} />}

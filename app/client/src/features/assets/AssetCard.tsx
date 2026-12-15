@@ -1,6 +1,6 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { FileText, Film, Image as ImageIcon, Music2 } from 'lucide-react';
+import { Clapperboard, FileText, Film, Folder, Image as ImageIcon, Music2 } from 'lucide-react';
 import type { Asset, Family } from '../../lib/types';
 import { AvailabilityBadge, ReviewBadge, TagChip } from '../../components/ui';
 import { RowMenu } from '../../components/RowMenu';
@@ -10,6 +10,9 @@ import { warmAsset } from './AssetPreview';
 import { bytes, duration } from '../../lib/format';
 import { STAGE_TONE } from '../../lib/assetTypes';
 import { isTimed, useDuration, useEnsureDurations } from '../../lib/durations';
+import { STATE_TONE } from '../../lib/timelines';
+import { useSession } from '../../app/session';
+import { ChooseSourceDialog } from '../timelines/SourcePicker';
 
 export const FAMILY_ICON: Record<Family, typeof Music2> = {
   Audio: Music2, Video: Film, Image: ImageIcon, Document: FileText,
@@ -62,6 +65,25 @@ export function StageChip({ stage }: { stage: string | null | undefined }) {
   return <span className="stage-chip" data-stage={tone ?? 'other'}>{stage}</span>;
 }
 
+/**
+ * An editor's timeline, said on its row: what it is and where it stands, in the
+ * colour of that state — so one that still needs its source stands out in any list.
+ */
+export function TimelineChip({ timeline }: { timeline: NonNullable<Asset['timeline']> }) {
+  const state = timeline.state ?? (timeline.linked ? 'LINKED' : 'NEEDS_LINK');
+  return (
+    <span className="badge tl-chip" data-tone={STATE_TONE[state] ?? 'neutral'}>
+      <Clapperboard size={12} /> Edit timeline · {timeline.stateLabel ?? (timeline.linked ? 'Counted' : 'Needs its source')}
+    </span>
+  );
+}
+
+/** Whether "Choose source" can be offered for a file: a timeline that was read, to somebody who may attach it. */
+export function useMayChooseSource(asset: Asset) {
+  const can = useSession((s) => s.can);
+  return asset.timeline?.status === 'PARSED' && can('asset:edit');
+}
+
 function DurationCell({ asset }: { asset: Asset }) {
   const sec = useDuration(asset);
   if (!isTimed(asset)) return <span className="muted" aria-label="No duration">—</span>;
@@ -72,8 +94,11 @@ function DurationCell({ asset }: { asset: Asset }) {
 export function AssetRow({
   asset, onOpen, selected, dense = false, timed = true,
 }: { asset: Asset; onOpen: (a: Asset) => void; selected?: boolean; dense?: boolean; timed?: boolean }) {
-  const Icon = FAMILY_ICON[asset.family];
+  const tl = asset.timeline ?? null;
+  const Icon = tl ? Clapperboard : FAMILY_ICON[asset.family];
   const { actions, share, dialogs } = useAssetActions(asset);
+  const mayChoose = useMayChooseSource(asset);
+  const [linking, setLinking] = useState(false);
   const qc = useQueryClient();
   const hover = useRef<number | undefined>(undefined);
   // Resting on a row gets the file ready to open: its details and preview
@@ -90,11 +115,18 @@ export function AssetRow({
   };
 
   return (
-    <tr className={selected ? 'selected' : ''} onClick={openIfFromRow} onMouseEnter={warm} onMouseLeave={cool} onFocus={warm}>
+    <tr
+      className={[selected ? 'selected' : '', tl ? 'tl-row' : ''].filter(Boolean).join(' ')}
+      data-tl-state={tl?.state ?? undefined}
+      onClick={openIfFromRow}
+      onMouseEnter={warm}
+      onMouseLeave={cool}
+      onFocus={warm}
+    >
       <td>
         <div className="row-tight">
           <span
-            data-family={asset.family}
+            data-family={tl ? 'Timeline' : asset.family}
             style={{
               width: 30, height: 30, borderRadius: 8, flex: 'none',
               background: 'linear-gradient(135deg, var(--fam-a), var(--fam-b))',
@@ -108,6 +140,7 @@ export function AssetRow({
               <div style={{ fontWeight: 600 }} className="truncate">{asset.displayName}</div>
               {asset.awaitingReview && <ReviewBadge reason={asset.reviewReason} changes={asset.driveChanges} />}
             </div>
+            {tl && <div className="tl-chip-line"><TimelineChip timeline={tl} /></div>}
             <div className="t-small" style={{ fontSize: 14 }}>
               {asset.songTitle ? `${asset.songTitle} · ${asset.artistName}` : asset.folderName ?? 'Not tied to a song'}
             </div>
@@ -134,10 +167,21 @@ export function AssetRow({
       <td><AvailabilityBadge status={asset.availability.status} /></td>
       <td className="tbl-actions" style={{ width: 1, paddingLeft: 0, paddingRight: 8 }}>
         <div className="row-actions">
+          {mayChoose && (
+            <button
+              type="button"
+              className={`btn btn-sm tl-link-btn ${tl?.linked ? 'btn-secondary' : 'btn-primary'}`}
+              onClick={(e) => { e.stopPropagation(); setLinking(true); }}
+              title="Say which folders or share link its files came from, so what it uses is counted"
+            >
+              <Folder size={13} /> <span className="share-trigger-label">{tl?.linked ? 'Change source' : 'Choose source'}</span>
+            </button>
+          )}
           <ShareButton action={share} name={asset.displayName} />
           <RowMenu actions={actions} label={`Actions for ${asset.displayName}`} />
         </div>
         {dialogs}
+        {linking && <ChooseSourceDialog assetId={asset.assetId} onClose={() => setLinking(false)} />}
       </td>
     </tr>
   );

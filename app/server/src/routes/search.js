@@ -269,7 +269,7 @@ export function runSearch(query, { withFacets = true } = {}) {
   const results = [...base];
 
   const sort = query.sort || (terms.length ? 'relevance' : 'newest');
-  results.sort(SORTERS[sort] || SORTERS.newest);
+  results.sort(typeof sort === 'string' && Object.hasOwn(SORTERS, sort) ? SORTERS[sort] : SORTERS.newest);
 
   // What matched the words but is in the Drive bin or gone from Drive, and so
   // is not a result. The inventory says how many, so "missing" can mean the

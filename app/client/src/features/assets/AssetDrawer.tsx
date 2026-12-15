@@ -11,11 +11,13 @@ import {
 import { RowMenu } from '../../components/RowMenu';
 import { api } from '../../lib/api';
 import { bytes, date, day, duration, relative } from '../../lib/format';
-import { StageChip } from './AssetCard';
+import { StageChip, TimelineChip } from './AssetCard';
+import { ChooseSourceDialog } from '../timelines/SourcePicker';
 import { useAssetActions } from './assetActions';
 import { ShareButton } from '../shares/ShareButton';
 import { LINK_INFO, siteOf } from './links';
 import { Chapters } from './Chapters';
+import { Usage } from './Usage';
 import { isTimed, useDurationStore } from '../../lib/durations';
 import { ACTION_COPY, STATUS_COPY } from '../../lib/assetTypes';
 import { describeChange, ownDescription } from '../../lib/review';
@@ -37,6 +39,7 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
   const [tab, setTab] = useState<Tab>('overview');
   // The player in the preview, once it is on the page: time stamps play through it.
   const [media, setMedia] = useState<HTMLMediaElement | null>(null);
+  const [linking, setLinking] = useState(false);
   const qc = useQueryClient();
   const toast = useToast();
   const can = useSession((s) => s.can);
@@ -224,6 +227,31 @@ export function AssetDrawer({ assetId, onClose }: { assetId: string; onClose: ()
               <AssetPreview asset={asset} onMedia={setMedia} />
 
               {isTimed(asset) && <Chapters asset={asset} media={media} />}
+              {(isTimed(asset) || asset.family === 'Image') && <Usage asset={asset} media={media} />}
+
+              {asset.timeline && (
+                <div className={`note ${asset.timeline.state === 'NEEDS_LINK' ? 'warn' : 'indigo'} tl-note`}>
+                  <div className="grow">
+                    <div style={{ marginBottom: 6 }}><TimelineChip timeline={asset.timeline} /></div>
+                    <b>An editor&rsquo;s timeline</b>
+                    {asset.timeline.kindLabel ? ` (${asset.timeline.kindLabel})` : ''}
+                    {asset.timeline.status === 'PARSED'
+                      ? ` naming ${asset.timeline.refCount} source file${asset.timeline.refCount === 1 ? '' : 's'}. ${asset.timeline.linked
+                        ? `What it uses is counted${asset.timeline.attachedBy === 'same_folder' ? ' — it was attached on its own, because it was put in a shared folder' : ''}.`
+                        : 'Choose the folders or the share link its files came from, so what it uses is counted.'}`
+                      : ' that could not be read.'}
+                    <div className="row-tight" style={{ marginTop: 8, flexWrap: 'wrap' }}>
+                      {asset.timeline.status === 'PARSED' && can('asset:edit') && (
+                        <button className={`btn btn-sm ${asset.timeline.linked ? 'btn-secondary' : 'btn-primary'}`} onClick={() => setLinking(true)}>
+                          <Link2 size={13} /> {asset.timeline.linked ? 'Change source' : 'Choose source'}
+                        </button>
+                      )}
+                      <Link className="btn btn-ghost btn-sm" to={`/timelines?open=${encodeURIComponent(asset.assetId)}`}>Open in Edit timelines</Link>
+                    </div>
+                  </div>
+                  {linking && <ChooseSourceDialog assetId={asset.assetId} onClose={() => setLinking(false)} />}
+                </div>
+              )}
 
               {ownDescription(asset.description) && <p className="t-body" style={{ margin: 0 }}>{asset.description}</p>}
 

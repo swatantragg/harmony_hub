@@ -23,6 +23,7 @@ import { SongDetailPage } from './features/songs/Songs';
 import { DirectoryDetail, DirectoryList } from './features/directory/Directory';
 import { FolderDetail, FolderList } from './features/folders/Folders';
 import { Review } from './features/review/Review';
+import { Timelines } from './features/timelines/Timelines';
 import { ShareManager } from './features/shares/ShareManager';
 import { PublicShare } from './features/share/PublicShare';
 import { StorageHealth } from './features/admin/StorageHealth';
@@ -31,6 +32,7 @@ import { Dedupe } from './features/dedupe/Dedupe';
 import { ActivityLog } from './features/admin/ActivityLog';
 import { Users } from './features/admin/Users';
 import { Help } from './features/help/Help';
+import { EditorGuide } from './features/help/EditorGuide';
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { user, loading } = useSession();
@@ -77,6 +79,8 @@ function App() {
       <Route path="/login" element={<Login />} />
       <Route path="/set-password" element={<RequirePendingPassword><SetPassword /></RequirePendingPassword>} />
       <Route path="/s/:token" element={<PublicShare />} />
+      {/* For editors, who have no account: how to export a timeline. Nothing from the library is on it. */}
+      <Route path="/editor-guide" element={<EditorGuide />} />
 
       <Route element={<RequireAuth><Shell /></RequireAuth>}>
         <Route index element={<Dashboard />} />
@@ -101,6 +105,7 @@ function App() {
         <Route path="help" element={<Help />} />
         <Route path="profile" element={<Profile />} />
         <Route path="review" element={<Review />} />
+        <Route path="timelines" element={<Timelines />} />
         {/* Retired in SK-V6.1.0: files are added in Google Drive and synced in.
             Old bookmarks land on the review list, which links to Drive. */}
         <Route path="upload" element={<Navigate to="/review" replace />} />
