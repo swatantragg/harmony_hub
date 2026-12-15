@@ -143,6 +143,12 @@ export const CONTENT_STAGES = [
   'Edited',
 ];
 
+/** What "Set as final" gives a finished video, and what taking that back leaves it at. */
+export const FINAL_STAGE = 'Final approved assets';
+export const NOT_FINAL_STAGE = 'Edited';
+/** A video at one of these is final: signed off, or signed off and out in the world. */
+export const FINAL_STAGES = [FINAL_STAGE, 'Published / used assets'];
+
 /** A shoot date is a calendar day, written YYYY-MM-DD. */
 export const SHOOT_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 

@@ -1,3 +1,4 @@
+import { useLocation } from 'react-router';
 import { Download, RefreshCw, Sparkles, WifiOff, X } from 'lucide-react';
 import { usePwa } from '../app/pwa';
 import { BUILD_TAG } from '../lib/version';
@@ -23,6 +24,10 @@ export function PwaDock() {
     offline, updateReady, incoming, whatsNew, installable, standalone,
     applyUpdate, dismissWhatsNew, install, dismissInstall,
   } = usePwa();
+  const { pathname } = useLocation();
+
+  // An editor reading the export guide has no account: nothing here is for them.
+  if (pathname === '/editor-guide') return null;
 
   if (offline) {
     return (

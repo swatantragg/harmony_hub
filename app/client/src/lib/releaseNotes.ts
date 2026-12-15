@@ -17,6 +17,21 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: 'V6.4.0',
+    date: '2026-12-15',
+    headline: 'Edit timelines count which videos, audio and pictures went into each edit, and into each final video. One search box everywhere, which also answers questions.',
+    highlights: [
+      'Put an editor’s timeline export beside the finished video in Google Drive — Premiere or Final Cut 7 XML, FCPXML from Final Cut Pro or Resolve, an EDL or OpenTimelineIO — and the library reads it after the next sync and says so at the top of every page. A Premiere project, a Resolve project or an AAF is named, with the export to make instead.',
+      'Say where a timeline’s files came from with Choose source: the folders they are in, the share link they went out on, or both. No link has to be made first. The likely ones are ticked already, and one that holds fewer than half of the files is questioned before it is attached. A timeline dropped into a shared folder attaches itself.',
+      'Every video, audio file and picture has two counts in its window. Usage is the final videos it is in: it goes up when a finished video is set to final, and two versions both set to final are two. Used in edits is every version that used it, final or not. The “i” beside each says so.',
+      'Final is the Content stage: choose Final approved or Published with ⋮ → Edit file, on the finished video or on the timeline file, and every video, audio file and picture in that edit gains one Usage. Set as final on Edit timelines does the same, beside the finished video it found or you chose.',
+      'Files are found by name and length, or by length alone when the editor renamed one. What the library cannot place can be picked by searching for it, marked From outside (stock footage, music), or left out of the counts.',
+      'A video’s or a sound’s window shows the stretches used, solid where final videos use them and light where only edits do. Edit timelines → Most used ranks files and time stamps, for everything or for videos, audio or images alone.',
+      'The search box at the top of every page is now the same one as on Home: names as you type, “and” and “or”, files, folders and screens. On Home the two are one search. ⌘K, Ctrl-K or / puts the cursor in it. Both also answer questions: type “how do I export a timeline from Premiere” and the steps come first.',
+      'How GCloud works starts with Frequently asked questions, among them how to export a timeline from Premiere Pro, DaVinci Resolve, Final Cut Pro, Avid, VEGAS, Filmora, Kdenlive and CapCut. Copy any answer, or send an editor the link to the export guide, which opens without signing in.',
+    ],
+  },
+  {
     version: 'V6.3.1',
     date: '2026-12-10',
     headline: 'Production Stage is now part of Content stage; Format / use and the leftover “Imported” tags are gone; the version reads V6.3.1.',

@@ -177,6 +177,22 @@ export async function sniffBytes(fileId) {
 
 export const DANGEROUS_VERDICTS = new Set(['html', 'executable', 'script']);
 
+/**
+ * A whole small file, read into memory — an edit timeline, a few MB at most.
+ * Stops reading one byte past `maxBytes` and says so, rather than buffering a
+ * file somebody mislabelled.
+ */
+export async function readBytes(fileId, { maxBytes, timeoutMs = 60_000 } = {}) {
+  const res = await downloadResponse(fileId, { signal: AbortSignal.timeout(timeoutMs) });
+  const buffer = await firstBytes(res, maxBytes + 1);
+  if (buffer.length > maxBytes) {
+    const error = new Error(`The file is larger than ${Math.round(maxBytes / 1024 / 1024)} MB.`);
+    error.code = 'TOO_LARGE';
+    throw error;
+  }
+  return buffer;
+}
+
 export function downloadName(displayName, mimeType) {
   if (!isGoogleNative(mimeType)) return displayName;
   const ext = EXPORT_FORMATS[mimeType]?.ext ?? '.pdf';

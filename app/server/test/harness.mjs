@@ -94,8 +94,9 @@ async function seedScratchDb(dbName, seed) {
   }
 }
 
-export async function start({ env = {}, seed = null, port = 8300 + Math.floor(Math.random() * 400) } = {}) {
-  const dbName = `gcloudtest_${Date.now()}_${Math.floor(Math.random() * 1e5)}`;
+export async function start({
+  env = {}, seed = null, port = 8300 + Math.floor(Math.random() * 400), dbName = `gcloudtest_${Date.now()}_${Math.floor(Math.random() * 1e5)}`,
+} = {}) {
   await seedScratchDb(dbName, seed);
 
   child = spawn(process.execPath, [SERVER], {
@@ -162,6 +163,8 @@ export async function start({ env = {}, seed = null, port = 8300 + Math.floor(Ma
     };
     child.stdout.on('data', onData);
     child.stderr.on('data', onData);
+    // SHOW_SERVER=1 prints what the server logs: the stack behind a 500.
+    if (process.env.SHOW_SERVER) child.stderr.pipe(process.stderr);
     child.once('exit', (code) => reject(new Error(`server exited early (${code})\n${out.slice(-4000)}`)));
     // Unref'd: a pending timer keeps the test process alive, and this one used
     // to hold every file open for the full minute after its tests had finished.
@@ -209,16 +212,26 @@ async function dropScratchDb(dbName) {
   }
 }
 
+async function stopServer() {
+  if (!child) return;
+  child.kill('SIGTERM');
+  await Promise.race([once(child, 'exit'), new Promise((r) => { setTimeout(r, 5000); })]);
+  child.kill('SIGKILL');
+  child = null;
+}
+
 export async function stop() {
   const dbName = currentDb;
   currentDb = null;
-  if (child) {
-    child.kill('SIGTERM');
-    await Promise.race([once(child, 'exit'), new Promise((r) => { setTimeout(r, 5000); })]);
-    child.kill('SIGKILL');
-    child = null;
-  }
+  await stopServer();
   await dropScratchDb(dbName);
+}
+
+/** Stops the server and starts another on the same database: what a deploy does. Sign in again afterwards. */
+export async function restart(options = {}) {
+  const dbName = currentDb;
+  await stopServer();
+  return start({ ...options, dbName });
 }
 
 // ── A tiny client that keeps cookies, like a browser does ────────────────────

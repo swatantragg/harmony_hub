@@ -1,3 +1,4 @@
+import './util/async-routes.js';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -20,7 +21,8 @@ import { seed } from './seed.js';
 import { ensureAccounts } from './services/accounts.js';
 import * as storage from './services/storage.js';
 import { runReconciliation } from './services/reconcile.js';
-import { freshen, primeSyncState, setHistoryRecorder, startAutoSync, syncState } from './services/sync.js';
+import { freshen, primeSyncState, setAfterSync, setHistoryRecorder, startAutoSync, syncState } from './services/sync.js';
+import { scanPending as scanTimelines } from './services/timeline-scan.js';
 import { recordRun } from './services/sync-history.js';
 
 import {
@@ -47,6 +49,7 @@ import { adminRouter, notificationsRouter } from './routes/admin.js';
 import { dashboardRouter } from './routes/dashboard.js';
 import { dedupeRouter } from './routes/dedupe.js';
 import { filesRouter } from './routes/files.js';
+import { timelinesRouter, usageRouter } from './routes/timelines.js';
 import { clearLeftovers as clearClipLeftovers } from './services/clips.js';
 
 const app = express();
@@ -127,7 +130,10 @@ app.use(
   }),
 );
 
-app.use(express.json({ limit: '1mb' }));
+// Keys that change what an object *is* are dropped as a body is read. Nothing here
+// sends them; { toString: 1 } in place of a name makes every String() of it throw.
+const NOT_A_FIELD = new Set(['toString', 'valueOf', 'toJSON', '__proto__', 'constructor', 'prototype']);
+app.use(express.json({ limit: '1mb', reviver: (key, value) => (NOT_A_FIELD.has(key) ? undefined : value) }));
 
 const tooMany = (detail) => ({
   type: 'https://gcloud.internal/problems/rate-limited',
@@ -283,7 +289,7 @@ app.use('/api/auth/google', rateLimit({
 // Deliberately not on /api/assets: downloads and previews live there and must
 // never wait on Drive. Every screen that *lists* the library is covered.
 app.use(
-  ['/api/dashboard', '/api/folders', '/api/search', '/api/songs', '/api/artists', '/api/review'],
+  ['/api/dashboard', '/api/folders', '/api/search', '/api/songs', '/api/artists', '/api/review', '/api/timelines'],
   freshen,
 );
 
@@ -309,6 +315,8 @@ app.use('/api/shares', sharesRouter);
 app.use('/api/s/:token', sharePasscodeIpLimiter, shareTokenLimiter);
 app.use('/api/s', publicShareRouter);
 app.use('/api/dedupe', dedupeRouter);
+app.use('/api/timelines', timelinesRouter);
+app.use('/api/usage', usageRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/notifications', notificationsRouter);
 
@@ -373,7 +381,12 @@ if (fs.existsSync(clientDist)) {
   });
 }
 
-app.use((err, req, res, _next) => {
+app.use((err, req, res, next) => {
+  // Part of the answer has gone out already, a download say: all that is left is to break it off.
+  if (res.headersSent) {
+    console.error(`[error] ${req.method} ${req.originalUrl}, after it had begun to answer`, err);
+    return next(err);
+  }
   const status = err.status || err.statusCode || 500;
   if (status >= 500) {
     const ref = crypto.randomUUID().slice(0, 8);
@@ -509,6 +522,10 @@ async function main() {
   // Every run that changed something, or that somebody asked for, is kept with
   // the files it touched — the history behind "Last synced" in the top bar.
   setHistoryRecorder(recordRun);
+  // Edit timelines that arrived with a sync are read right after it; any left
+  // from before a restart are read shortly after boot.
+  setAfterSync(() => scanTimelines());
+  setTimeout(() => { scanTimelines().catch(() => null); }, 30_000).unref();
   primeSyncState().catch(() => null);
   const stopAutoSync = startAutoSync();
   const sync = syncState();

@@ -17,6 +17,7 @@ for (const k of [
 }
 globalThis.window.matchMedia = () => ({ matches: false, media: '', addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
 dom.window.Element.prototype.scrollIntoView = function scrollIntoView() {};
+dom.window.scrollTo = () => {};
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 
@@ -167,6 +168,12 @@ const FIXTURES = {
 };
 
 FIXTURES['/assets/a1'] = asset;
+// V6.4.0: every file's window asks for its usage, and the shell for timelines that arrived.
+FIXTURES['/usage'] = {
+  assetId: 'a1', family: 'Audio', still: false, durationSec: 120, usage: 0, edits: 0, timelines: 0, editsWithoutRanges: 0,
+  finalSec: 0, usedSec: 0, segments: [], peak: 0, peakFinals: 0, chapters: [], hotZones: [], linkDownloads: 0, versions: [],
+};
+FIXTURES['/timelines'] = { data: [], total: 0, counts: {} };
 const fromDrive = {
   ...asset, assetId: 'a2', displayName: 'dropped-in-drive.mp3', tags: ['Imported'],
   origin: 'DRIVE', reviewedAt: null, awaitingReview: true,
@@ -1607,16 +1614,16 @@ check('the version is in the sidebar', foot?.querySelector('.build-tag')?.textCo
 check('just above whoever is signed in',
   !!foot && foot.firstElementChild?.classList.contains('build-tag') && /Test Admin/.test(foot.lastElementChild?.textContent ?? ''));
 check('and no longer at the foot of the page', !document.querySelector('.main > footer'));
-check('the version is the next one, without SK', BUILD_TAG === 'V6.3.1', BUILD_TAG);
+check('the version is the next one, without SK', BUILD_TAG === 'V6.4.0', BUILD_TAG);
 const versionBtn = foot?.querySelector('button.build-tag');
 check('the version is a button', !!versionBtn && versionBtn.getAttribute('aria-haspopup') === 'dialog');
 await press(versionBtn, 'version');
 const versionDialog = document.querySelector('.modal[aria-label="What’s new"]');
 check('clicking it opens What’s new', !!versionDialog);
-check('naming this version and its day', /V6\.3\.1/.test(versionDialog?.querySelector('.modal-head')?.textContent ?? ''), versionDialog?.querySelector('.modal-head')?.textContent);
+check('naming this version and its day', /V6\.4\.0/.test(versionDialog?.querySelector('.modal-head')?.textContent ?? ''), versionDialog?.querySelector('.modal-head')?.textContent);
 check('with what this version changed', /In this version/.test(versionDialog?.textContent ?? '') && versionDialog.querySelectorAll('section:first-of-type .version-notes li').length > 0);
 const earlierVersions = [...(versionDialog?.querySelectorAll('details.version-earlier summary .version-tag') ?? [])].map((n) => n.textContent);
-check('and every version before it, folded', earlierVersions[0] === 'V6.3.0' && earlierVersions.includes('V6.0.0') && !earlierVersions.includes('V6.3.1')
+check('and every version before it, folded', earlierVersions[0] === 'V6.3.1' && earlierVersions.includes('V6.0.0') && !earlierVersions.includes('V6.4.0')
   && !earlierVersions.some((v) => v.startsWith('SK')), earlierVersions.slice(0, 4).join());
 await act(async () => { document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
 check('Escape closes it', !document.querySelector('.modal[aria-label="What’s new"]'));
@@ -2205,6 +2212,287 @@ console.log('\nShare links ⋮ menu');
   delete FIXTURES['/shares'];
   delete FIXTURES['/shares/live1/contents'];
 }
+// ── V6.4.0: an edit timeline, wherever it shows ─────────────────────────────
+console.log('\nEdit timelines, from a file list');
+{
+  const { Usage } = await server.ssrLoadModule('/src/features/assets/Usage.tsx');
+  const { TimelinePrompt } = await server.ssrLoadModule('/src/components/TimelinePrompt.tsx');
+  const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const tlBadge = { status: 'PARSED', state: 'NEEDS_LINK', stateLabel: 'Needs its source', kind: 'fcp7_xml', kindLabel: 'Premiere / Final Cut 7 XML', linked: false, attachedBy: null, refCount: 3 };
+  const tlAsset = { ...asset, assetId: 't1', displayName: 'Demo Promo v1.xml', family: 'Document', type: 'Document', durationSec: null, timeline: tlBadge };
+  const summary = {
+    assetId: 't1', displayName: 'Demo Promo v1.xml', folderId: 'fo1', folderName: 'Editor Returns', kind: 'fcp7_xml', kindLabel: 'Premiere / Final Cut 7 XML',
+    sequenceName: 'Demo Promo v1', state: 'NEEDS_LINK', stateLabel: 'Needs its source', problem: null, refCount: 3, clipCount: 5, shareIds: [], links: [],
+    folderIds: [], folders: [], hasSources: false, output: null,
+    stats: null, deliverableId: 't1', supersededBy: null, outputAssetId: null, arrivedAt: new Date().toISOString(), scannedAt: new Date().toISOString(),
+    revisedAt: null, linkedAt: null, linkedByName: null, attachedBy: null,
+  };
+  const demoLink = { shareId: 'sDemo', name: 'Demo', target: 'FOLDER', audience: 'PUBLIC', recipients: [], createdAt: null, createdByName: null, live: true, revoked: false, fileCount: 3, covers: 3, sameFolder: false };
+  const detail = {
+    timeline: summary, fps: 25, refs: null, stats: null,
+    suggestions: {
+      totalRefs: 3, coveredRefs: 3, coveredByFolders: 3, recommended: ['sDemo'], links: [demoLink],
+      recommendedFolders: ['fo3'], folders: [{ folderId: 'fo3', name: '2024', path: 'Masters / 2024', fileCount: 4, covers: 3 }],
+      pick: { folderIds: ['fo3'], shareIds: [] },
+    },
+    preview: null, mayLink: true, lowMatch: 0.5, output: null, deliveryFiles: [], versions: [], otherTimelines: [], deliverableManual: false,
+  };
+  const stats = { total: 3, matched: 3, ambiguous: 0, unmatched: 0, external: 0, ignored: 0, candidates: 3, matchRate: 1, foundRate: 1 };
+  let finVideo = { assetId: 'o9', name: 'Teaser v1.mp4', stage: 'Edited', final: false, deleted: false };
+  let ownFinal = false; // set on the timeline file itself, with no finished video here
+  const ownDetail = () => ({ ...detail, suggestions: null, timeline: { ...summary, assetId: 'tOwn', displayName: 'Social Cut.edl', state: 'LINKED', hasSources: true, folderIds: ['fo3'], stage: ownFinal ? 'Final approved assets' : null, final: ownFinal } });
+  const finDetail = { ...detail, timeline: { ...summary, assetId: 'tFin', displayName: 'Teaser v1.xml', state: 'LINKED', hasSources: true, folderIds: ['fo3'] }, suggestions: null };
+  const before = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const path = String(url).replace(/^.*\/api/, '').split('?')[0];
+    const method = init.method || 'GET';
+    const body = init.body ? JSON.parse(init.body) : null;
+    if (path === '/timelines/t1' && method === 'GET') return json(detail);
+    if (/^\/timelines\/(t1|tFin|tOwn)\/preview$/.test(path)) return json({ ...body, refs: [], stats, lowMatch: 0.5 });
+    if (path === '/timelines/t1/sources' && method === 'PUT') {
+      calls.push({ method, path, raw: String(url), body });
+      return json({ ...detail, timeline: { ...summary, state: 'LINKED', hasSources: true, shareIds: body.shareIds, folderIds: body.folderIds } });
+    }
+    if (path === '/timelines/tFin' && method === 'GET') return json({ ...finDetail, timeline: { ...finDetail.timeline, output: finVideo }, output: finVideo });
+    if (path === '/timelines/tFin/final' && method === 'PUT') {
+      calls.push({ method, path, raw: String(url), body });
+      finVideo = { ...finVideo, final: body.final, stage: body.final ? 'Final approved assets' : 'Edited' };
+      return json({ ...finDetail, timeline: { ...finDetail.timeline, output: finVideo }, output: finVideo });
+    }
+    if (path === '/timelines/tOwn' && method === 'GET') return json(ownDetail());
+    if (path === '/timelines/tOwn/final' && method === 'PUT') {
+      calls.push({ method, path, raw: String(url), body });
+      ownFinal = body.final;
+      return json(ownDetail());
+    }
+    if (path === '/timelines/tFin/output' && method === 'PUT') {
+      calls.push({ method, path, raw: String(url), body });
+      return json({ ...finDetail, output: finVideo });
+    }
+    if (path === '/timelines' && method === 'GET') return json({ data: [summary], total: 1, counts: { NEEDS_LINK: 1 } });
+    if (path === '/shares' && method === 'GET') return json({ data: [{ _id: 'sDemo', targetName: 'Demo', fileCount: 3 }, { _id: 'sApp', targetName: 'App Demo', fileCount: 2 }] });
+    if (path === '/usage/assets/a1') {
+      return json({
+        ...FIXTURES['/usage'], usage: 1, edits: 3, timelines: 3, finalSec: 6, usedSec: 10, peak: 2, peakFinals: 1,
+        segments: [{ startSec: 0, endSec: 3, count: 1, finals: 0 }, { startSec: 3, endSec: 9, count: 2, finals: 1 }],
+        versions: [
+          { versionKey: 'v2', timelineAssetId: 't2', timelineName: 'Demo Promo v2.xml', kind: 'fcp7_xml', kindLabel: 'XML', deliverableId: 'd1', output: { assetId: 'o2', name: 'Demo Promo v2.webm', stage: 'Final approved assets', final: true, deleted: false }, final: true, arrivedAt: null, versionNo: 2, versionCount: 2, ranges: [[3, 9]], rangeKnown: true, rangeProblem: null, methods: ['name'] },
+          { versionKey: 'v1', timelineAssetId: 't1', timelineName: 'Demo Promo v1.xml', kind: 'fcp7_xml', kindLabel: 'XML', deliverableId: 'd1', output: { assetId: 'o1', name: 'Demo Promo v1.webm', stage: 'Edited', final: false, deleted: false }, final: false, arrivedAt: null, versionNo: 1, versionCount: 2, ranges: [[3, 9]], rangeKnown: true, rangeProblem: null, methods: ['name'] },
+          { versionKey: 'v3', timelineAssetId: 't3', timelineName: 'Social Cut.edl', kind: 'edl', kindLabel: 'EDL', deliverableId: 'd2', output: null, final: false, arrivedAt: null, versionNo: 1, versionCount: 1, ranges: [[0, 4]], rangeKnown: true, rangeProblem: null, methods: ['name'] },
+        ],
+      });
+    }
+    return before(url, init);
+  };
+
+  await mount(el(AssetList, { assets: [tlAsset, asset], onOpen: () => { failures.push('Choose source opened the file instead of the source picker'); } }));
+  const tlRow = [...document.querySelectorAll('.tbl tbody tr')].find((r) => /Demo Promo v1\.xml/.test(r.textContent));
+  check('a timeline’s row is coloured by where it stands', tlRow?.classList.contains('tl-row') && tlRow?.dataset.tlState === 'NEEDS_LINK', tlRow?.className);
+  check('and says so in words', /Edit timeline · Needs its source/.test(tlRow?.querySelector('.tl-chip')?.textContent ?? ''), tlRow?.querySelector('.tl-chip')?.textContent);
+  const plainRow = [...document.querySelectorAll('.tbl tbody tr')].find((r) => /track_1\.wav/.test(r.textContent));
+  check('an ordinary file is not', !plainRow?.classList.contains('tl-row') && !plainRow?.querySelector('.tl-link-btn'));
+  const chooseBtn = tlRow?.querySelector('.row-actions .tl-link-btn');
+  check('Choose source sits on the row, before Share', /Choose source/.test(chooseBtn?.textContent ?? '') && chooseBtn?.nextElementSibling?.classList.contains('row-share-trigger'));
+  await press(chooseBtn, 'Choose source');
+  await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+  check('it opens the source picker right there', modalTitle() === 'Where did its files come from?', modalTitle());
+  const picks = () => [...document.querySelectorAll('.modal .link-pick')];
+  const pickOf = (name) => picks().find((l) => l.querySelector('b')?.textContent === name);
+  const tabOf = (re) => [...document.querySelectorAll('.modal .seg button')].find((b) => re.test(b.textContent));
+  check('on folders, with the one that holds its files ticked', tabOf(/Folders/)?.getAttribute('aria-selected') === 'true' && pickOf('2024')?.querySelector('input')?.checked === true);
+  check('saying how many of its files are there', /3 of 3 files/.test(pickOf('2024')?.textContent ?? ''), pickOf('2024')?.textContent);
+  check('and every other folder to choose', pickOf('Artwork')?.querySelector('input')?.checked === false && pickOf('Masters')?.querySelector('input')?.checked === false);
+  await press(tabOf(/Share links/), 'Share links tab');
+  check('share links are the other tab, the suggested one first', /Suggested/.test(pickOf('Demo')?.textContent ?? '') && pickOf('Demo')?.querySelector('input')?.checked === false);
+  await act(async () => { pickOf('App Demo').querySelector('input').click(); });
+  check('folders and links can be mixed', [...document.querySelectorAll('.modal [aria-label="Chosen"] .chip')].map((c) => c.textContent.trim()).join() === '2024,App Demo');
+  const attachBtn = [...document.querySelectorAll('.modal-foot .btn')].find((b) => /Attach 1 folder and 1 link/.test(b.textContent));
+  await press(attachBtn, 'Attach 1 folder and 1 link');
+  const put = calls.filter((c) => c.method === 'PUT' && c.path === '/timelines/t1/sources').at(-1);
+  check('Attach sends both', JSON.stringify([put?.body?.folderIds, put?.body?.shareIds]) === '[["fo3"],["sApp"]]', JSON.stringify(put?.body));
+  check('and the picker closes', !document.querySelector('.modal'));
+
+  console.log('\nThe prompt when a timeline arrives');
+  localStorage.removeItem('gcloud.timelines.seen');
+  await mount(el(TimelinePrompt, { hidden: false }));
+  await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+  const prompt = document.querySelector('.tl-prompt');
+  check('it says a timeline arrived and needs its source', /1 edit timeline arrived/.test(prompt?.textContent ?? ''), prompt?.textContent?.slice(0, 120));
+  check('naming it and where it is', /Demo Promo v1\.xml/.test(prompt?.textContent ?? '') && /in Editor Returns/.test(prompt?.textContent ?? ''));
+  const promptBtns = [...(prompt?.querySelectorAll('button') ?? [])].map((b) => b.textContent.trim());
+  check('with Choose source and Not now', promptBtns.includes('Choose source') && promptBtns.includes('Not now'), promptBtns.join(', '));
+  await press([...prompt.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Choose source'), 'prompt Choose source');
+  await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+  check('Choose source opens the picker from the prompt', modalTitle() === 'Where did its files come from?', modalTitle());
+  await press([...document.querySelectorAll('.modal-foot .btn')].find((b) => /Not now/.test(b.textContent)), 'picker Not now');
+  await press([...document.querySelector('.tl-prompt').querySelectorAll('button')].find((b) => b.textContent.trim() === 'Not now'), 'prompt Not now');
+  check('Not now puts it away', !document.querySelector('.tl-prompt'));
+  check('and remembers it on this device', /t1/.test(localStorage.getItem('gcloud.timelines.seen') ?? ''));
+  await mount(el(TimelinePrompt, { hidden: true }));
+  check('it stays off Edit timelines itself', !document.querySelector('.tl-prompt'));
+
+  console.log('\nThe finished video');
+  const { ChooseSourceDialog } = await server.ssrLoadModule('/src/features/timelines/SourcePicker.tsx');
+  await mount(el(ChooseSourceDialog, { assetId: 'tFin', onClose: () => {} }));
+  const finished = () => document.querySelector('.finished-video');
+  check('a timeline names the video it became', /Teaser v1\.mp4/.test(finished()?.textContent ?? '') && /Not final yet/.test(finished()?.textContent ?? ''), finished()?.textContent);
+  await press([...finished().querySelectorAll('button')].find((b) => /Set as final/.test(b.textContent)), 'Set as final');
+  await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+  const fin = calls.filter((c) => c.path === '/timelines/tFin/final').at(-1);
+  check('Set as final says so to the server', fin?.body?.final === true, JSON.stringify(fin?.body));
+  check('and it reads Final at once', /Final — counted in Usage/.test(finished()?.textContent ?? ''), finished()?.textContent);
+  await press([...finished().querySelectorAll('button')].find((b) => /^Change$/.test(b.textContent)), 'Change');
+  check('another video can be searched for', !!finished().querySelector('.file-picker input'));
+
+  await mount(el(ChooseSourceDialog, { assetId: 'tOwn', onClose: () => {} }));
+  const button = (re) => [...finished().querySelectorAll('button')].find((b) => re.test(b.textContent));
+  check('with no finished video it can still be set to final', /Not chosen/.test(finished()?.textContent ?? '') && !!button(/Set as final/) && !!button(/Choose the video/), finished()?.textContent);
+  await press(button(/Set as final/), 'Set as final');
+  await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+  check('and then says where that was set', /Final by the timeline file.s Content stage — counted in Usage/.test(finished()?.textContent ?? ''), finished()?.textContent);
+  await press(button(/^Not final$/), 'Not final');
+  await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+  check('and it can be taken back', calls.filter((c) => c.path === '/timelines/tOwn/final').map((c) => c.body.final).join() === 'true,false' && /Not final yet/.test(finished()?.textContent ?? ''), finished()?.textContent);
+
+  console.log('\nContent stage of a timeline, in Edit details');
+  const stageHint = () => [...document.querySelectorAll('.modal .hint[role="status"]')].map((h) => h.textContent).find((t) => /Usage|source/.test(t)) ?? '';
+  const pickStage = async (name) => {
+    await press(document.querySelector('.modal [aria-label="Content stage"]'), 'Content stage');
+    await press([...document.querySelectorAll('.select-menu .select-option')].find((o) => o.textContent.trim() === name), name);
+  };
+  for (const [linked, want] of [[true, /^Adds one Usage to every video, audio file and picture/], [false, /Counts once this timeline has its source/]]) {
+    await mount(el(EditMetadataDialog, { asset: { ...tlAsset, contentStage: null, tags: ['Audio'], timeline: { ...tlBadge, linked } }, onClose: () => {} }));
+    await act(async () => { await new Promise((r) => setTimeout(r, 40)); });
+    check(`${linked ? 'attached' : 'not attached'}: nothing is said before a stage is chosen`, stageHint() === '', stageHint());
+    for (const stage of ['Final approved assets', 'Published / used assets']) {
+      await pickStage(stage);
+      check(`${linked ? 'attached' : 'not attached'}, ${stage}: says what it does to Usage`, want.test(stageHint()), stageHint());
+    }
+    await pickStage('In Editing');
+    check('another stage says nothing about Usage', stageHint() === '', stageHint());
+  }
+  await mount(el(EditMetadataDialog, { asset: { ...fromDrive, contentStage: 'Final approved assets', tags: ['Audio'] }, onClose: () => {} }));
+  check('nor does a file that is not a timeline', stageHint() === '', stageHint());
+
+  console.log('\nUsage, and Used in edits');
+  await mount(el(Usage, { asset, media: null }));
+  await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+  const counts = [...document.querySelectorAll('.usage-count')].map((c) => [c.querySelector('.usage-count-k')?.textContent, c.querySelector('.usage-count-n')?.textContent].join(' '));
+  check('a source has two counts', counts.join(' | ') === 'Usage 1 | Used in edits 3', counts.join(' | '));
+  const usageText = document.querySelector('.usage')?.textContent ?? '';
+  check('every version is listed by its video', /The edits it is in · 3/.test(usageText) && /Demo Promo v2\.webm/.test(usageText) && /Demo Promo v1\.webm/.test(usageText) && /version 1 of 2/.test(usageText), usageText.slice(0, 200));
+  const finalsShown = [...document.querySelectorAll('.usage-final')].filter((l) => l.querySelector('.badge[data-tone="ok"]')).map((l) => l.querySelector('.link-btn')?.textContent);
+  check('only the final one is marked Final', finalsShown.join() === 'Demo Promo v2.webm', finalsShown.join());
+  check('an edit with no finished video goes by its timeline', /Social Cut\.edl/.test(usageText) && /finished video not chosen yet/.test(usageText));
+  check('the strip tells final from edits only', document.querySelectorAll('.usage-seg').length === 2 && document.querySelectorAll('.usage-seg.draft').length === 1);
+  check('downloads are not part of it', !/download/i.test(usageText));
+  await press(document.querySelector('.info-tip[aria-label="About Usage"]'), 'About Usage');
+  check('the “i” on Usage explains final', /set to final/.test(document.querySelector('.info-pop')?.textContent ?? ''), document.querySelector('.info-pop')?.textContent);
+
+  globalThis.fetch = before;
+}
+
+// ── V6.4.0: the same search box everywhere, and it answers questions ─────────
+console.log('\nThe search box at the top, and questions');
+{
+  const { Help } = await server.ssrLoadModule('/src/features/help/Help.tsx');
+  const { EditorGuide } = await server.ssrLoadModule('/src/features/help/EditorGuide.tsx');
+  const { findAnswers } = await server.ssrLoadModule('/src/lib/faq.ts');
+  const before = globalThis.fetch;
+  globalThis.fetch = async (url, init = {}) => {
+    const path = String(url).replace(/^.*\/api/, '').split('?')[0];
+    const json = (b) => new Response(JSON.stringify(b), { status: 200, headers: { 'content-type': 'application/json' } });
+    if (path === '/search/suggest') return json({ suggestions: [{ kind: 'artist', name: 'Raju Singh', section: 'Artist', fileCount: 6, together: null }], with: [] });
+    if (path === '/search/quick') return json({ assets: [{ assetId: 'a1', displayName: 'raju_take.wav', type: 'Master Audio', family: 'Audio', songTitle: 'Masters', status: 'AVAILABLE' }], tags: [], folders: [{ _id: 'fo1', name: 'Raju shoot', tags: [], assetCount: 4 }], songs: [], artists: [] });
+    return before(url, init);
+  };
+  const app = async (path) => {
+    if (root) { await act(async () => { root.unmount(); }); }
+    document.body.innerHTML = '<div id="root"></div>';
+    root = createRoot(document.getElementById('root'));
+    await act(async () => {
+      root.render(el(QueryClientProvider, { client: qc }, el(ToastHost, null,
+        el(MemoryRouter, { initialEntries: [path] }, el(Where), el(Routes, null,
+          el(Route, { element: el(Shell) },
+            el(Route, { path: '/', element: el(Dashboard) }),
+            el(Route, { path: '/help', element: el(Help) }),
+            el(Route, { path: '/folders', element: el('div', { className: 'page' }, 'Folders page') })))))));
+    });
+    await act(async () => { await new Promise((r) => setTimeout(r, 120)); });
+  };
+  const wait = (ms) => act(async () => { await new Promise((r) => setTimeout(r, ms)); });
+  const topBox = () => document.querySelector('.topbar .topbar-search input');
+  const homeBox = () => document.querySelector('.home-search input');
+  const type = async (input, value, ms = 220) => {
+    await act(async () => {
+      input.focus();
+      Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(input, value);
+      input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+    });
+    // In steps: act holds back what a timer sets until it ends, and the next timer waits on that.
+    for (let left = ms; left > 0; left -= 80) await wait(80);
+  };
+  const key = async (node, name, extra = {}) => {
+    await act(async () => { node.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...extra })); });
+    await wait(40);
+  };
+  const groups = (box) => [...box.closest('.suggest-wrap').querySelectorAll('.suggest-head')].map((h) => h.textContent);
+  const lines = (box) => [...box.closest('.suggest-wrap').querySelectorAll('.suggest-item')].map((h) => h.querySelector('.suggest-name').textContent);
+
+  await app('/folders');
+  check('the top bar has a search box, on every page', !!topBox());
+  await key(document.body, 'k', { ctrlKey: true });
+  check('Ctrl-K puts the cursor in it', document.activeElement === topBox());
+  await type(topBox(), 'raju', 300);
+  check('it offers names, files and folders', groups(topBox()).join() === 'Suggestions,Files,Folders', groups(topBox()).join());
+  check('the names are the ones Home offers', lines(topBox()).join() === 'Raju Singh,raju_take.wav,Raju shoot', lines(topBox()).join());
+  await key(topBox(), 'Enter');
+  await wait(120);
+  check('Enter shows the results on Home', document.body.dataset.where === '/?q=raju', document.body.dataset.where);
+  check('Home’s own box has the same words', homeBox()?.value === 'raju' && topBox().value === 'raju', `${homeBox()?.value} / ${topBox().value}`);
+  check('both say the same thing when empty', homeBox().placeholder === topBox().placeholder, topBox().placeholder);
+  await type(topBox(), 'raju singh', 420);
+  check('typing at the top changes Home’s search', homeBox().value === 'raju singh' && /q=raju\+singh/.test(document.body.dataset.where), document.body.dataset.where);
+  await type(homeBox(), 'sonu', 420);
+  check('and typing on Home changes the top', topBox().value === 'sonu', topBox().value);
+
+  await type(homeBox(), 'how do i edport the timelein from premiere', 420);
+  check('a question is answered above the files, slips and all', /How do I export the timeline from Premiere Pro/.test(document.querySelector('.search-answer h2')?.textContent ?? ''), document.querySelector('.search-answer')?.textContent?.slice(0, 80));
+  check('with the steps', /Final Cut Pro XML/.test(document.querySelector('.search-answer ol')?.textContent ?? ''));
+  check('and first under the box', groups(homeBox())[0] === 'Answers', groups(homeBox()).join());
+
+  await app('/folders');
+  await type(topBox(), 'can I delete a file after it was used?', 300);
+  await key(topBox(), 'Enter');
+  await wait(120);
+  check('Enter on a question opens its answer', document.body.dataset.where === '/help?faq=delete-used', document.body.dataset.where);
+  check('opened there, and only that one', document.querySelectorAll('.faq-item.open').length === 1 && document.querySelector('.faq-item.open')?.id === 'faq-delete-used');
+  check('the top box is empty again', topBox().value === '', topBox().value);
+  await type(topBox(), 'share l', 300);
+  const go = [...topBox().closest('.suggest-wrap').querySelectorAll('.suggest-item[data-group="screens"]')];
+  check('screens are offered by name', go.some((g) => /Share links/.test(g.textContent)), lines(topBox()).join());
+
+  await app('/help');
+  const heads = [...document.querySelectorAll('.faq-group h3')].map((h) => h.textContent);
+  check('How GCloud works has the questions, exporting first', /Exporting the timeline/.test(heads[0] ?? '') && heads.length === 5, heads.join(' | '));
+  const qs = [...document.querySelectorAll('.faq-q')].map((b) => b.textContent);
+  check('with each editing app', ['Premiere Pro', 'DaVinci Resolve', 'Final Cut Pro', 'Avid Media Composer', 'VEGAS Pro', 'Filmora', 'Kdenlive', 'CapCut'].every((a) => qs.some((q) => q.includes(a))));
+  let copied = '';
+  Object.defineProperty(globalThis.navigator, 'clipboard', { value: { writeText: async (t) => { copied = t; } }, configurable: true });
+  await press([...document.querySelectorAll('.faq-group-head button')].find((b) => /Copy link to the guide/.test(b.textContent)), 'Copy link to the guide');
+  check('the guide’s link can be copied for an editor', /#\/editor-guide$/.test(copied), copied);
+  await press([...document.querySelectorAll('.faq-group-head button')].find((b) => /Copy as text/.test(b.textContent)), 'Copy as text');
+  check('or all of it as text', /DaVinci Resolve/.test(copied) && /Promo v1\.xml/.test(copied));
+
+  await mount(el(EditorGuide), '/?app=export-resolve');
+  check('the editor’s page opens at one app', document.querySelector('.editor-guide .chip.on')?.textContent === 'DaVinci Resolve' && /File → Export → Timeline/.test(document.querySelector('.editor-guide')?.textContent ?? ''));
+  await press([...document.querySelectorAll('.editor-guide .chip')].find((c) => /Premiere/.test(c.textContent)), 'Premiere Pro');
+  check('and changes to another', /File → Export → Final Cut Pro XML/.test(document.querySelector('.editor-guide')?.textContent ?? ''));
+
+  check('names and everyday words bring up no help', ['raju singh', 'dil se reels', 'final video', 'how deep is your love', 'track_1.wav'].every((q) => findAnswers(q).length === 0));
+  globalThis.fetch = before;
+}
+
 await act(async () => { root.unmount(); });
 console.error = origError;
 const real = errors.filter((e) => !/not wrapped in act|ReactDOMTestUtils/.test(e));

@@ -11,6 +11,7 @@ import { LIMITS, str } from '../util/validate.js';
 import { hasExpired, neverExpires } from '../util/shares.js';
 import { fileListed } from '../services/listing.js';
 import { folderPaths } from '../services/folder-paths.js';
+import { recordDownloads, refreshManifest } from '../services/share-manifest.js';
 
 export const sharesRouter = express.Router();
 export const publicShareRouter = express.Router();
@@ -73,6 +74,9 @@ const decorate = (s) => ({
   passcodeHash: undefined,
   // A selection's list of files can run to hundreds; GET /:id/contents has it.
   items: undefined,
+  // The dated record of every file the link has carried (services/share-manifest.js).
+  manifest: undefined,
+  manifestFiles: s.manifest ? s.manifest.entries.length : null,
   hasPasscode: Boolean(s.passcodeHash),
   recipients: (s.recipients || []).map((r) => publicRecipient(r, (t) => `${APP_ORIGIN}/#/s/${t}`)),
   ...shareKind(s),
@@ -388,6 +392,8 @@ sharesRouter.post('/', requires('share:create'), async (req, res) => {
   }
 
   db.shares.unshift(share);
+  // What the link carries from this moment, dated — the record edits are matched against.
+  refreshManifest(share);
   persist();
   record(req, {
     action: 'SHARE_CREATE', entity: 'share', entityId: share._id,
@@ -636,7 +642,12 @@ sharesRouter.patch('/:id', requires('share:create'), async (req, res) => {
     changed.push('name');
   }
 
-  if (changed.length === 0) return res.json(decorate(share));
+  // Files added to or taken off the link are dated now, whatever else changed.
+  const manifestChanged = refreshManifest(share);
+  if (changed.length === 0) {
+    if (manifestChanged) persist();
+    return res.json(decorate(share));
+  }
   share.updatedAt = new Date().toISOString();
   share.updatedByName = req.user.name;
   persist();
@@ -716,6 +727,8 @@ sharesRouter.post('/:id/recipients', requires('share:create'), (req, res) => {
 sharesRouter.delete('/:id', requires('share:revoke'), (req, res) => {
   const share = db.shares.find((s) => s._id === req.params.id);
   if (!share) return problem(res, 404, 'Not Found', 'No share with that id.');
+  // The last look at what it carried: after this the manifest is frozen.
+  refreshManifest(share);
   share.revokedAt = new Date().toISOString();
   persist();
   record(req, {
@@ -934,6 +947,8 @@ publicShareRouter.get('/:token', optionalAuthenticate, async (req, res) => {
     recipient.lastAccessedAt = at;
     recipient.accessCount = Number(recipient.accessCount ?? 0) + 1;
   }
+  // Opening the link is when a folder link's contents matter: date what changed.
+  refreshManifest(share, { now: at });
   if (share.target === 'BUNDLE') {
     const rows = bundleRows(share).filter(({ asset }) => !asset.deletedAt);
     await storage.verifyAssets(rows.map((r) => r.asset));
@@ -1047,6 +1062,8 @@ publicShareRouter.post('/:token/download', optionalAuthenticate, async (req, res
     persist();
     return problem(res, 429, 'Too Many Requests', 'This link has reached its download limit.');
   }
+  // Per file, for "downloaded but never used" beside the clip usage.
+  recordDownloads(share, [ctx.asset.assetId]);
   persist();
   record(
     { ip: req.ip, socketIp: req.socketIp, get: (h) => req.get(h), user: req.user ?? { sub: null, name: 'external partner', role: 'public' } },
@@ -1101,6 +1118,7 @@ publicShareRouter.post('/:token/download-all', optionalAuthenticate, async (req,
   }
   share.downloadCount += files.length;
   if (recipient) recipient.downloadCount = Number(recipient.downloadCount ?? 0) + files.length;
+  recordDownloads(share, files.map((f) => f.assetId));
   persist();
   if (files.length) {
     notifyDownload(share, `${share.targetName ?? share.assetName} (${files.length} files)`, recipient, req);

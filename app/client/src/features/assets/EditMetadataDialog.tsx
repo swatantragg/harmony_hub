@@ -29,6 +29,9 @@ const STAGE_OPTIONS = CONTENT_STAGES.map((s) => ({ value: s, label: s }));
 // V6.3.1: Format / use is gone, and Production Stage is the Content stage field.
 export const REQUIRED_TAG_SECTIONS = ['Media Format'];
 
+/** The stages that make an edit final (server/src/catalogue.js, FINAL_STAGES). */
+const isFinalStage = (stage: string) => ['Final approved assets', 'Published / used assets'].includes(stage);
+
 /** "Video" for a video: the Media Format tag a file's family suggests. */
 const MEDIA_FORMAT_FOR: Record<string, string> = {
   Audio: 'Audio', Video: 'Video', Image: 'Image', Document: 'Document',
@@ -280,6 +283,7 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
               <label className="label" id="content-stage-label">Content stage<span className="req-mark" aria-hidden>*</span></label>
               <InfoTip label="About content stages" className="sm" size={12}>
                 <p>Where the file is in its life: straight from the shoot, cleaned up and sorted, in editing, edited, approved as final, or published and used. In Editing and Edited were tags under Production Stage until V6.3.1.</p>
+                <p><b>Final approved</b> and <b>Published</b> also count: on an editor&rsquo;s timeline, or on the finished video that came with it, they add one Usage to every video, audio file and picture in that edit. Any other stage takes it off again.</p>
               </InfoTip>
             </div>
             <Select
@@ -292,6 +296,13 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
               keepOrder
             />
             {attempted && !contentStage && <div className="field-problem" role="alert">Choose where this file is in its life.</div>}
+            {asset.timeline && isFinalStage(contentStage) && (
+              <div className="hint" style={{ marginTop: 6 }} role="status">
+                {asset.timeline.linked
+                  ? 'Adds one Usage to every video, audio file and picture in this edit.'
+                  : 'Counts once this timeline has its source: press Choose source on it, and pick the folders or link its files came from.'}
+              </div>
+            )}
           </div>
         </div>
 

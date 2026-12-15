@@ -65,11 +65,11 @@ const FIXTURES = `
     <nav class="sidebar-nav"><div class="nav-group">
       <a class="nav-item active"><svg width="17" height="17"></svg><span class="nav-text">Everything</span></a><a class="nav-item"><svg width="17" height="17"></svg><span class="nav-text">Storage health</span><span class="badge-count">13000</span><span class="nav-dot danger"></span></a>
       <a class="nav-item"><svg width="17" height="17"></svg><span class="nav-text">Manage tags</span></a></div></nav>
-    <div class="sidebar-foot"><div class="build-tag">V6.3.1</div><button class="nav-item user-button"><span class="grow truncate nav-text"><span>Swatantra Goongoonalo</span><span class="t-small">Admin</span></span></button></div>
+    <div class="sidebar-foot"><div class="build-tag">V6.4.0</div><button class="nav-item user-button"><span class="grow truncate nav-text"><span>Swatantra Goongoonalo</span><span class="t-small">Admin</span></span></button></div>
   </aside>
   <div class="main">
     <div class="topbar"><button class="btn btn-ghost btn-icon topbar-menu"><svg width="18" height="18"></svg></button>
-      <button class="searchbar grow topbar-search"><svg width="17" height="17"></svg><span class="grow t-small truncate">Search files, songs, artists…</span><span class="kbd">⌘ K</span></button>
+      <div class="topbar-search"><button class="btn btn-ghost btn-icon topbar-search-open"><svg width="18" height="18"></svg></button><div class="suggest-wrap"><div class="searchbar"><svg width="17" height="17"></svg><input placeholder="Try “Raju Singh + Sonu Nigam”, a filename, an ISRC — or ask a question"><span class="kbd">⌘ K</span></div></div></div>
       <div class="grow"></div>
       <div class="sync-control"><button class="btn btn-ghost btn-sm"><svg width="17" height="17"></svg><span class="sync-elapsed">1m 04s</span></button>
         <button class="btn btn-ghost btn-sm sync-last on"><svg width="15" height="15"></svg><span class="hide-on-phone">Synced 12 minutes ago</span></button>

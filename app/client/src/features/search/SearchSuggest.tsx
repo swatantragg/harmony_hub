@@ -1,10 +1,16 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
+import { useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { CalendarDays, Disc3, Mic2, Search, Tag } from 'lucide-react';
+import {
+  CalendarDays, Disc3, FileText, Film, Folder, HelpCircle, Image as ImageIcon, Mic2, Music2, Search, Tag,
+} from 'lucide-react';
 import { api, qs } from '../../lib/api';
 import { useDebounced } from '../../components/ui';
+import { useSession } from '../../app/session';
 import { pluralise } from '../../lib/format';
+import { findAnswers, looksLikeQuestion } from '../../lib/faq';
 import type { SearchSuggestion, SearchSuggestResponse } from '../../lib/types';
+import { screensFor } from './destinations';
 
 // The operators the search reads (server/src/services/search-query.js). A word
 // operator needs a space before it: "android" is a word, "raju singh and" is
@@ -61,16 +67,47 @@ function Highlight({ name, typed }: { name: string; typed: string }) {
   );
 }
 
+/** What the library's search boxes say they take: the same on Home and at the top of every page. */
+export const SEARCH_HINT = 'Try “Raju Singh + Sonu Nigam”, or ask a question';
+
+interface QuickFiles {
+  assets: { assetId: string; displayName: string; family: string; songTitle: string }[];
+  folders: { _id: string; name: string; assetCount: number }[];
+}
+const FAMILY_ICON: Record<string, typeof Tag> = { Audio: Music2, Video: Film, Image: ImageIcon };
+
+/** One line under the box, whatever it is: a name to finish the search with, an answer, a file, a folder or a screen. */
+interface Row {
+  key: string;
+  group: 'names' | 'answers' | 'files' | 'folders' | 'screens';
+  icon: typeof Tag;
+  kind: string;
+  name: ReactNode;
+  side?: string;
+  count?: string;
+  countTitle?: string;
+  run: () => void;
+}
+const GROUP_LABEL: Record<Exclude<Row['group'], 'names'>, string> = {
+  answers: 'Answers', files: 'Files', folders: 'Folders', screens: 'Go to',
+};
+
 /**
- * The search box on Home, with names offered under it as they are typed.
+ * The search box on Home, at the top of every page, and in the share picker,
+ * with names offered under it as they are typed.
  *
  * "raju sing" offers Raju Singh — an artist, a song, an event or any tag.
  * After "and" (or + , &) it offers the names on the files that match so far,
  * with how many have both; after "or" (or |), more of the same kind. Picking
  * one finishes the part being typed, and offers "and" and "or" to go on.
+ *
+ * `library` is for the two boxes that search the library from anywhere. They
+ * also answer questions, from the ones on How GCloud works, and offer the
+ * screens. With `library="jump"` — a page that shows no results of its own —
+ * files and folders are offered too.
  */
 export function SuggestingSearchBox({
-  text, setText, placeholder, ariaLabel, trailing,
+  text, setText, placeholder, ariaLabel, trailing, library, compact = false, onSubmit, onPicked, onLeave, inputRef,
 }: {
   text: string;
   setText: (value: string) => void;
@@ -78,9 +115,22 @@ export function SuggestingSearchBox({
   ariaLabel: string;
   /** After the input, inside the box: the clear button. */
   trailing?: ReactNode;
+  library?: 'live' | 'jump';
+  /** The height of the bar at the top rather than Home's. */
+  compact?: boolean;
+  /** Enter with no line chosen. Without it, Enter does nothing here. */
+  onSubmit?: (value: string) => void;
+  /** A name was picked: the search as it reads now. */
+  onPicked?: (value: string) => void;
+  /** An answer, file, folder or screen was opened from the list. */
+  onLeave?: () => void;
+  inputRef?: RefObject<HTMLInputElement | null>;
 }) {
   const listId = useId();
-  const input = useRef<HTMLInputElement>(null);
+  const own = useRef<HTMLInputElement>(null);
+  const input = inputRef ?? own;
+  const navigate = useNavigate();
+  const can = useSession((s) => s.can);
   const [focused, setFocused] = useState(false);
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
@@ -96,42 +146,121 @@ export function SuggestingSearchBox({
     staleTime: 15_000,
     placeholderData: (prev) => prev,
   });
+  const jump = library === 'jump';
+  const { data: quick } = useQuery({
+    queryKey: ['search-quick', typed],
+    queryFn: () => api<QuickFiles>(`/search/quick${qs({ q: typed })}`),
+    enabled: jump && focused && worthAsking,
+    staleTime: 15_000,
+    placeholderData: (prev) => prev,
+  });
 
   // An answer for different text than is in the box is not shown: the list
   // would offer to finish something that is no longer being typed.
-  const current = data && typed === text ? data : null;
-  const items = current?.suggestions ?? [];
+  const settled = typed === text;
+  const current = data && settled ? data : null;
+  const joined = current?.with ?? [];
   const justPicked = picked != null && picked === text;
-  const open = focused && dismissed !== text && text.trim().length > 0 && (justPicked || items.length > 0);
+  const asking = Boolean(library) && looksLikeQuestion(text);
+  const answers = useMemo(() => (library ? findAnswers(text, looksLikeQuestion(text) ? 4 : 2) : []), [library, text]);
 
-  useEffect(() => { setActive(-1); }, [text, data]);
+  useEffect(() => { setActive(-1); }, [text, data, quick]);
+
+  const caretAt = (value: string) => requestAnimationFrame(() => {
+    const el = input.current;
+    if (el) { el.focus(); el.setSelectionRange(value.length, value.length); }
+  });
 
   const pick = (s: SearchSuggestion) => {
     const next = withPicked(text, s.name);
     setText(next);
     setPicked(next);
     setActive(-1);
-    requestAnimationFrame(() => {
-      const el = input.current;
-      if (el) { el.focus(); el.setSelectionRange(next.length, next.length); }
-    });
+    onPicked?.(next);
+    caretAt(next);
   };
 
   const goOn = (word: 'and' | 'or') => {
     const next = `${text.replace(/\s+$/, '')} ${word} `;
     setText(next);
     setPicked(null);
-    requestAnimationFrame(() => {
-      const el = input.current;
-      if (el) { el.focus(); el.setSelectionRange(next.length, next.length); }
-    });
+    caretAt(next);
   };
+
+  /** Somewhere else in the app: the list has done its work. */
+  const leaveFor = (to: string) => {
+    setDismissed(text);
+    input.current?.blur();
+    onLeave?.();
+    window.scrollTo(0, 0);
+    navigate(to);
+  };
+
+  const names: Row[] = (current?.suggestions ?? []).map((s) => {
+    const { icon, label } = KIND[s.kind] ?? KIND.tag;
+    return {
+      key: `${s.kind}:${s.name}`,
+      group: 'names',
+      icon,
+      kind: s.kind,
+      name: <Highlight name={s.name} typed={partial} />,
+      side: s.kind === 'tag' ? s.section ?? undefined : label,
+      count: s.together != null ? `${s.together} together` : pluralise(s.fileCount, 'file'),
+      countTitle: s.together != null
+        ? `${pluralise(s.together, 'file has', 'files have')} ${s.name} and ${joined.join(' and ')}`
+        : `${pluralise(s.fileCount, 'file')} about ${s.name}`,
+      run: () => pick(s),
+    };
+  });
+  const answerRows: Row[] = answers.map((a) => ({
+    key: `faq:${a.id}`, group: 'answers', icon: HelpCircle, kind: 'answer', name: a.q, run: () => leaveFor(`/help?faq=${a.id}`),
+  }));
+  // Files that merely share a word with a question that has an answer are in the way of it.
+  const found = jump && quick && settled && text.trim() && !(asking && answers.length) ? quick : null;
+  const fileRows: Row[] = (found?.assets ?? []).slice(0, 4).map((a) => ({
+    key: `file:${a.assetId}`,
+    group: 'files',
+    icon: FAMILY_ICON[a.family] ?? FileText,
+    kind: 'file',
+    name: <Highlight name={a.displayName} typed={partial} />,
+    side: a.songTitle,
+    run: () => leaveFor(`/?asset=${encodeURIComponent(a.assetId)}`),
+  }));
+  const folderRows: Row[] = (found?.folders ?? []).slice(0, 3).map((f) => ({
+    key: `folder:${f._id}`,
+    group: 'folders',
+    icon: Folder,
+    kind: 'folder',
+    name: <Highlight name={f.name} typed={partial} />,
+    count: pluralise(f.assetCount, 'file'),
+    run: () => leaveFor(`/folders/${f._id}`),
+  }));
+  const screenRows: Row[] = library && !op
+    ? screensFor(text, can).map((d) => ({ key: `to:${d.to}`, group: 'screens', icon: d.icon, kind: 'screen', name: d.label, run: () => leaveFor(d.to) }))
+    : [];
+  // A question is answered first; a search is searched first.
+  const items: Row[] = asking
+    ? [...answerRows, ...names, ...fileRows, ...folderRows, ...screenRows]
+    : [...names, ...fileRows, ...folderRows, ...answerRows, ...screenRows];
+
+  const open = focused && dismissed !== text && text.trim().length > 0 && (justPicked || items.length > 0);
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Escape' && open) {
       e.preventDefault();
       e.stopPropagation();
       setDismissed(text);
+      return;
+    }
+    if (e.key === 'Enter' && !(open && !justPicked && active >= 0)) {
+      if (asking && answers.length) {
+        e.preventDefault();
+        leaveFor(`/help?faq=${answers[0].id}`);
+      } else if (onSubmit && text.trim()) {
+        e.preventDefault();
+        setDismissed(text);
+        onSubmit(text.trim());
+      }
       return;
     }
     if (!items.length || justPicked) return;
@@ -144,12 +273,11 @@ export function SuggestingSearchBox({
       setActive((i) => (i <= 0 ? items.length - 1 : i - 1));
     } else if ((e.key === 'Enter' || e.key === 'Tab') && open && active >= 0) {
       e.preventDefault();
-      pick(items[active]);
+      items[active]?.run();
     }
   };
 
-  const joined = current?.with ?? [];
-  const heading = op === 'and' && joined.length
+  const namesHeading = op === 'and' && joined.length
     ? <>Often with <b>{joined.join(' + ')}</b></>
     : op === 'or' && joined.length
       ? <>Or instead of <b>{joined[joined.length - 1]}</b></>
@@ -157,10 +285,10 @@ export function SuggestingSearchBox({
 
   return (
     <div className="suggest-wrap">
-      <div className="searchbar lg">
-        <Search size={20} color="var(--ink-3)" />
+      <div className={`searchbar ${compact ? '' : 'lg'}`}>
+        <Search size={compact ? 17 : 20} color="var(--ink-3)" />
         <input
-          ref={input}
+          ref={input as Ref<HTMLInputElement>}
           value={text}
           onChange={(e) => { setText(e.target.value); setDismissed(null); }}
           onFocus={() => setFocused(true)}
@@ -195,39 +323,40 @@ export function SuggestingSearchBox({
             </div>
           ) : (
             <>
-              <div className="suggest-head eyebrow">{heading}</div>
               <ul id={listId} role="listbox" aria-label="Suggestions" className="suggest-items">
-                {items.map((s, i) => {
-                  const { icon: Icon, label } = KIND[s.kind] ?? KIND.tag;
-                  const kindLabel = s.kind === 'tag' ? s.section : label;
-                  return (
+                {items.map((row, i) => {
+                  const Icon = row.icon;
+                  return [
+                    items[i - 1]?.group !== row.group && (
+                      <li key={`head:${row.group}`} role="presentation" className="suggest-head eyebrow">
+                        {row.group === 'names' ? namesHeading : GROUP_LABEL[row.group]}
+                      </li>
+                    ),
                     <li
-                      key={`${s.kind}:${s.name}`}
+                      key={row.key}
                       id={`${listId}-${i}`}
                       role="option"
                       aria-selected={i === active}
                       className={`suggest-item ${i === active ? 'active' : ''}`}
+                      data-group={row.group}
                       onMouseEnter={() => setActive(i)}
-                      onClick={() => pick(s)}
+                      onClick={row.run}
                     >
-                      <span className="suggest-icon" data-kind={s.kind} aria-hidden><Icon size={15} /></span>
-                      <span className="suggest-name truncate"><Highlight name={s.name} typed={partial} /></span>
-                      <span className="suggest-kind">{kindLabel}</span>
-                      <span
-                        className="suggest-count"
-                        title={s.together != null
-                          ? `${pluralise(s.together, 'file has', 'files have')} ${s.name} and ${joined.join(' and ')}`
-                          : `${pluralise(s.fileCount, 'file')} about ${s.name}`}
-                      >
-                        {s.together != null ? `${s.together} together` : pluralise(s.fileCount, 'file')}
-                      </span>
-                    </li>
-                  );
+                      <span className="suggest-icon" data-kind={row.kind} aria-hidden><Icon size={15} /></span>
+                      <span className={`suggest-name ${row.group === 'answers' ? '' : 'truncate'}`}>{row.name}</span>
+                      {row.side && <span className="suggest-kind">{row.side}</span>}
+                      {row.count && <span className="suggest-count" title={row.countTitle}>{row.count}</span>}
+                    </li>,
+                  ];
                 })}
               </ul>
               <div className="suggest-foot t-small">
-                <span><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>Enter</kbd> pick · <kbd>Esc</kbd> close</span>
-                <span>Then type <b>and</b> or <b>or</b> for more</span>
+                <span>
+                  <kbd>↑</kbd><kbd>↓</kbd> move · <kbd>Enter</kbd>{' '}
+                  {active >= 0 ? (items[active]?.group === 'names' ? 'pick' : 'open') : asking && answers.length ? 'first answer' : onSubmit ? 'search' : 'pick'}
+                  {' '}· <kbd>Esc</kbd> close
+                </span>
+                {names.length > 0 && <span>Then type <b>and</b> or <b>or</b> for more</span>}
               </div>
             </>
           )}

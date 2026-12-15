@@ -3,6 +3,31 @@ import { chaptersOf } from './chapters.js';
 import { libraryUrl, staleness } from './storage.js';
 import { awaitingReview, reviewReason } from './review.js';
 import { fileFolderLinkOf, fileLinkOf } from './drive-links.js';
+import { KIND_LABEL } from './timeline-parse.js';
+import { STATE_LABEL, hasSources, timelineState } from './usage.js';
+
+/**
+ * What a file's card says about it being an edit timeline. The parsed clips
+ * stay off listings — GET /api/timelines/:id has them.
+ */
+const timelineBadge = (asset) => {
+  const t = asset?.timeline;
+  if (!t || t.status === 'NOT_TIMELINE') return null;
+  // Where it stands, so a list can colour it and offer "Choose source" without a trip to Edit timelines.
+  let state = t.status ?? 'PENDING';
+  try { state = timelineState(asset); } catch { /* a half-read record: its status says enough */ }
+  return {
+    status: t.status,
+    state,
+    stateLabel: STATE_LABEL[state] ?? state,
+    kind: t.kind ?? null,
+    kindLabel: KIND_LABEL[t.kind] ?? null,
+    // Attached to the folders or the links its files came from.
+    linked: hasSources(asset),
+    attachedBy: t.attachedBy ?? null,
+    refCount: (t.refs ?? []).length,
+  };
+};
 
 export const resolveLanguage = (asset, song) => ({
   language: asset?.language || song?.language || null,
@@ -44,6 +69,7 @@ export function shape({ asset, song, artist, folder }) {
     awaitingReview: awaitingReview(asset),
     reviewReason: reviewReason(asset),
     driveChanges: asset.driveChanges ?? [],
+    timeline: timelineBadge(asset),
   };
 }
 export const context = assetContext;

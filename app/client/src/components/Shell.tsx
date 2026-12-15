@@ -2,13 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  Home, Search, Users, Disc3, Share2, ShieldCheck, ScrollText,
-  UserCog, HelpCircle, Bell, LogOut, Menu, Command, RotateCcw, Folder, Copy, UserCircle2,
-  RefreshCw, Tags, Inbox, ExternalLink, X, History, Pin, PinOff, Sun, Moon, Monitor, CalendarDays,
+  Home, Users, Disc3, Share2, ShieldCheck, ScrollText,
+  UserCog, HelpCircle, Bell, LogOut, Menu, RotateCcw, Folder, Copy, UserCircle2,
+  RefreshCw, Tags, Inbox, ExternalLink, X, History, Pin, PinOff, Sun, Moon, Monitor, CalendarDays, Clapperboard,
 } from 'lucide-react';
 import { Brandmark, useClickOutside, useToast } from './ui';
 import { useTheme, type ThemePref } from '../app/theme';
-import { CommandPalette } from './CommandPalette';
 import { Tour } from './Tour';
 import { useSession, tour } from '../app/session';
 import { api } from '../lib/api';
@@ -20,12 +19,15 @@ import { SyncDock } from './SyncDock';
 import { SyncHistoryPanel } from './SyncHistory';
 import type { ReviewCounts } from '../lib/types';
 import { InfoTip } from './InfoTip';
+import { TimelinePrompt } from './TimelinePrompt';
+import { TopSearch } from '../features/search/TopSearch';
 
 interface NavEntry { to: string; label: string; icon: typeof Home; perm?: string; end?: boolean }
 
 const PRIMARY: NavEntry[] = [
   { to: '/', label: 'Home', icon: Home, end: true },
   { to: '/review', label: 'Review', icon: Inbox },
+  { to: '/timelines', label: 'Edit timelines', icon: Clapperboard },
   { to: '/folders', label: 'Folders', icon: Folder },
   { to: '/shares', label: 'Share links', icon: Share2, perm: 'share:create' },
 ];
@@ -47,7 +49,6 @@ export function Shell() {
   const navigate = useNavigate();
   const location = useLocation();
   const toast = useToast();
-  const [paletteOpen, setPaletteOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false);
   const nav = useAutoNav();
   const [showTour, setShowTour] = useState(!tour.done());
@@ -85,6 +86,13 @@ export function Shell() {
   });
   const waiting = pending?.total ?? 0;
 
+  // Editors' timelines waiting to be attached to their links, or for a decision.
+  const { data: timelineCounts } = useQuery({
+    queryKey: ['timeline-counts'],
+    queryFn: () => api<{ waiting: number }>('/timelines/counts'),
+    refetchInterval: 120_000,
+  });
+
   useEffect(() => { setNavOpen(false); nav.settle(); }, [location.pathname]);
 
   useEffect(() => {
@@ -111,9 +119,7 @@ export function Shell() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = ['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName);
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPaletteOpen(true); return; }
       if (typing) return;
-      if (e.key === '/') { e.preventDefault(); setPaletteOpen(true); }
       if (e.key === '?') { e.preventDefault(); navigate('/help'); }
       if (e.key === 'r' && !e.metaKey && !e.ctrlKey) { e.preventDefault(); navigate('/review'); }
     };
@@ -125,7 +131,7 @@ export function Shell() {
     if (entry.perm && !can(entry.perm)) return null;
     const Icon = entry.icon;
     const findings = entry.to === '/admin/storage' ? health?.counts.openFindings ?? 0 : 0;
-    const badge = entry.to === '/review' ? waiting : 0;
+    const badge = entry.to === '/review' ? waiting : entry.to === '/timelines' ? timelineCounts?.waiting ?? 0 : 0;
     return (
       <NavLink
         key={entry.to}
@@ -211,15 +217,7 @@ export function Shell() {
             <Menu size={18} />
           </button>
 
-          <button
-            className="searchbar grow topbar-search"
-            data-tour="search"
-            onClick={() => setPaletteOpen(true)}
-          >
-            <Search size={17} color="var(--ink-3)" />
-            <span className="grow t-small truncate" style={{ fontWeight: 400, textAlign: 'left' }}>Search files, songs, artists…</span>
-            <span className="kbd"><Command size={9} style={{ verticalAlign: -1 }} /> K</span>
-          </button>
+          <TopSearch />
 
           <div className="grow" />
 
@@ -283,14 +281,14 @@ export function Shell() {
         </header>
 
         <ReviewPrompt counts={pending} hidden={location.pathname === '/review' || !can('asset:edit')} onOpen={() => navigate('/review')} />
+        <TimelinePrompt hidden={location.pathname === '/timelines'} />
 
         <Outlet />
       </div>
 
       <SyncDock />
 
-      {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} />}
-      {showTour && <Tour onDone={() => { setShowTour(false); toast({ kind: 'ok', title: 'You are set up', body: 'Press ⌘K any time, or open “How GCloud works” from the sidebar.' }); }} />}
+      {showTour && <Tour onDone={() => { setShowTour(false); toast({ kind: 'ok', title: 'You are set up', body: 'Press ⌘K any time to search or ask a question, or open “How GCloud works” from the sidebar.' }); }} />}
     </div>
   );
 }

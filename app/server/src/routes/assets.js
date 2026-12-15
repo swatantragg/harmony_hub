@@ -26,6 +26,7 @@ import {
 } from '../services/chapters.js';
 import * as clips from '../services/clips.js';
 import { mintFileToken } from '../services/signing.js';
+import { rememberOutput } from '../services/usage.js';
 
 export const assetsRouter = express.Router();
 assetsRouter.use(authenticate);
@@ -596,6 +597,10 @@ assetsRouter.post('/:id/chapters/:chapterId/clip', requires('asset:download'), a
   } catch (err) {
     return problem(res, err.status ?? 500, err.status === 429 ? 'Too Many Requests' : 'Internal Server Error', err.message);
   }
+  // Counted on the chapter itself, beside the edits that used it (services/usage.js).
+  chapter.downloads = Number(chapter.downloads ?? 0) + 1;
+  chapter.lastDownloadedAt = new Date().toISOString();
+  persist();
   record(req, {
     action: 'CHAPTER_DOWNLOAD', entity: 'asset', entityId: asset.assetId,
     label: `Downloaded the chapter ${describeChapter(chapter)} of ${asset.displayName}`,
@@ -803,6 +808,8 @@ assetsRouter.delete('/:id/purge', requires('asset:purge'), requireStepUp('Purgin
     }
   }
 
+  // A finished video purged to save space was still made: its timelines keep what it was.
+  rememberOutput(found.asset);
   const at = found.list.indexOf(found.asset);
   if (at >= 0) found.list.splice(at, 1);
   db.shares = db.shares.filter((s) => s.assetId !== req.params.id && s.targetId !== req.params.id);
