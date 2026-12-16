@@ -47,6 +47,7 @@ export function mintFileToken({
     // A preview-sized picture of the file, this many pixels on its long side.
     ...(thumb ? { t: thumb } : {}),
     k: FILE_TOKEN_KEY_VERSION,
+    b: Math.floor(Date.now() / 1000),
     e: Math.floor(Date.now() / 1000) + Math.max(10, Math.floor(expiresIn)),
     j: crypto.randomBytes(6).toString('base64url'),
   };
@@ -64,6 +65,8 @@ export function verifyFileToken(token) {
   } catch {
     return { ok: false, reason: 'malformed' };
   }
+  // `null` and `1` are JSON too, and this is read before anything is signed for.
+  if (!claims || typeof claims !== 'object' || Array.isArray(claims)) return { ok: false, reason: 'malformed' };
 
   // A token with no `k` predates versioning; it was signed with whatever
   // FILE_TOKEN_SECRET is now, which is the same assumption as before.
@@ -85,10 +88,11 @@ export function verifyFileToken(token) {
   if (nowSec > Number(claims.e)) return { ok: false, reason: 'expired' };
 
   // A previous-generation key stops being honoured once the grace window since
-  // its own tokens' issue time has passed.
-  if (version !== FILE_TOKEN_KEY_VERSION) {
-    const issuedAt = Number(claims.e) - Math.max(10, Number(claims.e) - nowSec);
-    if (nowSec - issuedAt > FILE_TOKEN_GRACE_SEC) return { ok: false, reason: 'rotated' };
+  // its own tokens' issue time (`b`) has passed. One from before tokens carried
+  // that has only its own expiry, which is an hour at most.
+  if (version !== FILE_TOKEN_KEY_VERSION && claims.b != null
+    && nowSec - Number(claims.b) > FILE_TOKEN_GRACE_SEC) {
+    return { ok: false, reason: 'rotated' };
   }
 
   return {

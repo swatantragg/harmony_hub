@@ -2,7 +2,7 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import {
   Search, ShieldCheck, Pencil, UploadCloud, Share2, History, Trash2,
-  Command, RotateCcw, Users, Globe, PenLine, UserCheck, Eye, Link2, Rows3, RefreshCw, Inbox,
+  Command, RotateCcw, Users, Globe, PenLine, UserCheck, Eye, FolderInput, Link2, Rows3, RefreshCw, Inbox,
 } from 'lucide-react';
 import { AvailabilityBadge, Brandmark, useToast } from '../../components/ui';
 import { STATUS_COPY } from '../../lib/assetTypes';
@@ -53,6 +53,11 @@ const CONCEPTS = [
     icon: Inbox,
     title: 'Review keeps search accurate',
     body: 'The sync can follow Drive, but it cannot know what a file is for. Everything new gets a guessed type and no tags, and anything renamed, moved or replaced in Drive since somebody tagged it is marked Changed. Both wait under Review — choose the type, the song and the tags, or mark them right as they are. Search finds files by exactly those, so a minute here is what makes them findable later.',
+  },
+  {
+    icon: FolderInput,
+    title: 'A folder sets what its files start from',
+    body: 'Edit folder has the details a file has: content type, content stage, shoot date, language, song and tags. The files in the folder get them, and so does every file put in it later, here or in Google Drive. Change any of them on one file with ⋮ → Edit file and that file keeps its own. A content type only goes to files it suits, so a picture never becomes a video.',
   },
   {
     icon: History,

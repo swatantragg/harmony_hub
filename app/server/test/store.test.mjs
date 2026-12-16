@@ -97,3 +97,73 @@ test('an edit made while a write is in flight is still written', async () => {
   assert.equal((await store.flushNow()).written, 1);
   assert.equal((await raw('unfiled').findOne({ _seq: 0 })).displayName, 'changed mid-write');
 });
+
+test('saving now, while a write is running, waits for what that write missed', async () => {
+  const real = models.unfiled.bulkWrite;
+  let release;
+  const held = new Promise((r) => { release = r; });
+  let begun;
+  const started = new Promise((r) => { begun = r; });
+  models.unfiled.bulkWrite = async function bulkWrite(...args) {
+    begun();
+    await held;
+    return real.apply(this, args);
+  };
+  let saved;
+  try {
+    db.unfiled[1].displayName = 'first';
+    const running = store.flushNow();
+    await started;
+    db.unfiled[2].displayName = 'made while it ran';
+    saved = store.flushNow(); // what shutting down does
+    models.unfiled.bulkWrite = real;
+    release();
+    await running;
+  } finally {
+    models.unfiled.bulkWrite = real;
+  }
+  await saved;
+  assert.equal((await raw('unfiled').findOne({ _seq: 2 })).displayName, 'made while it ran');
+});
+
+test('one collection that cannot be written does not keep the others unsaved', async () => {
+  const real = models.unfiled.bulkWrite;
+  models.unfiled.bulkWrite = async () => { throw new Error('refused'); };
+  try {
+    db.unfiled[3].displayName = 'cannot be written yet';
+    db.folders[0].name = 'Saved all the same';
+    await assert.rejects(store.flushNow(), /refused/);
+  } finally {
+    models.unfiled.bulkWrite = real;
+  }
+  assert.equal((await raw('folders').findOne({ _seq: 0 })).name, 'Saved all the same');
+  assert.equal((await store.flushNow()).written, 1, 'and the one that failed is still owed');
+  assert.equal((await raw('unfiled').findOne({ _seq: 3 })).displayName, 'cannot be written yet');
+});
+
+test('a write that failed is tried again by itself', async (t) => {
+  const real = models.folders.bulkWrite;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  models.folders.bulkWrite = async () => { throw new Error('refused'); };
+  db.folders[1].name = 'Nobody edits anything after this';
+  try {
+    await assert.rejects(store.flushNow(), /refused/);
+  } finally {
+    models.folders.bulkWrite = real;
+  }
+  t.mock.timers.tick(60_000);
+  t.mock.timers.reset();
+  for (let i = 0; i < 100; i += 1) {
+    if ((await raw('folders').findOne({ _seq: 1 })).name === 'Nobody edits anything after this') return;
+    await new Promise((r) => { setTimeout(r, 20); });
+  }
+  assert.fail('never written');
+});
+
+test('who has read a notification is stored', async () => {
+  db.notifications.unshift({ _id: 'n1', title: 'x', audience: 'all', createdAt: '2027-01-01T00:00:00.000Z' });
+  await store.flushNow();
+  db.notifications[0].readBy = ['user_1'];
+  await store.flushNow();
+  assert.deepEqual((await raw('notifications').findOne({ _id: 'n1' })).readBy, ['user_1']);
+});

@@ -48,6 +48,8 @@ export function shape({ asset, song, artist, folder }) {
     contentStage: asset.contentStage || null,
     shootDate: asset.shootDate || null,
     remarks: asset.remarks ?? '',
+    description: asset.description ?? '',
+    tags: Array.isArray(asset.tags) ? asset.tags : [],
     // Where the file was put up for others (Edit details), and its chapters.
     links: Array.isArray(asset.links) ? asset.links : [],
     chapters: chaptersOf(asset),
@@ -62,7 +64,7 @@ export function shape({ asset, song, artist, folder }) {
     languageSource,
     mood: song?.mood ?? null,
     releaseDate: song?.releaseDate ?? null,
-    releaseYear: song?.releaseDate ? new Date(song.releaseDate).getFullYear() : null,
+    releaseYear: song?.releaseDate ? new Date(song.releaseDate).getFullYear() || null : null,
     uploadedByName: db.users.find((u) => u._id === asset.uploadedBy)?.name ?? 'Unknown',
     verificationStale: stale,
     verificationAgeHours: ageHours,

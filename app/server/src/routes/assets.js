@@ -27,6 +27,7 @@ import {
 import * as clips from '../services/clips.js';
 import { mintFileToken } from '../services/signing.js';
 import { rememberOutput } from '../services/usage.js';
+import { giveDetails } from '../services/folder-details.js';
 
 export const assetsRouter = express.Router();
 assetsRouter.use(authenticate);
@@ -274,13 +275,16 @@ assetsRouter.post('/:id/move', requires('asset:edit'), async (req, res) => {
   ctx.asset.drive.path = `${folder?.name ? `${folder.name}/` : ''}${ctx.asset.displayName}`;
   ctx.asset.updatedAt = new Date().toISOString();
   if (folder) folder.updatedAt = ctx.asset.updatedAt;
+  // In its new folder it starts from what that folder says about its files.
+  const given = before.folderId === ctx.asset.folderId ? null : giveDetails([ctx], { take: true, tags: true });
   persist();
+  if (given?.touched.length) void storage.syncMetadata(ctx.asset, { song: ctx.song, artist: ctx.artist, folder, renameFile: false });
 
   record(req, {
     action: 'ASSET_MOVE', entity: 'asset', entityId: ctx.asset.assetId,
     label: folder ? `Moved ${ctx.asset.displayName} into “${folder.name}”` : `Moved ${ctx.asset.displayName} out of its folder`,
     before, after: { folderId: ctx.asset.folderId, folderName: folder?.name ?? null },
-    meta: { bytesMoved: 0, driveParent: destination },
+    meta: { bytesMoved: 0, driveParent: destination, replaced: given?.replaced ?? {} },
   });
   res.json({ ...shape({ ...ctx, folder }), moved: true });
 });
@@ -660,6 +664,13 @@ assetsRouter.patch('/:id', requires('asset:edit'), async (req, res) => {
     check.value.links = links.value;
   }
 
+  // Blank takes the text or the tags off. What a file is and its version have no
+  // blank: sent as nothing, they stay as they are.
+  if ('description' in check.value) check.value.description ??= '';
+  if ('language' in check.value) check.value.language ??= '';
+  if ('tags' in check.value) check.value.tags ??= [];
+  for (const field of ['type', 'version']) if (!check.value[field]) delete check.value[field];
+
   if (check.value.type != null && !allTypes().some((t) => t.type === check.value.type)) {
     return problem(res, 422, 'Unprocessable Entity', 'That is not an asset type in this library.');
   }
@@ -678,7 +689,7 @@ assetsRouter.patch('/:id', requires('asset:edit'), async (req, res) => {
   const before = {};
   const after = {};
   for (const field of EDITABLE) {
-    if (!(field in (req.body || {}))) continue;
+    if (!(field in check.value)) continue;
     if (field === 'displayName') {
       const nameCheck = validateName(check.value.displayName, { current: ctx.asset.displayName, siblings: ctx.list });
       if (!nameCheck.ok) return problem(res, 422, 'Unprocessable Entity', nameCheck.problems.join(' '));

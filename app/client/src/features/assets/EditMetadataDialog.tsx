@@ -1,20 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, useState } from 'react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { normaliseTag, useAssetTypes, useTagSections } from '../../lib/vocabulary';
-import { AlertTriangle, Info, Link2, Loader2, Plus, X } from 'lucide-react';
+import { AlertTriangle, FolderInput, Info, Link2, Plus, X } from 'lucide-react';
 import { Modal, useDebounced, useToast } from '../../components/ui';
 import { Select } from '../../components/Select';
 import { DateField } from '../../components/DateField';
 import { TagPicker } from '../tagging/TagPicker';
 import { TypePicker } from '../tagging/TypePicker';
 import { FolderPicker } from '../folders/FolderPicker';
+import { DETAIL_KEYS, DETAIL_LABEL, type FolderDetails } from '../folders/FolderDetailsFields';
+import { SongField } from '../songs/SongField';
 import { LanguagePicker } from '../../components/LanguagePicker';
 import { CONTENT_STAGES, REMARKS_MAX, carriesLanguage, familyOf } from '../../lib/assetTypes';
 import { api } from '../../lib/api';
-import type { Asset } from '../../lib/types';
+import type { Asset, FolderGives } from '../../lib/types';
 import { LINK_INFO, linkProblem, LINKS_MAX } from './links';
 import { InfoTip } from '../../components/InfoTip';
-import type { DirectoryEntry } from '../directory/Directory';
 
 export { REMARKS_MAX };
 
@@ -32,16 +33,13 @@ export const REQUIRED_TAG_SECTIONS = ['Media Format'];
 /** The stages that make an edit final (server/src/catalogue.js, FINAL_STAGES). */
 const isFinalStage = (stage: string) => ['Final approved assets', 'Published / used assets'].includes(stage);
 
+/** Under a field that still has the value the folder gave it. */
+const FROM_FOLDER = 'From its folder. Change it here for this file only.';
+
 /** "Video" for a video: the Media Format tag a file's family suggests. */
 const MEDIA_FORMAT_FOR: Record<string, string> = {
   Audio: 'Audio', Video: 'Video', Image: 'Image', Document: 'Document',
 };
-
-/**
- * The Song field's value: `release:<id>` for a name with a release in the
- * catalogue, `tag:<key>` for one that is only a tag in the Song section.
- */
-const songValue = (e: Pick<DirectoryEntry, 'key' | 'releaseId'>) => (e.releaseId ? `release:${e.releaseId}` : `tag:${e.key}`);
 
 /**
  * Everything about a file in one place — its name, what it is, where it is in
@@ -60,6 +58,7 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
   const [language, setLanguage] = useState(asset.languageSource === 'file' ? asset.language ?? '' : '');
   const [folderId, setFolderId] = useState(asset.folderId ?? '');
   const [songId, setSongId] = useState(asset.songId ?? '');
+  const [songTitle, setSongTitle] = useState(asset.songTitle);
   const [attempted, setAttempted] = useState(false);
   const body = useRef<HTMLDivElement>(null);
   const [links, setLinks] = useState<{ url: string; label: string }[]>(
@@ -99,64 +98,70 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
   }, [typedName, asset.assetId, asset.displayName]);
   const nameBlocked = !name.trim() || (nameChanged && nameProblems.length > 0);
 
-  // The songs are the Songs page's: every tag in the Song section, and every
-  // release in the catalogue. Choosing one tags the file with it, so it shows
-  // on that song's page and search finds it by it; a song with a release also
-  // puts the file on the release.
-  const { data: songDir, isPending: songsLoading, isError: songsFailed, refetch: refetchSongs } = useQuery({
-    queryKey: ['directory', 'songs'],
-    queryFn: () => api<{ data: DirectoryEntry[] }>('/directory/songs'),
-    staleTime: 60_000,
-  });
-  const songEntries = songDir?.data ?? [];
-  const songByKey = useMemo(() => new Map(songEntries.map((e) => [e.key, e])), [songEntries]);
-  const keyOfName = (name: string) => normaliseTag(name) || name.trim().toLowerCase();
-
-  /** The Song tag on the file now, as a directory entry — the first, if several. */
-  const songTagEntry = useMemo(() => {
-    for (const t of tags) {
-      const e = songByKey.get(keyOfName(t));
-      if (e?.tagged) return e;
-    }
-    return null;
-  }, [tags, songByKey]);
-
-  const currentSong = songId
-    ? songEntries.find((e) => e.releaseId === songId) ?? null
-    : songTagEntry;
-  const songSelected = songId ? `release:${songId}` : currentSong ? songValue(currentSong) : '';
-
-  const songOptions = useMemo(() => {
-    const out = [
-      { value: '', label: 'No song', hint: 'This file was not made for one song', pinned: true },
-      ...songEntries.map((e) => ({
-        value: songValue(e),
-        label: e.name,
-        hint: e.release && e.tagged ? 'Song tag · release in the catalogue' : e.release ? 'Release in the catalogue' : 'Song tag',
-        meta: e.fileCount > 0 ? `${e.fileCount} file${e.fileCount === 1 ? '' : 's'}` : undefined,
-      })),
-    ];
-    // Until the list arrives — or if the file's release is not in it — the
-    // song the file is on still shows by name rather than as nothing.
-    if (songId && !songEntries.some((e) => e.releaseId === songId)) {
-      out.push({ value: `release:${songId}`, label: asset.songTitle ?? 'This file’s release', hint: 'Release in the catalogue', meta: undefined });
-    }
-    return out;
-  }, [songEntries, songId, asset.songTitle]);
-
-  const chooseSong = (value: string) => {
-    const next = value.startsWith('release:')
-      ? songEntries.find((e) => e.releaseId === value.slice('release:'.length)) ?? null
-      : value.startsWith('tag:') ? songByKey.get(value.slice('tag:'.length)) ?? null : null;
-    // The song tag goes with the song: the old one off, the new one on.
-    setTags((prev) => {
-      let out = prev;
-      if (currentSong?.tagged) out = out.filter((t) => keyOfName(t) !== currentSong.key);
-      if (next?.tagged && !out.some((t) => keyOfName(t) === next.key)) out = [...out, next.name];
-      return out;
-    });
-    setSongId(next?.releaseId ?? (value.startsWith('release:') ? value.slice('release:'.length) : ''));
+  // ── What the folder says ─────────────────────────────────────────────────
+  // Choosing another folder fills in what that folder sets for its files, in
+  // place of what is here. It is only a start: anything can be changed before
+  // Save, for this file alone. Choosing again takes the last fill-in back.
+  const latest = useRef({ type, contentStage, shootDate, language, songId, tags });
+  latest.current = { type, contentStage, shootDate, language, songId, tags };
+  const setters: Record<keyof FolderDetails, (v: string) => void> = {
+    type: setType, contentStage: setContentStage, shootDate: setShootDate, language: setLanguage, songId: setSongId,
   };
+  const filled = useRef<{ was: Partial<FolderDetails>; now: Partial<FolderDetails>; tags: string[] }>({ was: {}, now: {}, tags: [] });
+  const asked = useRef(asset.folderId ?? '');
+  // The folder the form has been filled in for, with what it filled in.
+  const [filledFrom, setFilledFrom] = useState<{ folderId: string; labels: string[] } | null>(null);
+  const [filling, setFilling] = useState(false);
+
+  const chooseFolder = async (next: string) => {
+    setFolderId(next);
+    asked.current = next;
+    setFilledFrom(null);
+
+    const last = filled.current;
+    const at = { ...latest.current };
+    for (const key of DETAIL_KEYS) {
+      if (key in last.now && at[key] === last.now[key]) { at[key] = last.was[key] ?? ''; setters[key](at[key]); }
+    }
+    if (last.tags.length) { at.tags = at.tags.filter((t) => !last.tags.includes(t)); setTags(at.tags); }
+    filled.current = { was: {}, now: {}, tags: [] };
+    // Nothing to fill in outside a folder, and the one it is in has had its say.
+    if (!next || next === (asset.folderId ?? '')) { setFilling(false); return; }
+
+    setFilling(true);
+    const gives = await api<FolderGives>(`/folders/${next}/details?assetId=${encodeURIComponent(asset.assetId)}`).catch(() => null);
+    if (asked.current !== next) return;
+    setFilling(false);
+    // Not answered: the server gives the file the folder's details when it moves it.
+    if (!gives) return;
+
+    const here = { ...latest.current };
+    const was: Partial<FolderDetails> = {};
+    const now: Partial<FolderDetails> = {};
+    for (const key of DETAIL_KEYS) {
+      const value = gives[key];
+      if (!value || value === here[key]) continue;
+      // A file already on a release stays on it.
+      if (key === 'songId' && here.songId) continue;
+      was[key] = here[key];
+      now[key] = value;
+      setters[key](value);
+    }
+    if (now.songId) setSongTitle(gives.songTitle);
+    const extra = (gives.tags ?? []).filter((t) => !here.tags.some((x) => normaliseTag(x) === normaliseTag(t)));
+    if (extra.length) setTags([...here.tags, ...extra]);
+    filled.current = { was, now, tags: extra };
+    setFilledFrom({
+      folderId: next,
+      labels: [
+        ...DETAIL_KEYS.filter((key) => key in now && (key !== 'language' || speaks)).map((key) => DETAIL_LABEL[key]),
+        ...(extra.length ? [extra.length === 1 ? `the tag “${extra[0]}”` : `${extra.length} tags`] : []),
+      ],
+    });
+  };
+  /** True while a field still has the value the file's own folder gave it. */
+  const fromFolder = (key: keyof FolderDetails, value: string) =>
+    !folderChanged && Boolean(value) && asset.fromFolder?.[key] === value;
 
   // ── What has to be filled in ─────────────────────────────────────────────
   const { data: sections } = useTagSections();
@@ -214,7 +219,15 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
         },
       });
       if (folderChanged) {
-        await api(`/folders/${folderId || 'none'}/assets`, { method: 'POST', body: { assetIds: [asset.assetId] } });
+        const out = await api<{ ok: boolean }>(`/folders/${folderId || 'none'}/assets`, {
+          method: 'POST',
+          // The folder's details were filled in above and may have been changed since: what was saved stands.
+          body: { assetIds: [asset.assetId], keepDetails: filledFrom?.folderId === folderId },
+        });
+        if (!out.ok) {
+          qc.invalidateQueries();
+          throw new Error('The details are saved, but Google Drive would not move the file to that folder. Try the move again in a moment.');
+        }
       }
     },
     onSuccess: () => {
@@ -248,7 +261,7 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
             </span>
           )}
           <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
-          <button className="btn btn-primary" disabled={save.isPending || nameBlocked || linksBlocked} onClick={trySave}>Save changes</button>
+          <button className="btn btn-primary" disabled={save.isPending || filling || nameBlocked || linksBlocked} onClick={trySave}>Save changes</button>
         </>
       }
     >
@@ -277,7 +290,14 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
         </div>
 
         <div className="row" style={{ gap: 12, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-          <TypePicker value={type} onChange={setType} label="Content type" required invalid={attempted && !type} />
+          <TypePicker
+            value={type}
+            onChange={setType}
+            label="Content type"
+            required
+            invalid={attempted && !type}
+            note={fromFolder('type', type) ? FROM_FOLDER : undefined}
+          />
           <div className="field" style={{ flex: '1 1 210px', minWidth: 190 }}>
             <div className="label-row">
               <label className="label" id="content-stage-label">Content stage<span className="req-mark" aria-hidden>*</span></label>
@@ -296,6 +316,7 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
               keepOrder
             />
             {attempted && !contentStage && <div className="field-problem" role="alert">Choose where this file is in its life.</div>}
+            {fromFolder('contentStage', contentStage) && <div className="hint" style={{ marginTop: 6 }}>{FROM_FOLDER}</div>}
             {asset.timeline && isFinalStage(contentStage) && (
               <div className="hint" style={{ marginTop: 6 }} role="status">
                 {asset.timeline.linked
@@ -407,45 +428,26 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
           </div>
         </div>
 
-        <div className="field">
-          <div className="label-row">
-            <label className="label">Song<span className="req-mark" aria-hidden>*</span></label>
-            <InfoTip label="About the song" className="sm" size={12}>
-              <p>
-                Which song this file was made for — any song on the Songs page. Choosing one tags the file with it, so it shows on
-                that song&rsquo;s page and search finds it by it. A song with a release in the catalogue also puts the file on the
-                release. Choose No song for a file that was not made for one.
-              </p>
-            </InfoTip>
-            {songsLoading && <span className="hint row-tight"><Loader2 size={12} className="spin" /> Loading songs…</span>}
-          </div>
-          <Select
-            // Until the songs arrive a file on a Song tag would read "No song",
-            // which is not true yet; the placeholder says they are coming.
-            value={songsLoading && !songId ? '\u0000loading' : songSelected}
-            placeholder="Loading songs…"
-            onChange={chooseSong}
-            options={songOptions}
-            searchable
-            searchPlaceholder="Find a song"
-            ariaLabel="Song"
-            loading={songsLoading}
-            loadingLabel="Loading songs from the Songs page…"
-          />
-          {songsFailed && (
-            <div className="field-problem" role="alert">
-              The songs could not be loaded.
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => refetchSongs()}>Try again</button>
-            </div>
+        <SongField
+          songId={songId}
+          onSongId={setSongId}
+          tags={tags}
+          onTags={setTags}
+          currentTitle={songTitle}
+          required
+          noneHint="This file was not made for one song"
+          info={(
+            <p>
+              Which song this file was made for — any song on the Songs page. Choosing one tags the file with it, so it shows on
+              that song&rsquo;s page and search finds it by it. A song with a release in the catalogue also puts the file on the
+              release. Choose No song for a file that was not made for one.
+            </p>
           )}
-          {!songsLoading && !songsFailed && songEntries.length === 0 && (
-            <div className="hint">No songs yet. Add one to the Song section in Manage tags, or as a tag below, and it is listed here.</div>
-          )}
-        </div>
+        />
 
         <FolderPicker
           value={folderId}
-          onChange={setFolderId}
+          onChange={chooseFolder}
           hint="Move this file into a folder, or take it out. Google Drive re-parents it — no bytes are copied, however large it is."
         />
 
@@ -457,6 +459,16 @@ export function EditMetadataDialog({ asset, onClose }: { asset: Asset; onClose: 
               <InfoTip label="About moving" className="sm" size={12}>
                 <p>It keeps its file id, so no bytes are copied and every share link keeps working — open the Drive and you will find it in the new folder.</p>
               </InfoTip>
+            </div>
+          </div>
+        )}
+
+        {folderChanged && filledFrom && filledFrom.labels.length > 0 && (
+          <div className="note indigo" role="status">
+            <FolderInput size={15} />
+            <div>
+              <b>Filled in from the folder: {filledFrom.labels.join(', ')}.</b>{' '}
+              Change anything above or below to have it different on this file only.
             </div>
           </div>
         )}

@@ -1715,7 +1715,7 @@ a.row-menu-item { text-decoration: none; }
 
 /* The tag picker's search over every section, and the A–Z / Z–A order beside it. */
 .tag-tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-.tag-tools .tag-search-all { flex: 1 1 220px; max-width: 360px; }
+.tag-tools .tag-search-all { flex: 1 1 220px; min-width: 0; max-width: min(360px, 100%); }
 .tag-order button { min-width: 46px; justify-content: center; }
 .tag-tools .tag-search-all { padding: 7px 12px; box-shadow: none; }
 

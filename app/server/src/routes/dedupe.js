@@ -146,7 +146,8 @@ dedupeRouter.post('/resolve', requires('asset:delete'), async (req, res) => {
       failed,
       bytesReclaimed: group.reclaimableBytes,
       recoverableForDays: TRASH_DAYS,
-      note: 'Every entry still appears in its own folder and every share link still works. Only the redundant copies were moved to the Drive trash.',
+      // The sync folds entries of one Drive file into one (mergeDuplicates).
+      note: 'The entries are one file now, and become one entry at the next sync with Google Drive. Tags and share links carry over. Only the redundant copies were moved to the Drive trash.',
     });
   }
 

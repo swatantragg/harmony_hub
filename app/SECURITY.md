@@ -27,7 +27,7 @@ is aimed at those four, in that order.
 | Sign-in | Timing-equalised against unknown accounts, generic failure message, every failure recorded. A correct password alone produces **no session** — only a passcode ticket |
 | Brute force | 10 attempts per address **and** per account per 15 minutes, then an 8-failure account lockout for 15 minutes. Counters are shared across tasks (`RATE_LIMIT_STORE=mongo`) |
 | Access token | 15 minutes, HS256, `iss`/`aud`/`jti` pinned, carries the day it was verified for, held **in memory in the browser** — never in `localStorage` |
-| Refresh token | 14 days, HttpOnly + Secure + SameSite=Strict cookie scoped to `/api/auth`, rotated on every use, with **reuse detection**: presenting a spent token destroys the whole family and tells the account owner |
+| Refresh token | 14 days, HttpOnly + Secure + SameSite=Strict cookie scoped to `/api/auth`, rotated on every use, with **reuse detection**: presenting a spent token destroys the whole family and tells the account owner. One exception: for 30 seconds, from the same browser at the same address, and only while the token it was exchanged for has never been used, it is read as a reload that lost the answer and exchanged again (the unused one is spent) |
 | Session caps | 30-day absolute, 12-hour idle, **and the day boundary**, all enforced server-side |
 | Revocation | `tokenVersion` on the account invalidates every access token at once. Individual sessions can be ended one at a time — `DELETE /api/me/sessions/:familyId`, or the button beside each device in Your profile |
 | Unknown devices | The first time an address-and-browser pair is seen on an account, the holder gets a notification and an email. It warns; it does not block |

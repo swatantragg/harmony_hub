@@ -98,6 +98,8 @@ function extractFrames(stream, { frames, durationSec, isImage }) {
     proc.stderr.on('data', (c) => { stderr += c.toString(); });
     proc.on('error', reject);
     proc.on('close', () => {
+      // Enough has been read, or nothing can be: either way the rest of the download stops.
+      stream.destroy?.();
       const buffer = Buffer.concat(chunks);
       const frameBytes = SIDE * SIDE;
       const count = Math.floor(buffer.length / frameBytes);
@@ -110,7 +112,6 @@ function extractFrames(stream, { frames, durationSec, isImage }) {
         out.push(new Float64Array(buffer.subarray(i * frameBytes, (i + 1) * frameBytes)));
       }
       resolve(out);
-      stream.destroy?.();
     });
   });
 }

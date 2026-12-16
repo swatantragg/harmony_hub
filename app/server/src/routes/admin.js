@@ -18,10 +18,11 @@ import {
   MIN_PASSWORD_LENGTH, ROOTS, SEED_PASSWORD, TRASH_DAYS,
 } from '../config.js';
 import { uuid, hashPassword } from '../util/crypto.js';
-import { ROLES, PERMISSIONS, can, familyOf, normaliseRole } from '../catalogue.js';
+import { ROLES, PERMISSIONS, can, normaliseRole } from '../catalogue.js';
 import { isSuperAdmin } from '../services/accounts.js';
 import { invalidateSessions, passwordProblem } from './auth.js';
-import { allTypes } from '../services/vocabulary.js';
+import { allTypes, resolveFamily } from '../services/vocabulary.js';
+import { DETAIL_FIELDS, giveDetails } from '../services/folder-details.js';
 import * as antivirus from '../services/antivirus.js';
 import * as keepalive from '../services/keepalive.js';
 import { LIMITS, email, fields, oneOf, str } from '../util/validate.js';
@@ -367,6 +368,7 @@ adminRouter.post('/storage/findings/:findingId/resolve', requires('admin:storage
         ctx.asset.folderId = folder?._id ?? null;
         ctx.asset.drive.parentId = parentId;
         ctx.asset.drive.path = `${folder?.name ? `${folder.name}/` : ''}${ctx.asset.displayName}`;
+        giveDetails([ctx], { take: true, tags: true });
         return complete(folder ? `Filed under “${folder.name}” to match Drive.` : 'Returned to the library root to match Drive.');
       }
 
@@ -408,6 +410,9 @@ adminRouter.post('/storage/findings/:findingId/resolve', requires('admin:storage
         const song = songId ? db.songs.find((s) => s._id === songId) : null;
         if (songId && !song) return problem(res, 422, 'Unprocessable Entity', 'That song no longer exists.');
         const drive = await storage.stat(fileId);
+        if (allAssets().some((r) => r.asset.drive?.fileId === fileId)) {
+          return complete('That file is already in the catalogue.');
+        }
         if (storage.isBlockedType(drive.mimeType) || storage.isBlockedExtension(drive.name)) {
           return problem(
             res, 422, 'Unprocessable Entity',
@@ -417,7 +422,9 @@ adminRouter.post('/storage/findings/:findingId/resolve', requires('admin:storage
         const requestedType = req.body?.assetType || 'Master Audio';
         const assetType = allTypes().some((t) => t.type === requestedType) ? requestedType : 'Master Audio';
         const now = new Date().toISOString();
-        const assetId = drive.appProperties?.assetId || uuid();
+        // A copy made in Drive carries the id of the file it was copied from.
+        const marked = drive.appProperties?.assetId;
+        const assetId = marked && !context(marked) ? marked : uuid();
         const folder = db.folders.find((f) => f.driveFolderId === drive.parentId && !f.deletedAt) ?? null;
 
         const asset = {
@@ -425,7 +432,7 @@ adminRouter.post('/storage/findings/:findingId/resolve', requires('admin:storage
           displayName: drive.name,
           originalName: drive.name,
           description: 'Adopted from Google Drive during reconciliation.',
-          type: assetType, family: familyOf(assetType), format: '',
+          type: assetType, family: resolveFamily(assetType), format: '',
           folderId: folder?._id ?? null,
           drive: { ...drive, path: `${folder?.name ? `${folder.name}/` : ''}${drive.name}` },
           availability: { status: 'AVAILABLE', lastCheckedAt: now, lastVerifiedAt: now, checkMethod: 'FILES_GET', detail: null },
@@ -436,8 +443,13 @@ adminRouter.post('/storage/findings/:findingId/resolve', requires('admin:storage
           ...arrivedFromDrive(),
         };
         (song ? song.assets : db.unfiled).push(asset);
-        void storage.syncMetadata(asset, { song, folder, renameFile: false });
-        return complete(song ? `Adopted into “${song.title}”.` : 'Adopted as a loose library file.');
+        // Starts from its folder's details, except a type chosen for it here.
+        const row = { asset, song };
+        giveDetails([row], {
+          tags: true, fields: req.body?.assetType ? DETAIL_FIELDS.filter((f) => f !== 'type') : DETAIL_FIELDS,
+        });
+        void storage.syncMetadata(asset, { song: row.song, folder, renameFile: false });
+        return complete(row.song ? `Adopted into “${row.song.title}”.` : 'Adopted as a loose library file.');
       }
 
       case 'adopt-folder': {
@@ -813,12 +825,17 @@ adminRouter.post('/users', requires('admin:users'), async (req, res) => {
   const initial = password || SEED_PASSWORD;
   const invalid = await passwordProblem(initial, { email: address, name });
   if (invalid) return problem(res, 422, 'Unprocessable Entity', invalid);
+  const passwordHash = await hashPassword(initial);
+  // Looked up again after the waiting above: the same form sent twice is one account.
+  if (db.users.some((u) => u.email.toLowerCase() === address)) {
+    return problem(res, 409, 'Conflict', 'That email address already has an account.');
+  }
 
   const user = {
     _id: `user_${uuid().slice(0, 8)}`,
     name,
     email: address,
-    passwordHash: await hashPassword(initial),
+    passwordHash,
     role,
     status: 'active',
     mustChangePassword: true,
@@ -936,9 +953,8 @@ adminRouter.post('/users/:id/unlock', requires('admin:users'), (req, res) => {
 });
 
 adminRouter.delete('/users/:id', requires('admin:users'), requireStepUp('Deleting an account'), async (req, res) => {
-  const index = db.users.findIndex((u) => u._id === req.params.id);
-  if (index === -1) return problem(res, 404, 'Not Found', 'No user with that id.');
-  const user = db.users[index];
+  const user = db.users.find((u) => u._id === req.params.id);
+  if (!user) return problem(res, 404, 'Not Found', 'No user with that id.');
   if (protectSuperAdmin(req, res, user)) return;
 
   if (user._id === req.user.sub) {
@@ -947,15 +963,20 @@ adminRouter.delete('/users/:id', requires('admin:users'), requireStepUp('Deletin
       'You cannot delete the account you are signed in with. Another administrator has to do it.',
     );
   }
-  if (normaliseRole(user.role) === 'Admin' && admins().length <= 1) {
-    return problem(
-      res, 409, 'Conflict',
-      'This is the only administrator. Give somebody else the Admin role first — otherwise no account could add one back.',
-    );
-  }
+  const lastAdmin = () => normaliseRole(user.role) === 'Admin' && admins().length <= 1;
+  const refuseLastAdmin = () => problem(
+    res, 409, 'Conflict',
+    'This is the only administrator. Give somebody else the Admin role first — otherwise no account could add one back.',
+  );
+  if (lastAdmin()) return refuseLastAdmin();
 
   await invalidateSessions(user, 'account-deleted');
 
+  // Found again after the wait: other accounts may have been added or deleted
+  // meanwhile, so where this one was in the list says nothing about where it is.
+  const index = db.users.indexOf(user);
+  if (index === -1) return problem(res, 404, 'Not Found', 'No user with that id.');
+  if (lastAdmin()) return refuseLastAdmin();
   const removed = { name: user.name, email: user.email, role: normaliseRole(user.role), status: user.status };
   db.users.splice(index, 1);
   alert(req, {

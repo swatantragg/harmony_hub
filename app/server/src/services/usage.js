@@ -154,7 +154,7 @@ const gone = (asset) => Boolean(asset?.deletedAt) || asset?.permanentlyLost
 export const timelineRows = (rows = allAssets()) => rows.filter(({ asset }) => isTimelineAsset(asset) && !gone(asset));
 
 /** When the timeline reached Drive. */
-const arrivedAt = (asset) => Date.parse(asset?.drive?.createdAt ?? asset?.createdAt ?? 0) || 0;
+export const arrivedAt = (asset) => Date.parse(asset?.drive?.createdAt ?? asset?.createdAt ?? 0) || 0;
 
 /** Files that came back with the edit: same folder, same couple of hours. */
 export function deliveryBatch(timeline, rows) {

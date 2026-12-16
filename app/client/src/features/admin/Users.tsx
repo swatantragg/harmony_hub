@@ -291,15 +291,16 @@ export function Users() {
 function ResetPasswordDialog({ person, minLength, onClose }: { person: UserRow; minLength: number; onClose: () => void }) {
   const [password, setPassword] = useState('');
   const [own, setOwn] = useState('');
-  const [wrong, setWrong] = useState(false);
+  const [wrong, setWrong] = useState<string | null>(null);
   const needsOwn = !auth.hasStepUp();
   const qc = useQueryClient();
   const toast = useToast();
 
   const reset = useMutation({
     mutationFn: async () => {
-      if (needsOwn && !(await stepUp(own))) {
-        setWrong(true);
+      const refused = needsOwn ? await stepUp(own) : null;
+      if (refused) {
+        setWrong(refused);
         setOwn('');
         return null;
       }
@@ -355,14 +356,14 @@ function ResetPasswordDialog({ person, minLength, onClose }: { person: UserRow; 
             <PasswordInput
               id="reset-own-password"
               value={own}
-              onChange={(v) => { setOwn(v); setWrong(false); }}
+              onChange={(v) => { setOwn(v); setWrong(null); }}
               autoComplete="current-password"
               placeholder="The password for your own account"
-              invalid={wrong}
+              invalid={Boolean(wrong)}
             />
             <div className="t-meta" style={{ marginTop: 6 }}>
               {wrong
-                ? <span style={{ color: 'var(--danger, #c0392b)' }}>That is not the password for this account.</span>
+                ? <span style={{ color: 'var(--danger, #c0392b)' }}>{wrong}</span>
                 : 'Asked because this takes over somebody else’s account — a signed-in tab is not enough on its own.'}
             </div>
           </div>

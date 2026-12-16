@@ -17,6 +17,23 @@ export interface ReleaseNote {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: 'V6.4.1',
+    date: '2026-12-16',
+    headline: 'A folder now has the details a file has — content type, content stage, shoot date, language, song — and every file in it starts from them.',
+    highlights: [
+      'Edit folder, and New folder, have Content type, Content stage, Shoot date, Language and Song beside the tags, as Edit file details does. None is required: what a folder does not say is left to each file.',
+      'The files in the folder get them when you save, and so does every file put in it later: moved in here, moved in Google Drive, or added there. The folder’s tags go with them.',
+      'Any of them can still be changed on one file with ⋮ → Edit file, and that file keeps its own when the folder is edited again. Edit folder says how many files have a detail of their own, and can replace those too.',
+      'A content type only goes to the files it suits: a picture type to pictures, a video type to videos. A file that is already on a release stays on it.',
+      'Choose where a folder’s details go: the folder alone, the files in it, or every file in its subfolders as well, now and later. Saving a change to the name or the remarks touches no file.',
+      'Moving a file shows what it takes from its new folder before it moves. In Edit file details, choosing another folder fills in that folder’s details, ready to change before you save.',
+      'A folder’s page shows what its files start as, and the tags spreadsheet has the content type, stage and shoot date of folders too.',
+      'Signing in is safer and steadier. The code for a forgotten password only sets a password. A passcode works once. Wrong passwords count wherever one is asked for, and a locked account says it is locked. Signing in again within a minute takes the passcode already in your inbox, and several tabs opened together no longer sign each other out.',
+      'A folder is only deleted once every file in it is out, so a file Google Drive will not move can no longer go into the bin with it. A link’s download limit holds when several people download at the same moment, and a deleted file can no longer be opened through an old link.',
+      'Saying that a timeline is an edit of its own leaves the other versions together. Notifications you have read stay read after the server restarts, and a change that could not be saved is saved again by itself.',
+    ],
+  },
+  {
     version: 'V6.4.0',
     date: '2026-12-15',
     headline: 'Edit timelines count which videos, audio and pictures went into each edit, and into each final video. One search box everywhere, which also answers questions.',

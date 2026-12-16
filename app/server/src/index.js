@@ -175,16 +175,26 @@ const authLimiter = rateLimit({
   message: tooMany('Too many failed sign-in attempts from this address. Wait a few minutes and try again.'),
 });
 
-const accountLimiter = rateLimit({
+/** An address as the handlers read it, so a space or a capital is not a fresh budget. */
+const typedAddress = (req) => String(req.body?.email || '').trim().toLowerCase();
+
+const perAccount = (keyGenerator) => rateLimit({
   windowMs: env.RATE_LIMIT_AUTH_WINDOW_SEC * 1000,
   max: env.RATE_LIMIT_AUTH_MAX,
   standardHeaders: true,
   legacyHeaders: false,
   skipSuccessfulRequests: true,
-  keyGenerator: (req) => `account:${String(req.body?.email || req.user?.sub || 'unknown').toLowerCase()}`,
+  keyGenerator,
   ...store(),
   message: tooMany('Too many attempts against this account. Wait a few minutes and try again.'),
 });
+
+const accountLimiter = perAccount((req) => `account:${typedAddress(req) || `ip:${req.ip}`}`);
+
+// The password screens behind a sign-in. Keyed by who is signed in — read from
+// the token by identifyForRateLimit, because `req.user` is not set this early.
+// One counter that everybody fell into was one that any stranger could use up.
+const ownPasswordLimiter = perAccount((req) => `password:${req.rateUser?.sub ?? `ip:${req.ip}`}`);
 
 // A passcode-protected link had nothing but the global 600/min ceiling in front
 // of it. Two counters now: one per address, and one per link — because the
@@ -218,7 +228,7 @@ const resetLimiter = rateLimit({
   max: RESET_MAX_PER_HOUR,
   standardHeaders: true,
   legacyHeaders: false,
-  keyGenerator: (req) => `reset:${String(req.body?.email || req.ip).toLowerCase()}`,
+  keyGenerator: (req) => `reset:${typedAddress(req) || req.ip}`,
   ...store(),
   message: tooMany('Too many reset requests for that address. Try again in an hour.'),
 });
@@ -255,8 +265,8 @@ app.get('/healthz', (_req, res) => {
 });
 
 app.use('/api/auth/login', authLimiter, accountLimiter);
-app.use('/api/auth/password', authLimiter, accountLimiter);
-app.use('/api/auth/step-up', authLimiter, accountLimiter);
+app.use('/api/auth/password', authLimiter, ownPasswordLimiter);
+app.use('/api/auth/step-up', authLimiter, ownPasswordLimiter);
 app.use('/api/auth/refresh', authLimiter);
 app.use('/api/auth/otp', otpLimiter);
 app.use('/api/auth/forgot', resetLimiter);

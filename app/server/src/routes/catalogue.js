@@ -78,6 +78,9 @@ typesRouter.post('/', requires('asset:upload'), (req, res) => {
   res.status(201).json({ ...record_, custom: true });
 });
 
+/** Newest release first; a song with no release date comes last. */
+const byRelease = (a, b) => (Date.parse(b.releaseDate) || 0) - (Date.parse(a.releaseDate) || 0);
+
 const artistStats = (artist) => {
   const songs = live(db.songs).filter((s) => s.artistId === artist._id);
   const assets = songs.flatMap((s) => s.assets.filter((a) => !a.deletedAt));
@@ -105,7 +108,7 @@ artistsRouter.get('/:id', (req, res) => {
   const artistSongs = live(db.songs).filter((s) => s.artistId === artist._id);
 
   const songs = [...artistSongs]
-    .sort((a, b) => Date.parse(b.releaseDate) - Date.parse(a.releaseDate))
+    .sort(byRelease)
     .map((s) => ({
       _id: s._id, title: s.title, language: s.language, mood: s.mood, releaseDate: s.releaseDate,
       assetCount: s.assets.filter((a) => !a.deletedAt).length,
@@ -169,13 +172,13 @@ const ARTIST_FIELDS = {
 artistsRouter.post('/', requires('catalogue:edit'), (req, res) => {
   const check = fields(req.body || {}, { ...ARTIST_FIELDS, name: (v) => str(v, { max: LIMITS.name, field: 'name', required: true }) });
   if (!check.ok) return problem(res, 422, 'Unprocessable Entity', check.problem);
-  const { name, genre, label, city, bio } = check.value;
+  const { name, genre, label, city, bio, contact } = check.value;
   const artist = {
     _id: `artist_${uuid().slice(0, 8)}`,
     name,
     slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '_'),
     genre: genre || 'Unclassified', label: label || '', city: city || '', bio: bio || '',
-    contact: '', socials: [], imageAssetId: null,
+    contact: contact || '', socials: [], imageAssetId: null,
     createdAt: new Date().toISOString(), deletedAt: null,
   };
   db.artists.push(artist);
@@ -185,7 +188,7 @@ artistsRouter.post('/', requires('catalogue:edit'), (req, res) => {
 });
 
 artistsRouter.patch('/:id', requires('catalogue:edit'), (req, res) => {
-  const artist = db.artists.find((a) => a._id === req.params.id);
+  const artist = db.artists.find((a) => a._id === req.params.id && !a.deletedAt);
   if (!artist) return problem(res, 404, 'Not Found', 'No artist with that id.');
   const check = fields(req.body || {}, ARTIST_FIELDS);
   if (!check.ok) return problem(res, 422, 'Unprocessable Entity', check.problem);
@@ -210,7 +213,7 @@ songsRouter.get('/', (req, res) => {
   const artistId = req.query.artistId;
   const rows = live(db.songs)
     .filter((s) => (!artistId || s.artistId === artistId) && (!q || s.title.toLowerCase().includes(q)))
-    .sort((a, b) => Date.parse(b.releaseDate) - Date.parse(a.releaseDate))
+    .sort(byRelease)
     .map((s) => ({
       _id: s._id, title: s.title, artistId: s.artistId,
       artistName: db.artists.find((a) => a._id === s.artistId)?.name,
@@ -255,7 +258,7 @@ songsRouter.post('/', requires('catalogue:edit'), (req, res) => {
   const check = fields(req.body || {}, { ...SONG_FIELDS, title: (v) => str(v, { max: LIMITS.name, field: 'title', required: true }) });
   if (!check.ok) return problem(res, 422, 'Unprocessable Entity', check.problem);
   const { title, artistId, language, mood, isrc, releaseDate, tags } = check.value;
-  if (!db.artists.some((a) => a._id === artistId)) return problem(res, 422, 'Unprocessable Entity', 'Pick an existing artist.');
+  if (!live(db.artists).some((a) => a._id === artistId)) return problem(res, 422, 'Unprocessable Entity', 'Pick an existing artist.');
   if (releaseDate && Number.isNaN(Date.parse(releaseDate))) {
     return problem(res, 422, 'Unprocessable Entity', 'That release date is not a date.');
   }
@@ -273,14 +276,15 @@ songsRouter.post('/', requires('catalogue:edit'), (req, res) => {
 });
 
 songsRouter.patch('/:id', requires('catalogue:edit'), (req, res) => {
-  const song = db.songs.find((s) => s._id === req.params.id);
+  const song = db.songs.find((s) => s._id === req.params.id && !s.deletedAt);
   if (!song) return problem(res, 404, 'Not Found', 'No song with that id.');
   const check = fields(req.body || {}, SONG_FIELDS);
   if (!check.ok) return problem(res, 422, 'Unprocessable Entity', check.problem);
   if ('title' in check.value && !check.value.title) {
     return problem(res, 422, 'Unprocessable Entity', 'A song title is required.');
   }
-  if (check.value.artistId && !db.artists.some((a) => a._id === check.value.artistId)) {
+  // Every song has an artist, so a blank one is refused as an unknown one is.
+  if ('artistId' in check.value && !live(db.artists).some((a) => a._id === check.value.artistId)) {
     return problem(res, 422, 'Unprocessable Entity', 'Pick an existing artist.');
   }
   if (check.value.releaseDate && Number.isNaN(Date.parse(check.value.releaseDate))) {
@@ -289,7 +293,7 @@ songsRouter.patch('/:id', requires('catalogue:edit'), (req, res) => {
 
   const before = { title: song.title, language: song.language, mood: song.mood, artistId: song.artistId };
   for (const field of ['title', 'language', 'mood', 'isrc', 'releaseDate', 'tags', 'description', 'artistId']) {
-    if (field in (req.body || {})) song[field] = check.value[field] ?? '';
+    if (field in (req.body || {})) song[field] = check.value[field] ?? (field === 'tags' ? [] : '');
   }
   song.updatedAt = new Date().toISOString();
   persist();

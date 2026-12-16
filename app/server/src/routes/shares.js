@@ -93,6 +93,16 @@ const decorate = (s) => ({
   remainingMs: neverExpires(s) ? null : Date.parse(s.expiresAt) - Date.now(),
 });
 
+const MAX_DOWNLOADS = 100_000;
+
+/** A link's download limit, as sent: null for none, undefined for one that is not a whole number in range. */
+function readMaxDownloads(value) {
+  if (value == null) return null;
+  const n = ['number', 'string'].includes(typeof value) && value !== '' ? Number(value) : NaN;
+  return Number.isInteger(n) && n >= 1 && n <= MAX_DOWNLOADS ? n : undefined;
+}
+const MAX_DOWNLOADS_PROBLEM = 'A download limit is a whole number from 1 to 100,000, or none.';
+
 const normaliseEmails = (list) =>
   [...new Set((Array.isArray(list) ? list : [])
     .map((e) => String(e).trim().toLowerCase())
@@ -285,6 +295,9 @@ sharesRouter.post('/', requires('share:create'), async (req, res) => {
     return problem(res, 422, 'Unprocessable Entity', 'A link can be allocated to at most 200 addresses.');
   }
 
+  const limit = readMaxDownloads(maxDownloads);
+  if (limit === undefined) return problem(res, 422, 'Unprocessable Entity', MAX_DOWNLOADS_PROBLEM);
+
   const duration = Object.hasOwn(DURATIONS, expiresIn) ? expiresIn : '7d';
   const lifespan = DURATIONS[duration];
 
@@ -312,7 +325,7 @@ sharesRouter.post('/', requires('share:create'), async (req, res) => {
     createdAt: new Date().toISOString(),
     expiresAt: lifespan == null ? null : new Date(Date.now() + lifespan).toISOString(),
     canDownload: Boolean(canDownload),
-    maxDownloads: maxDownloads == null ? null : Number(maxDownloads),
+    maxDownloads: limit,
     downloadCount: 0,
     revokedAt: null,
   };
@@ -373,10 +386,13 @@ sharesRouter.post('/', requires('share:create'), async (req, res) => {
     };
   } else {
     const ctx = context(targetId);
-    if (!ctx) return problem(res, 404, 'Not Found', 'No asset with that id.');
+    if (!ctx || ctx.asset.deletedAt) return problem(res, 404, 'Not Found', 'No asset with that id.');
     const { availability } = await storage.verifyAsset(ctx.asset);
     if (availability.status === 'MISSING') {
       return problem(res, 409, 'Conflict', 'This file is not in storage, so it cannot be shared.');
+    }
+    if (availability.status === 'TRASHED') {
+      return problem(res, 409, 'Conflict', 'This file is in the Google Drive bin, so it cannot be shared. Restore it first.');
     }
     share = {
       ...base,
@@ -532,14 +548,8 @@ sharesRouter.patch('/:id', requires('share:create'), async (req, res) => {
 
   let maxDownloads;
   if (body.maxDownloads !== undefined) {
-    if (body.maxDownloads === null) maxDownloads = null;
-    else {
-      const n = Number(body.maxDownloads);
-      if (!Number.isInteger(n) || n < 1 || n > 100_000) {
-        return problem(res, 422, 'Unprocessable Entity', 'A download limit is a whole number from 1 to 100,000, or none.');
-      }
-      maxDownloads = n;
-    }
+    maxDownloads = readMaxDownloads(body.maxDownloads);
+    if (maxDownloads === undefined) return problem(res, 422, 'Unprocessable Entity', MAX_DOWNLOADS_PROBLEM);
   }
 
   let access = null;
@@ -727,6 +737,8 @@ sharesRouter.post('/:id/recipients', requires('share:create'), (req, res) => {
 sharesRouter.delete('/:id', requires('share:revoke'), (req, res) => {
   const share = db.shares.find((s) => s._id === req.params.id);
   if (!share) return problem(res, 404, 'Not Found', 'No share with that id.');
+  // Ended already: the time it stopped working is the record, and stays.
+  if (share.revokedAt) return res.json(decorate(share));
   // The last look at what it carried: after this the manifest is frozen.
   refreshManifest(share);
   share.revokedAt = new Date().toISOString();
@@ -872,6 +884,8 @@ async function openGate(share, req, res, recipient = null) {
   }
   return true;
 }
+const IN_BIN = `That file is in the owner's Google Drive trash. Ask them to restore it — Drive deletes trashed files permanently after ${TRASH_DAYS} days.`;
+
 const capReached = (share) => share.maxDownloads != null && share.downloadCount >= share.maxDownloads;
 
 const STAMP = new Intl.DateTimeFormat('en-GB', {
@@ -1003,11 +1017,12 @@ publicShareRouter.get('/:token', optionalAuthenticate, async (req, res) => {
     });
   }
   const ctx = context(share.targetId ?? share.assetId);
-  if (!ctx) return problem(res, 404, 'Not Found', 'The shared file is no longer catalogued.');
+  if (!ctx || ctx.asset.deletedAt) return problem(res, 404, 'Not Found', 'The shared file is no longer catalogued.');
   const { availability } = await storage.verifyAsset(ctx.asset);
   if (availability.status === 'MISSING') {
     return problem(res, 503, 'Service Unavailable', 'The shared file is temporarily unavailable. The owner has been notified.');
   }
+  if (availability.status === 'TRASHED') return problem(res, 409, 'Conflict', IN_BIN);
   persist();
   res.json({
     ...common,
@@ -1052,16 +1067,13 @@ publicShareRouter.post('/:token/download', optionalAuthenticate, async (req, res
     return problem(res, 503, 'Service Unavailable', 'That file is not in storage right now.');
   }
   if (availability.status === 'TRASHED') {
-    return problem(res, 409, 'Conflict', `That file is in the owner's Google Drive trash. Ask them to restore it — Drive deletes trashed files permanently after ${TRASH_DAYS} days.`);
+    return problem(res, 409, 'Conflict', IN_BIN);
   }
 
+  // Asked again: others may have downloaded while Drive was being asked about this file.
+  if (capReached(share)) return problem(res, 429, 'Too Many Requests', 'This link has reached its download limit.');
   share.downloadCount += 1;
   if (recipient) recipient.downloadCount = Number(recipient.downloadCount ?? 0) + 1;
-  if (share.maxDownloads != null && share.downloadCount > share.maxDownloads) {
-    share.downloadCount = share.maxDownloads;
-    persist();
-    return problem(res, 429, 'Too Many Requests', 'This link has reached its download limit.');
-  }
   // Per file, for "downloaded but never used" beside the clip usage.
   recordDownloads(share, [ctx.asset.assetId]);
   persist();
@@ -1096,10 +1108,13 @@ publicShareRouter.post('/:token/download-all', optionalAuthenticate, async (req,
   const rows = target === 'BUNDLE'
     ? bundleRows(share).filter(({ asset }) => !asset.deletedAt)
     : shareableRows(share.targetId);
-  const remaining = share.maxDownloads == null ? Infinity : share.maxDownloads - share.downloadCount;
-  if (remaining <= 0) return problem(res, 429, 'Too Many Requests', 'This link has reached its download limit.');
+  if (capReached(share)) return problem(res, 429, 'Too Many Requests', 'This link has reached its download limit.');
 
   await storage.verifyAssets(rows.map((r) => r.asset));
+  // Counted only now, with nothing awaited until it is spent: read before the
+  // wait on Drive, two people asking at once were each given what was left.
+  if (capReached(share)) return problem(res, 429, 'Too Many Requests', 'This link has reached its download limit.');
+  const remaining = share.maxDownloads == null ? Infinity : share.maxDownloads - share.downloadCount;
   const files = [];
   for (const { asset } of rows) {
     if (files.length >= remaining) break;

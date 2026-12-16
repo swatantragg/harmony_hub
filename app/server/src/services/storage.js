@@ -29,8 +29,10 @@ export function safeName(name, fallback = 'untitled') {
 export function contentDisposition(filename, { inline = false } = {}) {
   const kind = inline ? 'inline' : 'attachment';
   if (!filename) return kind;
-  const fallback = String(filename).normalize('NFKD').replace(/[^\x20-\x7E]/g, '').replace(/["\\]/g, '_').trim() || 'download';
-  return `${kind}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
+  // encodeURIComponent throws on half of a surrogate pair, which a cut-off emoji leaves in a name.
+  const name = String(filename).toWellFormed();
+  const fallback = name.normalize('NFKD').replace(/[^\x20-\x7E]/g, '').replace(/["\\]/g, '_').trim() || 'download';
+  return `${kind}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`;
 }
 
 export function binding(file, { path = null } = {}) {

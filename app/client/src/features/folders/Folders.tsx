@@ -14,14 +14,15 @@ import {
 import { RowMenu } from '../../components/RowMenu';
 import { LIST_PAGE_SIZES, Pagination, usePaged } from '../../components/Pagination';
 import type { RowAction } from '../../components/RowMenu';
-import { AssetList } from '../assets/AssetCard';
+import { AssetList, StageChip } from '../assets/AssetCard';
 import { AssetDrawer } from '../assets/AssetDrawer';
 import { FolderRemarksField, NewFolderDialog } from './FolderPicker';
+import { DETAIL_KEYS, DETAIL_LABEL, FolderDetailsFields, detailsOf, type FolderDetails } from './FolderDetailsFields';
 import { MoveDialog } from './MoveDialog';
 import { ShareDialog } from '../shares/ShareDialog';
 import { ShareButton } from '../shares/ShareButton';
 import { TagPicker } from '../tagging/TagPicker';
-import { bytes, date, pluralise, relative } from '../../lib/format';
+import { bytes, date, day, pluralise, relative } from '../../lib/format';
 import { isSameTag } from '../../lib/vocabulary';
 import { describeChanges, ownDescription } from '../../lib/review';
 import { useSession } from '../../app/session';
@@ -33,7 +34,7 @@ import {
 
 const FAMILY_ICON: Record<string, typeof Music2> = { Audio: Music2, Video: Film, Image: ImageIcon, Document: FileText };
 
-/** Where a folder's tags go when it is edited: itself, its files, or every file below it. */
+/** Where a folder's tags and details go when it is edited: itself, its files, or every file below it. */
 type TagScope = 'folder' | 'files' | 'tree';
 const FAMILY_ORDER: Family[] = ['Audio', 'Video', 'Image', 'Document'];
 const FAMILY_LABEL: Record<Family, string> = {
@@ -62,7 +63,8 @@ function SectionHead({ title, count, children }: { title: string; count: number;
 }
 
 function useFolderActions(folder: Folder | null, opts: { onDeleted?: () => void } = {}) {
-  const [editing, setEditing] = useState<TagScope | null>(null);
+  // Open, and for whom: a scope asked for by the button pressed, or 'default'.
+  const [editing, setEditing] = useState<TagScope | 'default' | null>(null);
   const [sharing, setSharing] = useState(false);
   const [moving, setMoving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -114,7 +116,7 @@ function useFolderActions(folder: Folder | null, opts: { onDeleted?: () => void 
       label: 'Edit folder',
       icon: <Pencil size={16} />,
       hidden: !can('asset:edit'),
-      onSelect: () => setEditing('folder'),
+      onSelect: () => setEditing('default'),
     },
     {
       // Everything in it and below it: its files, its subfolders and theirs.
@@ -134,7 +136,7 @@ function useFolderActions(folder: Folder | null, opts: { onDeleted?: () => void 
 
   const dialogs = folder ? (
     <>
-      {editing && <EditFolderDialog folder={folder} defaultScope={editing} onClose={() => setEditing(null)} />}
+      {editing && <EditFolderDialog folder={folder} defaultScope={editing === 'default' ? undefined : editing} onClose={() => setEditing(null)} />}
       {sharing && <ShareDialog folder={folder} onClose={() => setSharing(false)} />}
       {exporting && <TagExportDialog folder={{ _id: folder._id, name: folder.name }} onClose={() => setExporting(false)} />}
       {moving && (
@@ -174,7 +176,7 @@ function useFolderActions(folder: Folder | null, opts: { onDeleted?: () => void 
     actions, share, dialogs,
     openMove: () => setMoving(true),
     openNewChild: () => setAddingChild(true),
-    openEdit: (scope: TagScope = 'folder') => setEditing(scope),
+    openEdit: (scope: TagScope | 'default' = 'default') => setEditing(scope),
   };
 }
 
@@ -740,6 +742,16 @@ export function FolderDetail() {
               </div>
             )}
 
+            {(data.type || data.contentStage || data.shootDate || data.language) && (
+              <div className="wrap-gap folder-gives" style={{ marginTop: 10, alignItems: 'center' }}>
+                <span className="eyebrow">Files here start as</span>
+                {data.type && <span className="pill">{data.type}</span>}
+                {data.contentStage && <StageChip stage={data.contentStage} />}
+                {data.shootDate && <span className="pill"><b>Shot</b> · {day(data.shootDate)}</span>}
+                {data.language && <span className="pill">{data.language}</span>}
+              </div>
+            )}
+
             {data.tags.length > 0 && (
               <div className="wrap-gap" style={{ marginTop: 10 }}>
                 {data.tags.map((t) => (
@@ -823,7 +835,7 @@ export function FolderDetail() {
             {can('asset:edit') && (
               <div className="row-tight" style={{ marginTop: 10, flexWrap: 'wrap' }}>
                 {data.awaitingReview && (
-                  <button className="btn btn-primary btn-sm" onClick={() => openEdit(newFiles > 0 ? 'files' : 'folder')}>
+                  <button className="btn btn-primary btn-sm" onClick={() => openEdit(newFiles > 0 ? 'files' : 'default')}>
                     <Pencil size={13} /> {newFiles > 0 ? 'Tag this folder and its files' : data.reviewReason === 'CHANGED' ? 'Check its tags' : 'Tag this folder'}
                   </button>
                 )}
@@ -938,63 +950,118 @@ export function FolderDetail() {
     </div>
   );
 }
+
 /**
- * Name, description and tags — and, for the tags, where they go. A folder's
- * tags used to stay on the folder, so tagging a folder dropped into Drive left
- * every file in it untagged. Now the folder can hand its tags to the files in
- * it, or to every file below it.
+ * A folder's details: the ones a file has — content type, content stage, shoot
+ * date, language, song, tags — plus its own name, description and remarks.
+ *
+ * The folder's details are where its files start. They go to the files in it
+ * (or below it, or none, as chosen here) and to every file put in it later. A
+ * file changed by hand keeps what it has, unless "replace" is ticked.
  */
 function EditFolderDialog({
-  folder, onClose, defaultScope = 'folder',
+  folder, onClose, defaultScope,
 }: { folder: Folder; onClose: () => void; defaultScope?: TagScope }) {
   const [name, setName] = useState(folder.name);
   const [description, setDescription] = useState(folder.description);
   const [remarks, setRemarks] = useState(folder.remarks ?? '');
   const [tags, setTags] = useState<string[]>(folder.tags);
+  const was = useMemo(() => detailsOf(folder), [folder]);
+  const [details, setDetails] = useState<FolderDetails>(was);
 
   const direct = folder.assetCount ?? 0;
   const deep = Math.max(direct, folder.totalAssetCount ?? direct);
-  const reachesDeeper = folder.subfolderCount > 0 && deep > direct;
+  const reachesDeeper = folder.subfolderCount > 0;
   const scopes: { value: TagScope; label: string; hint: string; icon: typeof FolderIcon }[] = [
-    { value: 'folder', label: 'Only this folder', hint: 'Its files keep exactly the tags they have now.', icon: FolderIcon },
-    ...(direct > 0 ? [{
+    { value: 'folder', label: 'Only this folder', hint: 'Files already in it stay exactly as they are. Files put in it later still get these.', icon: FolderIcon },
+    ...(direct > 0 || reachesDeeper ? [{
       value: 'files' as TagScope,
-      label: `This folder and the ${pluralise(direct, 'file')} in it`,
-      hint: 'Every file gets the folder’s tags. A tag you take off the folder comes off them too; tags a file has of its own stay.',
+      label: direct > 0 ? `This folder and the ${pluralise(direct, 'file')} in it` : 'This folder and the files put straight in it',
+      hint: 'Every file gets the folder’s tags and details. A tag or detail you take off the folder comes off them too; what a file has of its own stays.',
       icon: Files,
     }] : []),
     ...(reachesDeeper ? [{
       value: 'tree' as TagScope,
-      label: direct > 0
-        ? `…and every file in its subfolders — ${deep} in all`
-        : `This folder and the ${pluralise(deep, 'file')} in its subfolders`,
-      hint: 'The same, reaching down through every folder inside this one.',
+      label: deep > direct
+        ? direct > 0
+          ? `…and every file in its subfolders — ${deep} in all`
+          : `This folder and the ${pluralise(deep, 'file')} in its subfolders`
+        : '…and every file put in its subfolders',
+      hint: 'The same, reaching down through every folder inside this one, now and later. A subfolder with details of its own keeps those.',
       icon: FolderTree,
     }] : []),
   ];
-  const [scope, setScope] = useState<TagScope>(
-    scopes.some((o) => o.value === defaultScope) ? defaultScope : 'folder',
-  );
+  const [scope, setScope] = useState<TagScope>(() => {
+    const first = defaultScope
+      ?? (folder.detailsReach === 'tree' || (direct === 0 && deep > 0) ? 'tree' : 'files');
+    return scopes.some((o) => o.value === first) ? first : 'folder';
+  });
+  // Asked for by name — a choice pressed here, or the button that opened this —
+  // everything goes to the files again. Otherwise only what was changed does,
+  // so fixing a typo in the name never touches a file.
+  const [sendAll, setSendAll] = useState(Boolean(defaultScope) && defaultScope !== 'folder');
+  const [replace, setReplace] = useState(false);
+
   const reach = scope === 'tree' ? deep : direct;
   const dropped = folder.tags.filter((t) => !tags.some((x) => isSameTag(x, t)));
+  const tagsChanged = dropped.length > 0 || tags.some((t) => !folder.tags.some((x) => isSameTag(x, t)));
+  const changedKeys = DETAIL_KEYS.filter((k) => details[k].trim() !== was[k]);
+  const sentKeys = DETAIL_KEYS.filter((k) => changedKeys.includes(k) || (sendAll && scope !== 'folder' && details[k]));
+  const sendsTags = tagsChanged || (sendAll && scope !== 'folder');
+  const sent = Object.fromEntries(sentKeys.map((k) => [k, details[k].trim()])) as Partial<FolderDetails>;
+  const handsDown = scope !== 'folder' && (sendsTags || sentKeys.length > 0);
+
+  // How many of those files have a stage, a type… of their own, before saving.
+  const question = useDebounced(JSON.stringify({ ...sent, tagScope: scope }), 250);
+  const asks = scope !== 'folder' && reach > 0 && sentKeys.length > 0;
+  const { data: effect } = useQuery({
+    queryKey: ['folder-details-preview', folder._id, question],
+    queryFn: () => api<{ files: number; changes: number; changesReplacing: number; own: number; ownFields: (keyof FolderDetails)[] }>(
+      `/folders/${folder._id}/details/preview`, { method: 'POST', body: JSON.parse(question) },
+    ),
+    enabled: asks,
+    placeholderData: (prev) => prev,
+  });
+  const own = asks ? effect?.own ?? 0 : 0;
+  const ownNames = (effect?.ownFields ?? []).map((f) => DETAIL_LABEL[f]);
+
+  const reached = replace && own > 0 ? effect?.changesReplacing : effect?.changes;
+  const gets = sentKeys.filter((k) => details[k].trim() && k !== 'songId').map((k) => details[k].trim());
+  const loses = [
+    ...(sendsTags ? dropped.map((t) => `“${t}”`) : []),
+    ...changedKeys.filter((k) => !details[k].trim() && was[k]).map((k) => `the ${DETAIL_LABEL[k]} it had from this folder`),
+  ];
+  const givesTags = sendsTags ? tags : [];
 
   const qc = useQueryClient();
   const toast = useToast();
   const save = useMutation({
-    mutationFn: () => api<Folder & { filesTagged: number }>(`/folders/${folder._id}`, {
+    mutationFn: () => api<Folder & { filesTagged: number; filesDetailed: number; filesKept: number }>(`/folders/${folder._id}`, {
       method: 'PATCH',
-      body: { name, description, remarks: remarks.trim(), tags, tagScope: scope },
+      body: {
+        name, description, remarks: remarks.trim(),
+        ...(sendsTags ? { tags } : {}),
+        ...sent,
+        ...(handsDown ? { tagScope: scope, replaceDetails: replace && own > 0 } : {}),
+      },
     }),
     onSuccess: (r) => {
       qc.invalidateQueries();
+      const did = [
+        ...(r.filesDetailed ? [`${pluralise(r.filesDetailed, 'file')} got its details`] : []),
+        ...(r.filesTagged ? [`${pluralise(r.filesTagged, 'file')} got its tags`] : []),
+        ...(r.filesKept ? [`${pluralise(r.filesKept, 'file')} kept what ${r.filesKept === 1 ? 'it has' : 'they have'} of ${r.filesKept === 1 ? 'its' : 'their'} own`] : []),
+      ];
       toast({
         kind: 'ok',
         title: 'Folder updated',
-        body: scope === 'folder'
-          ? 'Renamed here and in Google Drive. No file moved and no bytes were copied.'
-          : r.filesTagged
-            ? `The tags went onto ${pluralise(r.filesTagged, 'file')} in it as well.`
-            : 'Its files already carried these tags.',
+        body: !handsDown
+          ? sendsTags || sentKeys.length
+            ? 'Files put in this folder from now on start with its details and tags.'
+            : 'Saved here and in Google Drive. No file was changed.'
+          : did.length
+            ? `${did.join(', ')}.`
+            : reach > 0 ? 'Its files already had all of this.' : 'Files put in it start with these.',
       });
       onClose();
     },
@@ -1003,7 +1070,13 @@ function EditFolderDialog({
   return (
     <Modal
       title="Edit folder"
-      info={<p>Name, description, remarks and tags. Tags can be added at any time, including now.</p>}
+      subtitle={folder.name}
+      info={(
+        <>
+          <p>Content type, content stage, shoot date, language, song and tags are what the files in this folder start from: the ones here now, the ones moved in, and the ones that arrive in Google Drive.</p>
+          <p>Any of them can be changed on one file with ⋮ → Edit file. That file then keeps its own.</p>
+        </>
+      )}
       onClose={onClose}
       footer={
         <>
@@ -1024,16 +1097,25 @@ function EditFolderDialog({
           </div>
           <input className="input" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
         </div>
+
+        <FolderDetailsFields
+          value={details}
+          onChange={(patch) => setDetails((d) => ({ ...d, ...patch }))}
+          tags={tags}
+          onTags={setTags}
+          songTitle={folder.songTitle}
+        />
+
+        <FolderRemarksField value={remarks} onChange={setRemarks} />
         <div className="field">
           <label className="label">Description</label>
           <textarea className="textarea" value={description} onChange={(e) => setDescription(e.target.value)} />
         </div>
-        <FolderRemarksField value={remarks} onChange={setRemarks} />
         <TagPicker value={tags} onChange={setTags} label="Folder tags" />
 
         {scopes.length > 1 ? (
           <div className="field">
-            <label className="label" id="tag-scope-label">Where do these tags go?</label>
+            <label className="label" id="tag-scope-label">Where do these details and tags go?</label>
             <div className="stack-2" role="radiogroup" aria-labelledby="tag-scope-label">
               {scopes.map(({ value, label, hint, icon: Icon }) => (
                 <button
@@ -1042,7 +1124,7 @@ function EditFolderDialog({
                   role="radio"
                   aria-checked={scope === value}
                   className={`choice ${scope === value ? 'on' : ''}`}
-                  onClick={() => setScope(value)}
+                  onClick={() => { setScope(value); setSendAll(value !== 'folder'); }}
                 >
                   <span className="choice-mark"><Icon size={15} /></span>
                   <span>
@@ -1052,28 +1134,51 @@ function EditFolderDialog({
                 </button>
               ))}
             </div>
-            {scope !== 'folder' && (
-              <div className="bulk-verdict set" aria-live="polite">
+            {scope !== 'folder' && reach > 0 && (
+              <div className={`bulk-verdict ${handsDown ? 'set' : ''}`} aria-live="polite">
                 <TagIcon size={14} aria-hidden />
                 <span>
-                  {tags.length > 0 ? (
-                    <>
-                      Each of the {pluralise(reach, 'file')} gets{' '}
-                      <span className="wrap-gap" style={{ display: 'inline-flex', verticalAlign: 'middle', gap: 6 }}>
-                        {tags.map((t) => <TagChip key={t} name={t} />)}
-                      </span>
-                    </>
+                  {!handsDown ? (
+                    <>Nothing changes on the files until you change a detail or a tag above, or press a choice here to send them all again.</>
                   ) : (
-                    <>The folder has no tags to hand on.</>
+                    <>
+                      {gets.length > 0 && (
+                        <>
+                          <span className="wrap-gap" style={{ display: 'inline-flex', verticalAlign: 'middle', gap: 6 }}>
+                            {gets.map((v) => <span key={v} className="pill">{v}</span>)}
+                          </span>{' '}
+                          {reached == null ? 'goes to the files it suits.' : `changes ${reached.toLocaleString()} of the ${pluralise(reach, 'file')}.`}{' '}
+                        </>
+                      )}
+                      {givesTags.length > 0 && (
+                        <>
+                          Each of the {pluralise(reach, 'file')} gets{' '}
+                          <span className="wrap-gap" style={{ display: 'inline-flex', verticalAlign: 'middle', gap: 6 }}>
+                            {givesTags.map((t) => <TagChip key={t} name={t} />)}
+                          </span>.{' '}
+                        </>
+                      )}
+                      {loses.length > 0 && <>Each of the {pluralise(reach, 'file')} loses {loses.join(', ')}.</>}
+                      {gets.length + givesTags.length + loses.length === 0 && <>The folder has nothing to hand on.</>}
+                    </>
                   )}
-                  {dropped.length > 0 && <> — and loses {dropped.map((t) => `“${t}”`).join(', ')}</>}
-                  .
                 </span>
               </div>
             )}
+            {own > 0 && (
+              <label className="row-tight t-small" style={{ marginTop: 10, alignItems: 'flex-start', cursor: 'pointer' }}>
+                <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} style={{ marginTop: 3 }} />
+                <span>
+                  <b>Replace {pluralise(own, 'file')}’{own === 1 ? 's' : ''} own {ownNames.join(', ')} too.</b>{' '}
+                  <span className="hint">
+                    {own === 1 ? 'It has one' : 'They have one'} set already. Left as {own === 1 ? 'it is' : 'they are'} unless you tick this.
+                  </span>
+                </span>
+              </label>
+            )}
           </div>
         ) : (
-          <div className="hint">There are no files in this folder yet, so the tags stay on the folder.</div>
+          <div className="hint">There are no files in this folder yet. Files put in it start with these details and tags.</div>
         )}
       </div>
     </Modal>

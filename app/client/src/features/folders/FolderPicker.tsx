@@ -6,6 +6,7 @@ import { useFolderOptions } from '../../lib/vocabulary';
 import { Modal, useToast } from '../../components/ui';
 import { Select } from '../../components/Select';
 import { TagPicker } from '../tagging/TagPicker';
+import { FolderDetailsFields, NO_DETAILS } from './FolderDetailsFields';
 import type { Folder } from '../../lib/types';
 import { InfoTip } from '../../components/InfoTip';
 import { REMARKS_MAX } from '../../lib/assetTypes';
@@ -111,6 +112,7 @@ export function NewFolderDialog({
   const [description, setDescription] = useState('');
   const [remarks, setRemarks] = useState('');
   const [tags, setTags] = useState<string[]>([]);
+  const [details, setDetails] = useState(NO_DETAILS);
   const [allowDuplicateName, setAllowDuplicate] = useState(false);
   const [conflict, setConflict] = useState<string | null>(null);
   const qc = useQueryClient();
@@ -120,7 +122,7 @@ export function NewFolderDialog({
     mutationFn: () =>
       api<Folder>('/folders', {
         method: 'POST',
-        body: { name: name.trim(), description, remarks: remarks.trim(), tags, allowDuplicateName, parentId },
+        body: { name: name.trim(), description, remarks: remarks.trim(), tags, ...details, allowDuplicateName, parentId },
       }),
     onSuccess: (folder) => {
       qc.invalidateQueries();
@@ -141,7 +143,7 @@ export function NewFolderDialog({
     <Modal
       title="New folder"
       subtitle={parentName ? `Inside “${parentName}”` : undefined}
-      info={<p>Created in Google Drive as well as here.</p>}
+      info={<p>Created in Google Drive as well as here. Content type, content stage, shoot date, language, song and tags are what the files you put in it start from.</p>}
       onClose={onClose}
       footer={
         <>
@@ -165,6 +167,13 @@ export function NewFolderDialog({
           {conflict && <div className="t-small" style={{ color: 'var(--warn-ink)' }}>{conflict}</div>}
         </div>
 
+        <FolderDetailsFields
+          value={details}
+          onChange={(patch) => setDetails((d) => ({ ...d, ...patch }))}
+          tags={tags}
+          onTags={setTags}
+        />
+
         <div className="field">
           <label className="label">What is it for? (optional)</label>
           <textarea
@@ -178,6 +187,7 @@ export function NewFolderDialog({
         <FolderRemarksField value={remarks} onChange={setRemarks} />
 
         <TagPicker value={tags} onChange={setTags} label="Folder tags" />
+        <div className="hint">Files you put in this folder start with these details and tags. Any of them can be changed on one file later.</div>
       </div>
     </Modal>
   );

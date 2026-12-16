@@ -8,7 +8,7 @@ import { scanAsset, scanPending } from '../services/timeline-scan.js';
 import { formatTime } from '../services/chapters.js';
 import { folderPaths } from '../services/folder-paths.js';
 import {
-  assetUsage, attachFolders, chainDeliverables, deliveryBatch, hasSources, isFinalStage, isParsed, isTimelineAsset, linkBrief,
+  arrivedAt, assetUsage, attachFolders, chainDeliverables, deliveryBatch, hasSources, isFinalStage, isParsed, isTimelineAsset, linkBrief,
   LOW_MATCH, matchTimeline, outputOf, standings, stemOf, suggestFolders, suggestLinks, timelineRows, timelineSummary, topUsage,
 } from '../services/usage.js';
 
@@ -360,6 +360,41 @@ timelinesRouter.put('/:id/resolutions', requires('asset:edit'), (req, res) => {
 
 // ── Revisions and the delivered video ───────────────────────────────────────
 
+const editOf = (asset) => asset.timeline.deliverableId ?? asset.assetId;
+
+/**
+ * Takes a timeline out of the edit it is a version of, and leaves the rest of
+ * that edit whole: what it had replaced is now replaced by the newest one left,
+ * and an edit known by this timeline's id is known by its oldest one instead —
+ * otherwise the two would still read as one. `taking` goes along with it.
+ */
+function leaveEdit(asset, rows, taking = new Set()) {
+  const edit = editOf(asset);
+  const left = timelineRows(rows).map((r) => r.asset)
+    .filter((a) => a.assetId !== asset.assetId && isParsed(a) && editOf(a) === edit && !taking.has(a.assetId))
+    .sort((a, b) => arrivedAt(a) - arrivedAt(b) || a.assetId.localeCompare(b.assetId));
+  const orphans = left.filter((a) => a.timeline.supersededBy === asset.assetId);
+  const next = left.find((a) => a.assetId === asset.timeline.supersededBy) ?? orphans.at(-1);
+  for (const a of orphans) a.timeline.supersededBy = a === next ? null : next.assetId;
+  if (edit === asset.assetId) for (const a of left) a.timeline.deliverableId = left[0].assetId;
+}
+
+/** The ids of every timeline this one replaced, and what those replaced. */
+function replacedBy(asset, rows) {
+  const all = timelineRows(rows).map((r) => r.asset).filter(isParsed);
+  const out = new Set();
+  const queue = [asset.assetId];
+  while (queue.length) {
+    const id = queue.pop();
+    for (const a of all) {
+      if (a.timeline.supersededBy !== id || out.has(a.assetId) || a.assetId === asset.assetId) continue;
+      out.add(a.assetId);
+      queue.push(a.assetId);
+    }
+  }
+  return out;
+}
+
 timelinesRouter.put('/:id/deliverable', requires('asset:edit'), (req, res) => {
   const asset = timelineOr404(req, res);
   if (!asset) return;
@@ -370,6 +405,7 @@ timelinesRouter.put('/:id/deliverable', requires('asset:edit'), (req, res) => {
   const rows = allAssets();
 
   if (replaces === 'auto') {
+    leaveEdit(asset, rows);
     t.deliverableManual = false;
     t.deliverableId = asset.assetId;
     t.supersededBy = null;
@@ -380,7 +416,15 @@ timelinesRouter.put('/:id/deliverable', requires('asset:edit'), (req, res) => {
       return problem(res, 404, 'Not Found', 'That is not another edit timeline in the library.');
     }
     const older = ctx.asset.timeline;
-    t.deliverableId = older.deliverableId ?? ctx.asset.assetId;
+    // A version of another edit until now: what it replaced there comes with it.
+    if (editOf(asset) !== editOf(ctx.asset)) {
+      const along = replacedBy(asset, rows);
+      leaveEdit(asset, rows, along);
+      for (const { asset: other } of timelineRows(rows)) {
+        if (along.has(other.assetId)) other.timeline.deliverableId = editOf(ctx.asset);
+      }
+    }
+    t.deliverableId = editOf(ctx.asset);
     t.supersedes = ctx.asset.assetId;
     t.supersededBy = null;
     t.deliverableManual = true;
@@ -393,16 +437,11 @@ timelinesRouter.put('/:id/deliverable', requires('asset:edit'), (req, res) => {
     }
   } else {
     // A separate edit: it stands alone, and nothing is a version of it.
+    leaveEdit(asset, rows);
     t.deliverableId = asset.assetId;
     t.supersededBy = null;
     t.supersedes = null;
     t.deliverableManual = true;
-    for (const { asset: other } of timelineRows(rows)) {
-      if (other.assetId === asset.assetId || other.timeline?.supersededBy !== asset.assetId) continue;
-      other.timeline.supersededBy = null;
-      other.timeline.deliverableId = other.assetId;
-      other.timeline.deliverableManual = true;
-    }
   }
   persist();
   record(req, {

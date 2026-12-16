@@ -71,6 +71,10 @@ const FIXTURES = {
     { _id: 'fo2', name: 'Artwork', path: 'Artwork', depth: 0, assetCount: 3 },
     { _id: 'fo3', name: '2024', path: 'Masters / 2024', depth: 1, assetCount: 4 },
   ],
+  '/folders/fo3/details': {
+    type: 'Instrumental', contentStage: 'In Editing', shootDate: null, language: null, songId: null, songTitle: null, tags: ['Romantic'],
+  },
+  '/folders/fo1/details/preview': { files: 1, changes: 1, changesReplacing: 1, own: 1, ownFields: ['contentStage'] },
   '/folders': { data: [folder('fo1', 'Masters'), { ...folder('fo2', 'Artwork'), origin: 'DRIVE', awaitingReview: true }] },
   '/tags': { languages: ['Hindi'], moods: [], data: [], sections: [
     { group: 'Mood / theme', names: ['Romantic', 'Sad'], searchable: false, fileable: true },
@@ -164,7 +168,11 @@ const FIXTURES = {
     permissionMatrix: { Admin: ['admin:users'], User: [] },
     minPasswordLength: 8,
   },
-  '/asset-types': { data: [], families: ['Audio'], builtinCount: 0, customCount: 0 },
+  '/asset-types': { data: [
+    { type: 'Master Audio', family: 'Audio', tier: 'WARM', custom: false },
+    { type: 'Instrumental', family: 'Audio', tier: 'WARM', custom: false },
+    { type: 'Banner Image', family: 'Image', tier: 'HOT', custom: false },
+  ], families: ['Audio', 'Image'], builtinCount: 3, customCount: 0 },
 };
 
 FIXTURES['/assets/a1'] = asset;
@@ -734,7 +742,49 @@ const scopeChoices = () => [...document.querySelectorAll('.modal [role="radio"]'
 check('the edit dialog asks where the tags go',
   scopeChoices().map((c) => c.querySelector('.label')?.textContent).join(' | ') === 'Only this folder | This folder and the 1 file in it',
   scopeChoices().map((c) => c.querySelector('.label')?.textContent).join(' | '));
-check('only the folder, unless told otherwise', scopeChoices()[0]?.getAttribute('aria-checked') === 'true');
+check('its files too, unless told otherwise', scopeChoices()[1]?.getAttribute('aria-checked') === 'true');
+check('with nothing changed yet, nothing goes to them', /Nothing changes on the files until/.test(document.querySelector('.modal .bulk-verdict')?.textContent ?? ''));
+const inFolderDialog = (label) => document.querySelector(`.modal [aria-label="${label}"].select-trigger`);
+check('Edit folder has the details a file has',
+  ['Content type', 'Content stage', 'Song'].every((l) => !!inFolderDialog(l)) && !!document.querySelector('.modal #folder-shoot-date') && !!document.querySelector('.modal input[aria-label="Language"]'));
+check('none of them required', !document.querySelector('.modal .req-mark'));
+check('and not set on this folder', /Not set/.test(inFolderDialog('Content stage')?.textContent ?? '') && /Not set/.test(inFolderDialog('Content type')?.textContent ?? ''));
+const pickIn = async (label, option) => {
+  await press(inFolderDialog(label), label);
+  await press([...document.querySelectorAll('.select-menu .select-option')].find((o) => o.querySelector('.select-option-label')?.textContent === option), option);
+};
+await pickIn('Content stage', 'Edited');
+await act(async () => { await new Promise((r) => setTimeout(r, 320)); });
+check('what saving would do is asked first', calls.some((c) => c.method === 'POST' && c.path === '/folders/fo1/details/preview' && c.body?.contentStage === 'Edited' && c.body?.tagScope === 'files'));
+check('and said', /Edited\s*changes 1 of the 1 file/.test(document.querySelector('.modal .bulk-verdict')?.textContent ?? ''), document.querySelector('.modal .bulk-verdict')?.textContent);
+const replaceBox = () => document.querySelector('.modal label input[type="checkbox"]');
+check('a file with a stage of its own is pointed out, and left alone unless ticked',
+  /Replace 1 file’s own content stage too/.test(replaceBox()?.closest('label')?.textContent ?? '') && replaceBox()?.checked === false,
+  replaceBox()?.closest('label')?.textContent);
+await press(footBtn(/Save changes/), 'Save changes');
+const stageOnly = [...calls].reverse().find((c) => c.method === 'PATCH' && c.path === '/folders/fo1');
+check('saving sends the one detail changed, to the files, and no tags',
+  stageOnly?.body?.contentStage === 'Edited' && stageOnly.body.tagScope === 'files' && stageOnly.body.replaceDetails === false && !('tags' in stageOnly.body) && !('type' in stageOnly.body),
+  JSON.stringify(stageOnly?.body));
+
+await mount(el(FolderDetail), '/folders/fo1');
+await press(document.querySelector('.page-head, .spread')?.querySelector('.row-menu-trigger')
+  ?? document.querySelector('.row-menu-trigger'), 'folder page menu trigger');
+await press(menuItem('Edit folder'), 'Edit folder');
+await act(async () => {
+  const input = document.querySelector('.modal input.input');
+  Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(input, 'Masters 2');
+  input.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+});
+await press(footBtn(/Save changes/), 'Save changes');
+const nameOnly = [...calls].reverse().find((c) => c.method === 'PATCH' && c.path === '/folders/fo1');
+check('a change of name alone sends nothing to the files',
+  nameOnly?.body?.name === 'Masters 2' && !['tagScope', 'tags', 'contentStage', 'type'].some((k) => k in nameOnly.body), JSON.stringify(nameOnly?.body));
+
+await mount(el(FolderDetail), '/folders/fo1');
+await press(document.querySelector('.page-head, .spread')?.querySelector('.row-menu-trigger')
+  ?? document.querySelector('.row-menu-trigger'), 'folder page menu trigger');
+await press(menuItem('Edit folder'), 'Edit folder');
 await press(scopeChoices()[1], 'folder and its file');
 await press([...document.querySelectorAll('.modal button.chip')].find((b) => b.textContent.trim() === 'Romantic'), 'Romantic');
 check('choosing the files says what each one gets',
@@ -754,8 +804,15 @@ check('and the remarks', folderPatch?.body?.remarks === 'Sent to the label on 3 
 
 folderDetail.remarks = 'Sent to the label on 3 Dec';
 await mount(el(FolderDetail), '/folders/fo1');
+check('a folder that sets nothing does not say so', !document.querySelector('.folder-gives'));
 check('the folder page shows its remarks', /Sent to the label on 3 Dec/.test(document.querySelector('.folder-remarks')?.textContent ?? ''));
 delete folderDetail.remarks;
+Object.assign(folderDetail, { type: 'Instrumental', contentStage: 'Edited', shootDate: '2026-03-14' });
+qc.removeQueries({ queryKey: ['folder'] });
+await mount(el(FolderDetail), '/folders/fo1');
+check('and what its files start as', /Files here start as.*Instrumental.*Edited.*14/.test(document.querySelector('.folder-gives')?.textContent ?? ''), document.querySelector('.folder-gives')?.textContent);
+for (const k of ['type', 'contentStage', 'shootDate']) delete folderDetail[k];
+qc.removeQueries({ queryKey: ['folder'] });
 
 console.log('\nChanged in Drive');
 await mount(el(AssetList, { assets: [asset, changedInDrive], onOpen: () => {} }));
@@ -849,6 +906,27 @@ check('typing narrows the folders, New folder staying on top',
   optionTexts().join(' | ') === '＋ New folder “2024”… | 2024', optionTexts().join(' | '));
 await keyIn(searchInput(), 'Enter');
 check('Enter picks the folder that matched, not New folder', /2024/.test(folderTrigger()?.textContent ?? ''), folderTrigger()?.textContent);
+const trig = (label) => document.querySelector(`.modal [aria-label="${label}"].select-trigger`)?.textContent ?? '';
+check('picking a folder fills in what that folder sets', /Instrumental/.test(trig('Content type')) && /In Editing/.test(trig('Content stage')), `${trig('Content type')} / ${trig('Content stage')}`);
+check('its tags too', [...document.querySelectorAll('.modal button.chip.on')].some((b) => b.textContent.trim() === 'Romantic'));
+check('and says what it filled in', /Filled in from the folder: content type, content stage, the tag “Romantic”/.test(document.querySelector('.modal')?.textContent ?? ''));
+await press(folderTrigger(), 'folder dropdown');
+await press([...document.querySelectorAll('.select-menu .select-option')].find((o) => o.querySelector('.select-option-label')?.textContent === 'No folder'), 'No folder');
+check('choosing again takes the fill-in back', /Master Audio/.test(trig('Content type')) && !/In Editing/.test(trig('Content stage'))
+  && ![...document.querySelectorAll('.modal button.chip.on')].some((b) => b.textContent.trim() === 'Romantic'), `${trig('Content type')} / ${trig('Content stage')}`);
+await press(folderTrigger(), 'folder dropdown');
+await typeInto(searchInput(), '2024');
+await keyIn(searchInput(), 'Enter');
+await pickIn('Content stage', 'Edited');
+await press(footBtn(/Save changes/), 'Save changes');
+const intoFolder = [...calls].reverse().find((c) => c.method === 'POST' && c.path === '/folders/fo3/assets');
+const withFolder = [...calls].reverse().find((c) => c.method === 'PATCH' && c.path === '/assets/a2');
+check('what was changed after the fill-in is what is saved', withFolder?.body?.contentStage === 'Edited' && withFolder.body.type === 'Instrumental', JSON.stringify(withFolder?.body));
+check('and the move leaves it so', intoFolder?.body?.keepDetails === true, JSON.stringify(intoFolder?.body));
+await mount(el(EditMetadataDialog, { asset: { ...fromDrive, folderId: null, folderName: null }, onClose: () => {} }));
+await press(folderTrigger(), 'folder dropdown');
+await typeInto(searchInput(), '2024');
+await keyIn(searchInput(), 'Enter');
 check('and picking a folder says the file moves in Drive too', /moves in Google Drive too/.test(document.querySelector('.modal')?.textContent ?? ''));
 await press(folderTrigger(), 'folder dropdown');
 await typeInto(searchInput(), 'Zeta Masters');
@@ -1614,16 +1692,16 @@ check('the version is in the sidebar', foot?.querySelector('.build-tag')?.textCo
 check('just above whoever is signed in',
   !!foot && foot.firstElementChild?.classList.contains('build-tag') && /Test Admin/.test(foot.lastElementChild?.textContent ?? ''));
 check('and no longer at the foot of the page', !document.querySelector('.main > footer'));
-check('the version is the next one, without SK', BUILD_TAG === 'V6.4.0', BUILD_TAG);
+check('the version is the next one, without SK', BUILD_TAG === 'V6.4.1', BUILD_TAG);
 const versionBtn = foot?.querySelector('button.build-tag');
 check('the version is a button', !!versionBtn && versionBtn.getAttribute('aria-haspopup') === 'dialog');
 await press(versionBtn, 'version');
 const versionDialog = document.querySelector('.modal[aria-label="What’s new"]');
 check('clicking it opens What’s new', !!versionDialog);
-check('naming this version and its day', /V6\.4\.0/.test(versionDialog?.querySelector('.modal-head')?.textContent ?? ''), versionDialog?.querySelector('.modal-head')?.textContent);
+check('naming this version and its day', /V6\.4\.1/.test(versionDialog?.querySelector('.modal-head')?.textContent ?? ''), versionDialog?.querySelector('.modal-head')?.textContent);
 check('with what this version changed', /In this version/.test(versionDialog?.textContent ?? '') && versionDialog.querySelectorAll('section:first-of-type .version-notes li').length > 0);
 const earlierVersions = [...(versionDialog?.querySelectorAll('details.version-earlier summary .version-tag') ?? [])].map((n) => n.textContent);
-check('and every version before it, folded', earlierVersions[0] === 'V6.3.1' && earlierVersions.includes('V6.0.0') && !earlierVersions.includes('V6.4.0')
+check('and every version before it, folded', earlierVersions[0] === 'V6.4.0' && earlierVersions.includes('V6.0.0') && !earlierVersions.includes('V6.4.1')
   && !earlierVersions.some((v) => v.startsWith('SK')), earlierVersions.slice(0, 4).join());
 await act(async () => { document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
 check('Escape closes it', !document.querySelector('.modal[aria-label="What’s new"]'));

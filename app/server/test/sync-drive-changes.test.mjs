@@ -669,3 +669,52 @@ test('past the probe budget, a folder and a file the walk did not find leave the
     cfg.DRIVE_SYNC.maxProbes = was;
   }
 });
+
+// ── V6.4.1: what a folder sets for its files ────────────────────────────────
+
+test('a file added to a folder in Drive starts from that folder’s details and tags', async () => {
+  folder('d-kit', 'Press kit', ROOT);
+  folder('d-kit-old', 'Older', 'd-kit');
+  await incremental();
+  Object.assign(rowFor('d-kit'), { contentStage: 'Edited', shootDate: '2026-04-02', language: 'Hindi', tags: ['Viral'] });
+  file('f-kit-1', 'kit-1.wav', 'd-kit');
+  file('f-kit-2', 'kit-2.wav', 'd-kit-old');
+  await incremental();
+  const added = assetFor('f-kit-1');
+  assert.deepEqual([added.contentStage, added.shootDate, added.language, added.tags], ['Edited', '2026-04-02', 'Hindi', ['Viral']]);
+  assert.equal(reviewReason(added), 'NEW', 'it still waits for a person');
+  assert.equal(assetFor('f-kit-2').contentStage, undefined, 'not sent down to subfolders');
+
+  rowFor('d-kit').detailsReach = 'tree';
+  file('f-kit-3', 'kit-3.wav', 'd-kit-old');
+  await incremental();
+  assert.equal(assetFor('f-kit-3').contentStage, 'Edited', 'sent down: the subfolder’s files get it too');
+});
+
+test('a file moved there in Drive takes them, and one only renamed keeps its own', async () => {
+  file('f-kit-4', 'kit-4.wav', ROOT);
+  await incremental();
+  reviewAll();
+  assetFor('f-kit-4').contentStage = 'Raw uploaded material';
+  assetFor('f-kit-4').tags = ['Sad'];
+  move('f-kit-4', 'd-kit');
+  await incremental();
+  assert.deepEqual([assetFor('f-kit-4').contentStage, assetFor('f-kit-4').tags], ['Edited', ['Sad', 'Viral']]);
+  assert.equal(reviewReason(assetFor('f-kit-4')), 'CHANGED');
+
+  assetFor('f-kit-4').contentStage = 'Final approved assets';
+  rename('f-kit-4', 'kit-four.wav');
+  await incremental();
+  await full();
+  assert.equal(assetFor('f-kit-4').contentStage, 'Final approved assets', 'changed by hand since: kept, pass after pass');
+});
+
+test('a folder moved in Drive under one that sends its details down brings its files along', async () => {
+  folder('d-extra', 'Extra', ROOT);
+  file('f-extra', 'extra.wav', 'd-extra');
+  await incremental();
+  assert.equal(assetFor('f-extra').contentStage, undefined);
+  move('d-extra', 'd-kit');
+  await incremental();
+  assert.deepEqual([assetFor('f-extra').contentStage, assetFor('f-extra').tags], ['Edited', ['Viral']]);
+});

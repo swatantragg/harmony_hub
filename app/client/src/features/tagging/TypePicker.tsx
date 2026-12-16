@@ -21,6 +21,7 @@ const FAMILY_HINT: Record<Family, string> = {
 
 export function TypePicker({
   value, onChange, label = 'What kind of file? *', placeholder = 'Choose a type…', required = false, invalid = false,
+  emptyOption, info, note,
 }: {
   value: string;
   onChange: (type: string) => void;
@@ -30,6 +31,12 @@ export function TypePicker({
   required?: boolean;
   /** Required and not chosen yet. */
   invalid?: boolean;
+  /** Offers a blank choice, first in the list. Without it a type has to be chosen. */
+  emptyOption?: { label: string; hint?: string };
+  /** Said by the “i” in place of what it says about one file. */
+  info?: string;
+  /** A line under the field. */
+  note?: string;
 }) {
   const { data, isPending } = useAssetTypes();
   const [adding, setAdding] = useState(false);
@@ -43,9 +50,9 @@ export function TypePicker({
           <label className="label">{label}{required && <span className="req-mark" aria-hidden>*</span>}</label>
           <InfoTip label="About file types" className="sm" size={12}>
             <p>
-              {selected
+              {info ?? (selected
                 ? `Filed under ${selected.family}. The type drives the icon, the filters it appears under, and its storage tier.`
-                : 'The type drives the icon and the filters it appears under. Nothing fits? Add your own — it joins the list for everyone.'}
+                : 'The type drives the icon and the filters it appears under. Nothing fits? Add your own — it joins the list for everyone.')}
             </p>
           </InfoTip>
         </div>
@@ -61,6 +68,7 @@ export function TypePicker({
           loadingLabel="Loading the types…"
           invalid={invalid}
           options={[
+            ...(emptyOption ? [{ value: '', ...emptyOption, pinned: true }] : []),
             ...groupTypes(types).flatMap(([family, list]) =>
               list.map((t) => ({
                 value: t.type,
@@ -71,6 +79,7 @@ export function TypePicker({
             { value: ADD, label: '＋ Add a new type…' },
           ]}
         />
+        {note && <div className="hint" style={{ marginTop: 6 }}>{note}</div>}
       </div>
 
       {adding && (

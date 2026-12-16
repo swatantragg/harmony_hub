@@ -4,6 +4,7 @@ import { verifyJwt, verifyPassword } from '../util/crypto.js';
 import { can, normaliseRole } from '../catalogue.js';
 import { JWT_SECRET, OTP, STEP_UP_MAX_AGE_SEC } from '../config.js';
 import { isToday } from '../services/otp.js';
+import { LOCKED_DETAIL, clearFailures, isLocked, lockExtra, registerFailure } from '../services/lockout.js';
 
 export function problem(res, status, title, detail, extra = {}) {
   return res.status(status).type('application/problem+json').json({
@@ -52,7 +53,9 @@ const unauthorized = (req, res) =>
       'A new day has started, so this session needs a passcode. Check your email for today’s code.',
       { otpRequired: true, reason: 'day-expired' },
     )
-    : problem(res, 401, 'Unauthorized', 'A valid access token is required.'));
+    // `tokenExpired` tells the client to renew the token and ask again, which a
+    // 401 for a wrong password must never make it do.
+    : problem(res, 401, 'Unauthorized', 'A valid access token is required.', { tokenExpired: true }));
 
 export function authenticate(req, res, next) {
   const user = resolve(req);
@@ -145,7 +148,14 @@ export function requireStepUp(action) {
     if (stepUpTicketValid(req.get('x-step-up'), user._id)) return next();
 
     const supplied = req.body?.confirmPassword;
-    if (supplied && await verifyPassword(String(supplied), user.passwordHash)) return next();
+    if (supplied) {
+      if (isLocked(user)) return problem(res, 429, 'Too Many Requests', LOCKED_DETAIL, lockExtra(user));
+      if (await verifyPassword(String(supplied), user.passwordHash)) {
+        clearFailures(user);
+        return next();
+      }
+      registerFailure(user, req);
+    }
 
     return problem(
       res, 401, 'Reauthentication Required',

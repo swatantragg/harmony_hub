@@ -106,7 +106,7 @@ function pickKeeper(rows) {
     score:
       (r.songId ? 4 : 0)
       + (r.folderId ? 3 : 0)
-      + (r.tags.length ? 2 : 0)
+      + (r.tags?.length ? 2 : 0)
       + (r.version && r.version !== 'V1' ? 1 : 0)
       + (r.isLinkedCopy ? -6 : 0),
   }));

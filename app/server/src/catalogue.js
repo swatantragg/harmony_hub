@@ -70,7 +70,8 @@ export const tierOf = (type) => TYPE_INDEX[type]?.tier || 'HOT';
 export const LANGUAGE_FAMILIES = ['Audio', 'Video'];
 export const carriesLanguage = (family) => LANGUAGE_FAMILIES.includes(family);
 
-const tagKey = (s) => String(s ?? '').toLowerCase().normalize('NFKD')
+/** Two tags with one key are the same tag: case, accents and punctuation do not count. */
+export const tagKey = (s) => String(s ?? '').toLowerCase().normalize('NFKD')
   .replace(/[̀-ͯ]/g, '')
   .replace(/[^a-z0-9]+/g, '');
 

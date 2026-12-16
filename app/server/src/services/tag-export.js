@@ -295,12 +295,12 @@ export function buildTagExport({
       rows.push({
         name: folder.name,
         fileType: 'Folder',
-        contentType: '',
-        contentStage: '',
+        contentType: folder.type ?? '',
+        contentStage: folder.contentStage || '',
         duration: '',
         // Everything in it, its subfolders included — as the folder pages count it.
         size: readableSize(folderBytes(folder._id)),
-        shootDate: '',
+        shootDate: folder.shootDate || '',
         link: folderLinkOf(folder),
         location: joinPath(chain.slice(0, -1)),
         ...cells,

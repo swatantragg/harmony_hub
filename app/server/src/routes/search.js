@@ -80,7 +80,7 @@ function tagSectionsText(tags, sectionOf) {
 function searchFields(row, above, sectionOf = null) {
   return [
     [row.asset.displayName, 6],
-    [row.asset.tags.join(' '), 6],
+    [(row.asset.tags ?? []).join(' '), 6],
     // Lowest weight: a section name is a broad match, never a reason to rank
     // a file above one that matched by its name or its tags.
     [tagSectionsText(row.asset.tags, sectionOf), 1],
@@ -113,7 +113,7 @@ function score(row, terms, ancestry = null, known = null) {
   const fields = known ?? searchFields(row, ancestry ? ancestry(row.folder?._id) : null);
   let total = 0;
   for (const term of terms) {
-    if (row.asset.tags.some((t) => t.toLowerCase() === term)) total += 24;
+    if (row.asset.tags?.some((t) => t.toLowerCase() === term)) total += 24;
     for (const [value, weight] of fields) {
       const hay = String(value || '').toLowerCase();
       if (!hay) continue;
@@ -124,6 +124,12 @@ function score(row, terms, ancestry = null, known = null) {
   }
   return total;
 }
+
+/** The year a song came out, or null for one with no release date. */
+const releaseYearOf = (song) => {
+  const year = song?.releaseDate ? new Date(song.releaseDate).getFullYear() : NaN;
+  return Number.isNaN(year) ? null : String(year);
+};
 
 function tally(rows, get) {
   const counts = new Map();
@@ -227,7 +233,7 @@ export function runSearch(query, { withFacets = true } = {}) {
       contentStage: () => row.asset.contentStage || NO_STAGE,
       artistId: () => row.artist?._id,
       artistTag: () => artistsOf(row),
-      year: () => (row.song ? String(new Date(row.song.releaseDate).getFullYear()) : null),
+      year: () => releaseYearOf(row.song),
       folderId: () => row.folder?._id ?? 'none',
       placement: () => [row.song ? 'song' : 'unfiled', row.folder ? 'foldered' : 'loose'],
       review: () => (fileNeedsReview(row.asset) ? 'pending' : 'done'),
@@ -268,8 +274,11 @@ export function runSearch(query, { withFacets = true } = {}) {
 
   const results = [...base];
 
-  const sort = query.sort || (terms.length ? 'relevance' : 'newest');
-  results.sort(typeof sort === 'string' && Object.hasOwn(SORTERS, sort) ? SORTERS[sort] : SORTERS.newest);
+  const usual = terms.length ? 'relevance' : 'newest';
+  // Only ever a name on the list: what is sent here also picks the cursor's key.
+  const sort = !query.sort ? usual
+    : typeof query.sort === 'string' && Object.hasOwn(SORTERS, query.sort) ? query.sort : 'newest';
+  results.sort(SORTERS[sort]);
 
   // What matched the words but is in the Drive bin or gone from Drive, and so
   // is not a result. The inventory says how many, so "missing" can mean the
@@ -292,7 +301,7 @@ export function runSearch(query, { withFacets = true } = {}) {
     artist: tally(narrowed('artistId'), (r) => r.artist?.name),
     // Artists as the files are tagged with them — the Artist field in Filters.
     artistTag: tally(narrowed('artistTag'), artistsOf),
-    year: tally(narrowed('year'), (r) => (r.song ? String(new Date(r.song.releaseDate).getFullYear()) : null)),
+    year: tally(narrowed('year'), (r) => releaseYearOf(r.song)),
     // Only the files still waiting are worth a chip; "done" is everything else.
     review: tally(narrowed('review'), (r) => (fileNeedsReview(r.asset) ? 'pending' : null)),
   };
@@ -356,6 +365,7 @@ function decodeCursor(raw) {
     const parsed = JSON.parse(Buffer.from(text, 'base64url').toString('utf8'));
     if (!parsed || typeof parsed !== 'object') return null;
     if (typeof parsed.s !== 'string' || typeof parsed.id !== 'string') return null;
+    if (!Object.hasOwn(SORT_KEY, parsed.s)) return null;
     return { s: parsed.s, k: parsed.k ?? null, id: parsed.id };
   } catch {
     return null;
@@ -708,7 +718,7 @@ searchRouter.get('/quick', (req, res) => {
   const rows = allAssets();
   const tagCounts = new Map();
   for (const { asset } of rows) {
-    for (const t of asset.tags) if (hit(t)) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
+    for (const t of asset.tags ?? []) if (hit(t)) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
   }
 
   res.json({
@@ -722,7 +732,7 @@ searchRouter.get('/quick', (req, res) => {
       .sort((a, b) => b[1] - a[1])
       .slice(0, 5)
       .map(([name, count]) => ({ name, count })),
-    folders: db.folders.filter((f) => !f.deletedAt && (hit(f.name) || f.tags.some(hit))).slice(0, 4)
+    folders: db.folders.filter((f) => !f.deletedAt && (hit(f.name) || f.tags?.some(hit))).slice(0, 4)
       .map((f) => ({
         _id: f._id, name: f.name, tags: f.tags,
         assetCount: rows.filter(({ asset }) => asset.folderId === f._id).length,

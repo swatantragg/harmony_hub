@@ -211,22 +211,40 @@ log either way. A section over 14 names gets a filter box instead of a wall of c
 whatever is already on the file stays pinned at the front of its section, so nothing a
 person chose can be hidden behind a search term.
 
-### A folder's tags, and its files
+### What a folder sets for its files
 
-A folder's tags used to stay on the folder: tagging a folder dropped into Drive left every
-file in it untagged. **Edit folder** now asks where the tags go — `tagScope` on
-`PATCH /api/folders/:id`:
+A folder has the details a file has — `type`, `contentStage`, `shootDate`, `language`, `songId` —
+and its tags. None is required on a folder; a blank one is left to each file. They are where the
+folder's files **start** (`server/src/services/folder-details.js`):
+
+| The file | What it gets |
+|---|---|
+| Is in the folder when **Edit folder** is saved | The tags and details that were changed, by `tagScope` below. What somebody set on the file itself stays, unless `replaceDetails: true`. |
+| Is moved into it, here or in Google Drive | All of the folder's details, in place of what it has, and the folder's tags as well as its own. Its release is never replaced. |
+| Is added to it in Google Drive | The same, over the guessed type. It still arrives marked **New**. |
+
+A `type` goes only to files it suits — its family has to be what the file's MIME type says — and a
+language only to audio and video. `asset.fromFolder` remembers the value each field was handed: a
+file that still has it follows the folder when that changes, and loses it when the folder's is
+taken off; one changed by hand is the file's own from then on.
+
+`tagScope` on `PATCH /api/folders/:id` says where an edit goes:
 
 | `tagScope` | What changes |
 |---|---|
-| `folder` (default) | The folder only. Its files keep exactly the tags they have. |
-| `files` | The folder, and every file directly inside it. |
-| `tree` | The folder, and every file in it and in every folder below it. |
+| `folder` (default in the API) | The folder only. Files already in it keep exactly what they have. |
+| `files` (what the screen starts on) | The folder, and every file directly inside it. |
+| `tree` | The folder, and every file in it and in every folder below it. Files put in those folders later get it too (`detailsReach`); a folder's own details come before those from above. |
 
-For `files` and `tree`, each file gets every tag the folder now has, and loses every tag this
-edit took off the folder; tags a file has of its own are left alone, and two spellings of one
-tag never end up side by side. Files tagged this way count as reviewed, and their Drive
-`appProperties` are updated in the background, as a tag rename does.
+Only the fields that are sent go to the files, so changing a name touches none. For `files` and
+`tree`, each file gets every tag the folder now has, and loses every tag this edit took off the
+folder; tags a file has of its own are left alone, and two spellings of one tag never end up side
+by side. Files reached this way count as reviewed, and their Drive `appProperties` are updated in
+the background, as a tag rename does. Values that were replaced are kept in the activity entry.
+
+`GET /api/folders/:id/details` answers what a file put there starts from, and
+`POST /api/folders/:id/details/preview` how many files an edit would change and how many have a
+detail of their own, without saving anything.
 
 ### Renaming and deleting a tag
 

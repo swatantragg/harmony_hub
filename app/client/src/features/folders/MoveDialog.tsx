@@ -1,11 +1,13 @@
 import { useMemo, useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Check, FolderPlus, Home, Loader2, Folder as FolderIcon, Search } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Check, FolderInput, FolderPlus, Home, Loader2, Folder as FolderIcon, Search } from 'lucide-react';
 import { api } from '../../lib/api';
 import { Modal, useToast } from '../../components/ui';
 import { useFolderOptions } from '../../lib/vocabulary';
 import { NewFolderDialog } from './FolderPicker';
 import { pluralise } from '../../lib/format';
+import { DETAIL_KEYS, DETAIL_LABEL } from './FolderDetailsFields';
+import type { FolderGives } from '../../lib/types';
 
 const ROOT = '__root__';
 
@@ -76,6 +78,19 @@ export function MoveDialog({ target, onClose }: { target: MoveTarget; onClose: (
     },
     onError: (e: Error) => toast({ kind: 'danger', title: 'Could not move it', body: e.message }),
   });
+
+  // What the file takes from where it is going: said before it moves, because
+  // it replaces what the file has. A folder keeps its own details.
+  const goingTo = target.kind === 'asset' && selected !== ROOT && selected !== target.currentParentId ? selected : null;
+  const { data: gives } = useQuery({
+    queryKey: ['folder-details', goingTo, target.id],
+    queryFn: () => api<FolderGives>(`/folders/${goingTo}/details?assetId=${encodeURIComponent(target.id)}`),
+    enabled: Boolean(goingTo),
+  });
+  const takes = gives && goingTo ? [
+    ...DETAIL_KEYS.filter((key) => gives[key]).map((key) => `${DETAIL_LABEL[key]} ${key === 'songId' ? gives.songTitle ?? '' : gives[key]}`.trim()),
+    ...(gives.tags?.length ? [`${gives.tags.length === 1 ? 'tag' : 'tags'} ${gives.tags.join(', ')}`] : []),
+  ] : [];
 
   const unchanged = selected === (target.currentParentId ?? ROOT);
 
@@ -153,6 +168,15 @@ export function MoveDialog({ target, onClose }: { target: MoveTarget; onClose: (
               </button>
             ))}
           </div>
+
+          {takes.length > 0 && (
+            <div className="note indigo" role="status">
+              <FolderInput size={15} />
+              <div>
+                <b>It starts from that folder’s details:</b> {takes.join(' · ')}. Change any of them afterwards with ⋮ → Edit file.
+              </div>
+            </div>
+          )}
 
           {target.kind === 'folder' && (
             <div className="t-small">

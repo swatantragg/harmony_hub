@@ -421,13 +421,22 @@ function ResolveDialog({ group, onClose }: { group: DuplicateGroup; onClose: () 
   const toast = useToast();
 
   const resolve = useMutation({
-    mutationFn: () => api<{ note: string; bytesReclaimed: number }>('/dedupe/resolve', {
+    mutationFn: () => api<{ note: string; bytesReclaimed: number; failed?: string[] }>('/dedupe/resolve', {
       method: 'POST',
       body: { groupId: group._id, action, keepId },
     }),
     onSuccess: (r) => {
       qc.invalidateQueries();
-      toast({ kind: 'ok', title: 'Done', body: r.note });
+      // Some can be refused by Google Drive while the rest go through.
+      if (r.failed?.length) {
+        toast({
+          kind: 'warn',
+          title: `Google Drive would not bin ${r.failed.length === 1 ? 'one copy' : `${r.failed.length} copies`}`,
+          body: `Still in Drive: ${r.failed.slice(0, 3).join(', ')}${r.failed.length > 3 ? ` and ${r.failed.length - 3} more` : ''}. Try again later, or bin ${r.failed.length === 1 ? 'it' : 'them'} in Google Drive.`,
+        });
+      } else {
+        toast({ kind: 'ok', title: 'Done', body: r.note });
+      }
       onClose();
     },
     onError: (e: Error) => toast({ kind: 'danger', title: 'Could not resolve', body: e.message }),
@@ -437,8 +446,8 @@ function ResolveDialog({ group, onClose }: { group: DuplicateGroup; onClose: () 
     meta.canLink && {
       action: 'link',
       icon: Link2,
-      label: 'Keep every entry, store the file once',
-      hint: `All ${group.count} entries stay exactly where they are — the file keeps appearing in every folder it was filed under, and every share link keeps working. They are pointed at one Drive file and the redundant copies go to the bin. This is usually the right answer.`,
+      label: 'Make them one file, and keep everything on it',
+      hint: `The ${group.count} entries become one at the next sync with Google Drive, in the folder of the one you keep. It gets the tags of the others, and every share link keeps working. The redundant copies go to the Drive bin. This is usually the right answer.`,
       recommended: true,
     },
     {
@@ -582,7 +591,7 @@ function EmptyTrashPanel() {
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState('');
   const [password, setPassword] = useState('');
-  const [wrong, setWrong] = useState(false);
+  const [wrong, setWrong] = useState<string | null>(null);
   const needsPassword = !auth.hasStepUp();
   const qc = useQueryClient();
   const toast = useToast();
@@ -644,7 +653,8 @@ function EmptyTrashPanel() {
                 className="btn btn-danger"
                 disabled={typed !== 'EMPTY TRASH' || (needsPassword && !password) || empty.isPending}
                 onClick={async () => {
-                  if (needsPassword && !(await stepUp(password))) { setWrong(true); setPassword(''); return; }
+                  const refused = needsPassword ? await stepUp(password) : null;
+                  if (refused) { setWrong(refused); setPassword(''); return; }
                   empty.mutate();
                 }}
               >
@@ -671,11 +681,11 @@ function EmptyTrashPanel() {
                 <label className="label">Your password</label>
                 <PasswordInput
                   value={password}
-                  onChange={(v) => { setPassword(v); setWrong(false); }}
+                  onChange={(v) => { setPassword(v); setWrong(null); }}
                   autoComplete="current-password"
-                  invalid={wrong}
+                  invalid={Boolean(wrong)}
                 />
-                {wrong && <div className="t-meta" style={{ marginTop: 6, color: 'var(--danger, #c0392b)' }}>That is not the password for this account.</div>}
+                {wrong && <div className="t-meta" style={{ marginTop: 6, color: 'var(--danger, #c0392b)' }}>{wrong}</div>}
               </div>
             )}
           </div>

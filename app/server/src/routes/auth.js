@@ -4,13 +4,14 @@ import { db, adoptOne, persist, flushNow } from '../db.js';
 import { signJwt, token, verifyPassword, hashPassword } from '../util/crypto.js';
 import {
   ACCESS_TTL_SEC, APP_ORIGIN, GOOGLE_SIGNIN, GOOGLE_SIGNIN_CONFIGURED,
-  LOGIN_ANOMALY_NOTIFY, LOGIN_LOCKOUT_SEC, LOGIN_MAX_FAILURES, MAIL_CONFIGURED,
+  LOGIN_ANOMALY_NOTIFY, MAIL_CONFIGURED,
   MIN_PASSWORD_LENGTH, NODE_ENV, ORIGIN, PASSWORD_BREACH_CHECK,
   PASSWORD_HISTORY_DEPTH, PASSWORD_MAX_AGE_DAYS, REFRESH_TTL_SEC, isWeakPassword,
 } from '../config.js';
 import { PERMISSIONS, normaliseRole } from '../catalogue.js';
 import { isSuperAdmin } from '../services/accounts.js';
 import { authenticate, authenticatePending, mintStepUpTicket, problem } from '../middleware/auth.js';
+import { LOCKED_DETAIL, clearFailures, isLocked, lockExtra, registerFailure } from '../services/lockout.js';
 import { record, notify } from '../services/audit.js';
 import * as sessions from '../services/sessions.js';
 import {
@@ -143,13 +144,26 @@ const passwordExpired = (user) => {
  * callers that could leak it (the reset path) call it only after deciding to
  * answer 202 regardless.
  */
-async function challenge(user, purpose, req, { familyId = null } = {}) {
+async function challenge(user, purpose, req, { familyId = null, reuse = false } = {}) {
   const opened = await otp.open({
     userId: user._id,
     purpose,
     familyId,
     meta: { ip: req.socketIp, userAgent: req.get('user-agent') },
   });
+  // Asked again moments after a code went out: somebody reloaded the page, or
+  // pressed the button twice. The code in their inbox is still good, so hand
+  // back its handle — without one, "use the code you have" was advice nobody
+  // could follow. Never across sessions: a resume belongs to one browser.
+  if (!opened.ok && opened.reason === 'cooldown' && reuse && opened.familyId === familyId) {
+    return {
+      ok: true,
+      alreadySent: true,
+      ticket: otp.mintTicket({ challengeId: opened.challengeId, userId: user._id, purpose }),
+      ttlSec: opened.ttlSec,
+      delivered: true,
+    };
+  }
   if (!opened.ok) return opened;
 
   const mail = purpose === otp.PURPOSES.RESET
@@ -163,17 +177,26 @@ async function challenge(user, purpose, req, { familyId = null } = {}) {
       expiresOn: new Date(otp.endOfDay()).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }),
     });
 
-  const sent = await mailer.send({ to: user.email, toName: user.name, ...mail, tags: ['otp', purpose] });
-
-  record({ ...req, user: { sub: user._id, name: user.name, role: 'system' } }, {
-    action: 'AUTH_OTP_SENT', entity: 'user', entityId: user._id,
-    label: `Passcode sent to ${user.name} (${purpose})`,
-    after: { purpose, delivered: sent.ok, reason: sent.ok ? null : sent.reason },
+  const delivery = mailer.send({ to: user.email, toName: user.name, ...mail, tags: ['otp', purpose] }).then((sent) => {
+    record({ ...req, user: { sub: user._id, name: user.name, role: 'system' } }, {
+      action: 'AUTH_OTP_SENT', entity: 'user', entityId: user._id,
+      label: `Passcode sent to ${user.name} (${purpose})`,
+      after: { purpose, delivered: sent.ok, reason: sent.ok ? null : sent.reason },
+    });
+    return sent;
   });
+  const ticket = otp.mintTicket({ challengeId: opened.challengeId, userId: user._id, purpose });
+  // A reset does not wait for the mail: how long the answer took would say
+  // whether there was anybody to send it to.
+  if (purpose === otp.PURPOSES.RESET && MAIL_CONFIGURED) {
+    delivery.catch((err) => console.error('[auth] reset mail failed:', err.message));
+    return { ok: true, ticket, ttlSec: opened.ttlSec };
+  }
+  const sent = await delivery;
 
   return {
     ok: true,
-    ticket: otp.mintTicket({ challengeId: opened.challengeId, userId: user._id, purpose }),
+    ticket,
     ttlSec: opened.ttlSec,
     delivered: sent.ok,
     // A development machine with no Brevo key still has to be usable. The code
@@ -189,31 +212,6 @@ const maskEmail = (address) => {
   return `${head}${'•'.repeat(Math.max(3, name.length - head.length))}@${domain}`;
 };
 
-
-const lockedUntil = (user) => (user?.lockedUntil ? Date.parse(user.lockedUntil) : 0);
-
-function registerFailure(user, req) {
-  if (!user) return;
-  user.failedLogins = Number(user.failedLogins ?? 0) + 1;
-  if (user.failedLogins >= LOGIN_MAX_FAILURES) {
-    user.lockedUntil = new Date(Date.now() + LOGIN_LOCKOUT_SEC * 1000).toISOString();
-    user.failedLogins = 0;
-    notify({
-      audience: 'admin',
-      category: 'security',
-      level: 'warn',
-      title: `${user.name}'s account was locked`,
-      body: `${LOGIN_MAX_FAILURES} failed sign-in attempts in a row. It unlocks itself in ${Math.round(LOGIN_LOCKOUT_SEC / 60)} minutes.`,
-      link: '/admin/people',
-    });
-    record({ ...req, user: { sub: user._id, name: user.name, role: 'system' } }, {
-      action: 'AUTH_LOCKOUT', entity: 'user', entityId: user._id,
-      label: `${user.name}'s account locked after repeated failures`,
-      after: { until: user.lockedUntil },
-    });
-  }
-  persist();
-}
 
 /**
  * Accounts are looked up by address on three paths — password sign-in, Google
@@ -238,7 +236,7 @@ authRouter.post('/login', async (req, res) => {
   const address = String(email || '').trim().toLowerCase();
   const user = await userByEmail(address);
 
-  if (user && lockedUntil(user) > Date.now()) {
+  if (user && isLocked(user)) {
     record({ ...req, user: { sub: user._id, name: user.name, role: 'system' } }, {
       action: 'AUTH_LOGIN_BLOCKED', entity: 'user', entityId: user._id,
       label: `Sign-in refused — ${user.name}'s account is locked`,
@@ -246,7 +244,7 @@ authRouter.post('/login', async (req, res) => {
     return problem(
       res, 429, 'Too Many Requests',
       'This account is temporarily locked after repeated failed sign-ins. Try again shortly.',
-      { retryAfterSec: Math.ceil((lockedUntil(user) - Date.now()) / 1000) },
+      lockExtra(user),
     );
   }
 
@@ -269,7 +267,7 @@ authRouter.post('/login', async (req, res) => {
   // The password was right, but no session exists yet. One passcode per day
   // stands between the two.
   if (otp.enabled()) {
-    const out = await challenge(user, otp.PURPOSES.LOGIN, req);
+    const out = await challenge(user, otp.PURPOSES.LOGIN, req, { reuse: true });
     if (!out.ok && out.reason === 'cooldown') {
       return problem(
         res, 429, 'Too Many Requests',
@@ -293,6 +291,7 @@ authRouter.post('/login', async (req, res) => {
       otpToken: out.ticket,
       expiresIn: out.ttlSec,
       sentTo: maskEmail(user.email),
+      ...(out.alreadySent ? { alreadySent: true } : {}),
       validUntil: otp.endOfDay(),
       ...(out.devCode ? { devCode: out.devCode } : {}),
     });
@@ -313,6 +312,16 @@ authRouter.post('/login', async (req, res) => {
 // ── The daily passcode ──────────────────────────────────────────────────────
 
 /**
+ * The handle a code is entered against, if it is one for signing in. A reset
+ * code arrives in the same inbox but buys one thing, a new password: taken here
+ * it would sign somebody in with the old one still in place.
+ */
+const signInTicket = (value) => {
+  const ticket = otp.readTicket(value);
+  return ticket && [otp.PURPOSES.LOGIN, otp.PURPOSES.RESUME].includes(ticket.purpose) ? ticket : null;
+};
+
+/**
  * Completes a sign-in, or a next-morning resume, with the code from the email.
  *
  * Two paths land here and they differ in one way only: `resume` re-stamps a
@@ -321,7 +330,7 @@ authRouter.post('/login', async (req, res) => {
  * password first. Both end with a family stamped for today.
  */
 authRouter.post('/otp', async (req, res) => {
-  const ticket = otp.readTicket(req.body?.otpToken);
+  const ticket = signInTicket(req.body?.otpToken);
   if (!ticket) {
     return problem(res, 401, 'Unauthorized', 'That passcode request has expired. Start again.', { otpExpired: true });
   }
@@ -329,7 +338,7 @@ authRouter.post('/otp', async (req, res) => {
   const user = db.users.find((u) => u._id === ticket.userId);
   if (!user) return problem(res, 401, 'Unauthorized', 'This account no longer exists.');
   if (user.status !== 'active') return problem(res, 403, 'Forbidden', 'This account has been suspended.');
-  if (lockedUntil(user) > Date.now()) {
+  if (isLocked(user)) {
     return problem(res, 429, 'Too Many Requests', 'This account is temporarily locked. Try again shortly.');
   }
 
@@ -358,22 +367,34 @@ authRouter.post('/otp', async (req, res) => {
   }
 
   const day = otp.dayKey();
-  user.failedLogins = 0;
-  user.lockedUntil = null;
-  user.lastLoginAt = new Date().toISOString();
-  persist();
-
   let opened;
-  if (ticket.purpose === otp.PURPOSES.RESUME && out.familyId) {
-    opened = await sessions.restamp(out.familyId, req, { day });
+  if (ticket.purpose === otp.PURPOSES.RESUME) {
+    opened = out.familyId
+      ? await sessions.restamp(out.familyId, req, { day })
+      : { ok: false, reason: 'unknown' };
     // The family aged out while the passcode was in flight. Falling back to a
     // fresh one is correct: the password step already happened yesterday and
     // the passcode has just been proved.
-    if (!opened.ok) opened = await sessions.open(user, req, { day });
+    if (opened.reason === 'expired') opened = { ok: true, ...(await sessions.open(user, req, { day })) };
+    // Signed out everywhere, or the password reset, in the meantime. That was
+    // meant to end this session, so the passcode alone does not bring it back.
+    if (!opened.ok) {
+      clearRefreshCookie(res, { secure: SECURE_COOKIES });
+      return problem(
+        res, 401, 'Unauthorized',
+        'That session was ended, so a passcode is not enough to carry on. Sign in with your password.',
+        { otpExpired: true },
+      );
+    }
   } else {
     await flagUnknownDevice(user, req);
     opened = await sessions.open(user, req, { day });
   }
+
+  user.failedLogins = 0;
+  user.lockedUntil = null;
+  user.lastLoginAt = new Date().toISOString();
+  persist();
 
   record({ ...req, user: { sub: user._id, name: user.name, role: normaliseRole(user.role) } }, {
     action: 'AUTH_LOGIN', entity: 'user', entityId: user._id,
@@ -391,24 +412,22 @@ authRouter.post('/otp', async (req, res) => {
 authRouter.post('/otp/resume', async (req, res) => {
   if (!otp.enabled()) return problem(res, 409, 'Conflict', 'Daily passcodes are not enabled here.');
 
-  const presented = readRefreshCookie(req);
-  const familyId = await sessions.familyOfToken(presented);
-  if (!familyId) {
+  const held = await sessions.resumable(readRefreshCookie(req));
+  if (!held) {
     clearRefreshCookie(res, { secure: SECURE_COOKIES });
     return problem(res, 401, 'Unauthorized', 'There is no session to resume. Sign in with your password.');
   }
 
-  const userId = await sessions.familyOwner(familyId);
-  const user = db.users.find((u) => u._id === userId && u.status === 'active');
+  const user = db.users.find((u) => u._id === held.userId && u.status === 'active');
   if (!user) {
     clearRefreshCookie(res, { secure: SECURE_COOKIES });
     return problem(res, 401, 'Unauthorized', 'This account is no longer active.');
   }
-  if (lockedUntil(user) > Date.now()) {
+  if (isLocked(user)) {
     return problem(res, 429, 'Too Many Requests', 'This account is temporarily locked. Try again shortly.');
   }
 
-  const out = await challenge(user, otp.PURPOSES.RESUME, req, { familyId });
+  const out = await challenge(user, otp.PURPOSES.RESUME, req, { familyId: held.familyId, reuse: true });
   if (!out.ok && out.reason === 'cooldown') {
     return problem(
       res, 429, 'Too Many Requests',
@@ -431,15 +450,20 @@ authRouter.post('/otp/resume', async (req, res) => {
 
 /** Re-sends the code for a request already in flight. Cooldown-limited in otp.open. */
 authRouter.post('/otp/resend', async (req, res) => {
-  const ticket = otp.readTicket(req.body?.otpToken);
+  const ticket = signInTicket(req.body?.otpToken);
   if (!ticket) return problem(res, 401, 'Unauthorized', 'That passcode request has expired. Start again.');
 
   const user = db.users.find((u) => u._id === ticket.userId && u.status === 'active');
   if (!user) return problem(res, 401, 'Unauthorized', 'This account is no longer active.');
 
-  const familyId = ticket.purpose === otp.PURPOSES.RESUME
-    ? await sessions.familyOfToken(readRefreshCookie(req))
-    : null;
+  let familyId = null;
+  if (ticket.purpose === otp.PURPOSES.RESUME) {
+    const held = await sessions.resumable(readRefreshCookie(req));
+    if (held?.userId !== user._id) {
+      return problem(res, 401, 'Unauthorized', 'There is no session to resume. Sign in with your password.');
+    }
+    familyId = held.familyId;
+  }
 
   const out = await challenge(user, ticket.purpose, req, { familyId });
   if (!out.ok && out.reason === 'cooldown') {
@@ -531,9 +555,11 @@ authRouter.get('/google', (req, res) => {
 });
 
 authRouter.get('/google/callback', async (req, res) => {
-  const fail = (reason, detail) => {
+  // The reason by its name only. The sign-in screen has the words for each, and
+  // shows none that arrive in an address, which anybody could have written.
+  const fail = (reason) => {
     clearSignInStateCookie(res, { secure: SECURE_COOKIES });
-    return res.redirect(302, signInLanding({ google: 'error', reason, ...(detail ? { detail } : {}) }));
+    return res.redirect(302, signInLanding({ google: 'error', reason }));
   };
 
   if (!GOOGLE_SIGNIN_CONFIGURED) return fail('disabled');
@@ -553,7 +579,8 @@ authRouter.get('/google/callback', async (req, res) => {
       label: `Google sign-in failed (${err.reason ?? 'error'})`,
       after: { reason: err.reason ?? null },
     });
-    return fail(err.reason ?? 'refused', err.message);
+    console.error('[auth] Google sign-in failed:', err.message);
+    return fail(err.reason ?? 'refused');
   }
 
   const user = await userByEmail(identity.email);
@@ -572,7 +599,7 @@ authRouter.get('/google/callback', async (req, res) => {
     });
     return fail('suspended');
   }
-  if (lockedUntil(user) > Date.now()) {
+  if (isLocked(user)) {
     record({ ...req, user: { sub: user._id, name: user.name, role: 'system' } }, {
       action: 'AUTH_GOOGLE_BLOCKED', entity: 'user', entityId: user._id,
       label: `Google sign-in refused — ${user.name}'s account is locked`,
@@ -656,6 +683,12 @@ authRouter.post('/refresh', async (req, res) => {
     );
   }
 
+  // Another tab renewed the same session in the same instant, and its answer
+  // set the cookie this browser now holds. Asking again uses that one.
+  if (!out.ok && out.reason === 'raced') {
+    return problem(res, 409, 'Conflict', 'This session was renewed a moment ago. Try again.', { retry: true });
+  }
+
   if (!out.ok) {
     clearRefreshCookie(res, { secure: SECURE_COOKIES });
     if (out.reason === 'reuse') {
@@ -701,6 +734,7 @@ authRouter.post('/password', authenticatePending, async (req, res) => {
   const { currentPassword, newPassword } = req.body || {};
 
   const viaGoogle = googleVerifiedRecently(user);
+  if (!viaGoogle && isLocked(user)) return problem(res, 429, 'Too Many Requests', LOCKED_DETAIL, lockExtra(user));
   const ok = viaGoogle || await verifyPassword(String(currentPassword || ''), user.passwordHash);
   if (!ok) {
     registerFailure(user, req);
@@ -747,6 +781,7 @@ authRouter.post('/password', authenticatePending, async (req, res) => {
 authRouter.post('/step-up', authenticate, async (req, res) => {
   const user = db.users.find((u) => u._id === req.user.sub);
   if (!user) return problem(res, 401, 'Unauthorized', 'This account no longer exists.');
+  if (isLocked(user)) return problem(res, 429, 'Too Many Requests', LOCKED_DETAIL, lockExtra(user));
   const ok = await verifyPassword(String(req.body?.password || ''), user.passwordHash);
   if (!ok) {
     registerFailure(user, req);
@@ -756,18 +791,33 @@ authRouter.post('/step-up', authenticate, async (req, res) => {
     });
     return problem(res, 401, 'Unauthorized', 'That is not the password for this account.');
   }
+  clearFailures(user);
   record(req, { action: 'AUTH_STEP_UP', entity: 'user', entityId: user._id, label: `${user.name} re-authenticated` });
   res.json({ ticket: mintStepUpTicket(user._id), expiresIn: 300 });
 });
 
-authRouter.post('/logout', authenticate, async (req, res) => {
-  await sessions.revokeByToken(readRefreshCookie(req), 'signed-out').catch(() => null);
+/**
+ * Needs the session, not a fresh access token. An access token lasts fifteen
+ * minutes; asked for one here, anybody who signed out after a quiet spell was
+ * refused, the screen showed them signed out, and the cookie stayed — so the
+ * next person to open the page was signed in as them. The cookie is what is
+ * being given up, and requireCsrf already keeps other sites off this route.
+ */
+authRouter.post('/logout', async (req, res) => {
+  const presented = readRefreshCookie(req);
+  const ownerId = req.rateUser?.sub ?? await sessions.ownerOfToken(presented);
+  await sessions.revokeByToken(presented, 'signed-out').catch(() => null);
   clearRefreshCookie(res, { secure: SECURE_COOKIES });
-  record(req, { action: 'AUTH_LOGOUT', entity: 'user', entityId: req.user.sub, label: `${req.user.name} signed out` });
+  const user = db.users.find((u) => u._id === ownerId);
+  if (user) {
+    record({ ...req, user: { sub: user._id, name: user.name, role: normaliseRole(user.role) } }, {
+      action: 'AUTH_LOGOUT', entity: 'user', entityId: user._id, label: `${user.name} signed out`,
+    });
+  }
   res.json({ ok: true });
 });
 
-authRouter.post('/logout-all', authenticate, async (req, res) => {
+authRouter.post('/logout-all', authenticatePending, async (req, res) => {
   const user = db.users.find((u) => u._id === req.user.sub);
   if (!user) return problem(res, 401, 'Unauthorized', 'This account no longer exists.');
   await invalidateSessions(user, 'signed-out-everywhere');
@@ -797,23 +847,30 @@ authRouter.post('/forgot', async (req, res) => {
 
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) return res.status(202).json(accepted);
 
-  const user = await userByEmail(address);
-  if (!user || user.status !== 'active') {
+  const found = await userByEmail(address);
+  const user = found?.status === 'active' ? found : null;
+  let ticket;
+  let devCode;
+  if (user) {
+    const out = await challenge(user, otp.PURPOSES.RESET, req, { reuse: true });
+    ticket = out.ticket;
+    devCode = out.devCode;
+  } else {
     record({ ...req, user: { sub: null, name: address, role: 'anonymous' } }, {
       action: 'AUTH_RESET_REQUESTED', entity: 'user', entityId: 'unknown',
       label: `Password reset requested for ${address} — no active account`,
     });
-    return res.status(202).json(accepted);
+    // A handle for nobody. Left out, its absence said "no account here" to
+    // anybody who read the answer, whatever the sentence beside it said.
+    const opened = await otp.open({
+      userId: otp.nobodyAt(address), purpose: otp.PURPOSES.RESET,
+      meta: { ip: req.socketIp, userAgent: req.get('user-agent') },
+    });
+    ticket = otp.mintTicket({ challengeId: opened.challengeId, purpose: otp.PURPOSES.RESET });
   }
-
-  const out = await challenge(user, otp.PURPOSES.RESET, req);
-  // A cooldown is not reported either, for the same reason: a different answer
-  // for a second request would confirm the first one found something.
-  return res.status(202).json({
-    ...accepted,
-    ...(out.ok ? { resetToken: out.ticket } : {}),
-    ...(out.devCode ? { devCode: out.devCode } : {}),
-  });
+  // Nor is a second request soon after answered any differently: that would
+  // confirm the first one found something.
+  return res.status(202).json({ ...accepted, resetToken: ticket, ...(devCode ? { devCode } : {}) });
 });
 
 authRouter.post('/reset', async (req, res) => {
@@ -822,21 +879,21 @@ authRouter.post('/reset', async (req, res) => {
     return problem(res, 401, 'Unauthorized', 'That reset request has expired. Ask for a new code.');
   }
 
-  const user = db.users.find((u) => u._id === ticket.userId);
-  if (!user || user.status !== 'active') {
-    return problem(res, 401, 'Unauthorized', 'That reset request is no longer valid.');
-  }
-
+  // The code first, then whose it was: a handle for nobody is refused by the
+  // same check, in the same words, as a wrong code for somebody.
   const verified = await otp.verify({
     challengeId: ticket.challengeId, userId: ticket.userId,
     purpose: otp.PURPOSES.RESET, code: req.body?.code,
   });
+  const user = db.users.find((u) => u._id === verified.userId && u.status === 'active');
   if (!verified.ok) {
-    record({ ...req, user: { sub: user._id, name: user.name, role: 'system' } }, {
-      action: 'AUTH_RESET_CODE_FAILED', entity: 'user', entityId: user._id,
-      label: `Wrong reset code for ${user.name}`,
-      after: { reason: verified.reason },
-    });
+    if (user) {
+      record({ ...req, user: { sub: user._id, name: user.name, role: 'system' } }, {
+        action: 'AUTH_RESET_CODE_FAILED', entity: 'user', entityId: user._id,
+        label: `Wrong reset code for ${user.name}`,
+        after: { reason: verified.reason },
+      });
+    }
     const terminal = verified.reason !== 'mismatch';
     return problem(
       res, 401, 'Unauthorized',
@@ -846,6 +903,7 @@ authRouter.post('/reset', async (req, res) => {
       { attemptsLeft: verified.attemptsLeft ?? 0, expired: terminal },
     );
   }
+  if (!user) return problem(res, 401, 'Unauthorized', 'That reset request is no longer valid.');
 
   const invalid = await passwordProblem(req.body?.newPassword, {
     email: user.email, name: user.name, history: user.passwordHistory ?? [],

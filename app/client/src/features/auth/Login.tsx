@@ -70,12 +70,13 @@ export function Login() {
   useEffect(() => {
     if (!googleResult) return;
     const reason = params.get('reason') ?? 'refused';
-    const detail = params.get('detail');
     const to = params.get('returnTo') || '/';
     setParams({}, { replace: true });
 
     if (googleResult !== 'ok') {
-      setError(detail || GOOGLE_REFUSALS[reason] || GOOGLE_REFUSALS.refused);
+      // Only words from the list above. The address is something anybody can
+      // write, and this is the screen where people trust what they read.
+      setError(Object.hasOwn(GOOGLE_REFUSALS, reason) ? GOOGLE_REFUSALS[reason] : GOOGLE_REFUSALS.refused);
       return;
     }
     setReturning(true);

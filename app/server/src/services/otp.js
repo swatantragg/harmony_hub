@@ -44,16 +44,25 @@ export function endOfDay(at = new Date(), timeZone = OTP.timezone) {
   for (let hours = 0; hours <= 50; hours += 1) {
     const probe = new Date(at.getTime() + hours * 3_600_000);
     if (dayKey(probe, timeZone) !== today) {
-      // Walk the last hour back a minute at a time for the exact boundary.
+      // The boundary is in the hour before. Every zone's midnight falls on a
+      // whole minute, so the first minute of the next day is the answer.
       for (let m = 60; m >= 0; m -= 1) {
-        const back = new Date(probe.getTime() - m * 60_000);
-        if (dayKey(back, timeZone) === today) return new Date(back.getTime() + 60_000).toISOString();
+        const back = new Date(Math.floor((probe.getTime() - m * 60_000) / 60_000) * 60_000);
+        if (dayKey(back, timeZone) !== today) return back.toISOString();
       }
       return probe.toISOString();
     }
   }
   return new Date(at.getTime() + 86_400_000).toISOString();
 }
+
+/**
+ * Who a reset is opened for when the address has no account: nobody, under a
+ * name of their own. The request then goes through every step a real one does —
+ * the same cooldown, the same counting of wrong codes — and its answers match.
+ */
+export const nobodyAt = (address) =>
+  `nobody:${crypto.createHmac('sha256', JWT_SECRET).update(`reset-address:${address}`).digest('hex').slice(0, 32)}`;
 
 export const isToday = (key) => Boolean(key) && key === dayKey();
 
@@ -72,11 +81,17 @@ function generate(length = OTP.length) {
 
 const ticketKey = () => crypto.createHmac('sha256', JWT_SECRET).update('otp-ticket-v1').digest();
 
-/** An opaque, signed handle for "this person is mid-verification". Carries no code. */
+/**
+ * A signed handle for "this person is mid-verification". Carries no code.
+ *
+ * It is signed, not sealed: whoever holds it can read it. So a reset ticket
+ * names no account — it is handed out for any address at all, and one that
+ * named an account for some of them would say which have one.
+ */
 export function mintTicket({ challengeId, userId, purpose }) {
   const payload = Buffer.from(JSON.stringify({
     c: challengeId,
-    u: userId,
+    ...(purpose === PURPOSES.RESET ? {} : { u: userId }),
     p: purpose,
     e: Math.floor(Date.now() / 1000) + OTP.ticketTtlSec,
   })).toString('base64url');
@@ -93,7 +108,7 @@ export function readTicket(value) {
   try {
     const claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
     if (Math.floor(Date.now() / 1000) > Number(claims.e)) return null;
-    return { challengeId: String(claims.c), userId: String(claims.u), purpose: String(claims.p) };
+    return { challengeId: String(claims.c), userId: claims.u == null ? null : String(claims.u), purpose: String(claims.p) };
   } catch {
     return null;
   }
@@ -114,6 +129,10 @@ export async function open({ userId, purpose, familyId = null, meta = {} }) {
     return {
       ok: false,
       reason: 'cooldown',
+      // The code already sent still works; a caller may hand out its handle.
+      challengeId: recent._id,
+      familyId: recent.familyId ?? null,
+      ttlSec: Math.max(1, Math.floor((Date.parse(recent.expiresAt) - Date.now()) / 1000)),
       retryAfterSec: Math.ceil((OTP.resendCooldownSec * 1000 - (Date.now() - Date.parse(recent.createdAt))) / 1000),
     };
   }
@@ -152,16 +171,26 @@ export async function open({ userId, purpose, familyId = null, meta = {} }) {
 /**
  * Consumes a challenge. Every outcome that is not `ok` is terminal for that
  * code — a wrong guess burns an attempt, and running out burns the challenge.
+ *
+ * The attempt is taken before the code is looked at, and in one step. Reading
+ * the count, comparing, and then writing it back let a burst of guesses sent
+ * together all be judged on the same count, and one code open several sessions.
  */
-export async function verify({ challengeId, userId, purpose, code }) {
+export async function verify({ challengeId, userId = null, purpose, code }) {
   const row = await models.otpChallenges.findOne({ _id: challengeId }).lean();
   if (!row) return { ok: false, reason: 'unknown' };
-  if (row.userId !== userId || row.purpose !== purpose) return { ok: false, reason: 'unknown' };
-  if (row.consumedAt) return { ok: false, reason: 'spent' };
-  if (Date.parse(row.expiresAt) < Date.now()) return { ok: false, reason: 'expired' };
-  if (Number(row.attempts ?? 0) >= Number(row.maxAttempts ?? OTP.maxAttempts)) {
-    return { ok: false, reason: 'exhausted' };
-  }
+  if ((userId != null && row.userId !== userId) || row.purpose !== purpose) return { ok: false, reason: 'unknown' };
+  const fail = (reason, extra = {}) => ({ ok: false, reason, userId: row.userId, ...extra });
+  if (row.consumedAt) return fail('spent');
+  if (Date.parse(row.expiresAt) < Date.now()) return fail('expired');
+
+  const max = Number(row.maxAttempts ?? OTP.maxAttempts);
+  const taken = await models.otpChallenges.findOneAndUpdate(
+    { _id: challengeId, consumedAt: null, attempts: { $lt: max } },
+    { $inc: { attempts: 1 } },
+    { returnDocument: 'after', lean: true },
+  );
+  if (!taken) return fail('exhausted');
 
   const supplied = String(code ?? '').replace(/\D/g, '');
   const expected = Buffer.from(row.codeHash, 'hex');
@@ -169,26 +198,23 @@ export async function verify({ challengeId, userId, purpose, code }) {
   const matches = expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
 
   if (!matches) {
-    const attempts = Number(row.attempts ?? 0) + 1;
-    const exhausted = attempts >= Number(row.maxAttempts ?? OTP.maxAttempts);
-    await models.otpChallenges.updateOne({ _id: challengeId }, {
-      $set: {
-        attempts,
-        ...(exhausted ? { consumedAt: new Date(), outcome: 'exhausted' } : {}),
-      },
-    });
-    return {
-      ok: false,
-      reason: exhausted ? 'exhausted' : 'mismatch',
-      attemptsLeft: Math.max(0, Number(row.maxAttempts ?? OTP.maxAttempts) - attempts),
-    };
+    const exhausted = taken.attempts >= max;
+    if (exhausted) {
+      await models.otpChallenges.updateOne(
+        { _id: challengeId, consumedAt: null },
+        { $set: { consumedAt: new Date(), outcome: 'exhausted' } },
+      );
+    }
+    return fail(exhausted ? 'exhausted' : 'mismatch', { attemptsLeft: Math.max(0, max - taken.attempts) });
   }
 
-  await models.otpChallenges.updateOne(
-    { _id: challengeId },
+  // Only one request gets to spend it.
+  const spent = await models.otpChallenges.updateOne(
+    { _id: challengeId, consumedAt: null },
     { $set: { consumedAt: new Date(), outcome: 'verified' } },
   );
-  return { ok: true, familyId: row.familyId ?? null };
+  if (!spent.modifiedCount) return fail('spent');
+  return { ok: true, userId: row.userId, familyId: row.familyId ?? null };
 }
 
 export async function sweep() {

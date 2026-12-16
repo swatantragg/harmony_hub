@@ -4,6 +4,8 @@ import * as storage from './storage.js';
 import { DRIVE_SYNC, HEAD_CONCURRENCY, ROOTS } from '../config.js';
 import { uuid } from '../util/crypto.js';
 import { allTypes, resolveFamily } from './vocabulary.js';
+import { familyFromMime, typeForFamily } from './file-kind.js';
+import { giveDetails, giveToMovedFolder } from './folder-details.js';
 import { isPlaceholderTag } from './placeholder-tags.js';
 import { FOLDER_MIME, LISTING_FIELDS, isNotFound, listChanges, mapLimit, startPageToken } from '../storage/drive.js';
 import { notify, record } from './audit.js';
@@ -29,13 +31,6 @@ import { isTestLeftover } from './leftovers.js';
 //
 // Whatever it changes on a row somebody had already tagged is noted on that row
 // (services/review.js), so the people who tag things are asked to look again.
-
-const PREFERRED = {
-  Audio: 'Master Audio',
-  Video: 'Horizontal Video',
-  Image: 'Banner Image',
-  Document: 'Credits / Metadata Sheet',
-};
 
 // A shortcut is a pointer to a file somewhere else, often in another person's
 // Drive. It has no bytes of its own to download, preview or fingerprint.
@@ -75,20 +70,6 @@ const EMPTY_COUNTS = () => ({
   skippedQuarantined: 0,
   skippedShortcuts: 0,
 });
-
-function familyFromMime(mimeType = '') {
-  if (mimeType.startsWith('audio/')) return 'Audio';
-  if (mimeType.startsWith('video/')) return 'Video';
-  if (mimeType.startsWith('image/')) return 'Image';
-  return 'Document';
-}
-
-// Custom types are editable, so the landing type is resolved against the live
-// vocabulary rather than hardcoded — a renamed type must not break the import.
-function typeForFamily(family, types) {
-  const preferred = types.find((t) => t.type === PREFERRED[family]);
-  return (preferred || types.find((t) => t.family === family) || types[0]).type;
-}
 
 // ── Row ids ─────────────────────────────────────────────────────────────────
 // Two servers syncing one database — a laptop running the app and the deployed
@@ -149,7 +130,7 @@ function absorb(keep, lose) {
   }
   for (const field of ['songId', 'artistId']) if (field in lose && !keep[field] && lose[field]) keep[field] = lose[field];
   // What people wrote about a file, kept whichever copy they wrote it on.
-  for (const field of ['remarks', 'contentStage', 'shootDate']) {
+  for (const field of ['remarks', 'contentStage', 'shootDate', 'type', 'language', 'detailsReach']) {
     if (!keep[field] && lose[field]) keep[field] = lose[field];
   }
   if (Array.isArray(lose.links) && lose.links.length) {
@@ -897,6 +878,12 @@ async function mirror(pass, { userId, counts, review }) {
   };
   const place = (folderId) => folderNameOf(folderId) ?? 'Library';
 
+  // Rows the pass puts in a folder, to be given that folder's details and tags
+  // once everything is in place (services/folder-details.js).
+  const arrivals = [];
+  const movedIn = [];
+  const movedFolders = [];
+
   // Folders that left the library this pass. Drive reports nothing about what
   // is inside one that moved — only the folder itself — so its subfolders and
   // files are marked here, by the catalogue's own idea of what is inside it.
@@ -985,6 +972,7 @@ async function mirror(pass, { userId, counts, review }) {
           if (noteDriveChange(row, { kind: 'MOVED', from: place(row.parentId), to: place(mapped) }, now)) review.folders += 1;
           note('folder', 'MOVED', row, { from: place(row.parentId), to: place(mapped) });
           counts.foldersRefiled += 1;
+          movedFolders.push(row);
         } else {
           counts.foldersRelinked += 1;
         }
@@ -1030,7 +1018,7 @@ async function mirror(pass, { userId, counts, review }) {
   }
   for (const asset of db.unfiled) { track(asset, null); takenAssetIds.add(asset.assetId); }
 
-  const ctx = { now, counts, review, mapParent, driveParentOf, place, folderNameOf };
+  const ctx = { now, counts, review, mapParent, driveParentOf, place, folderNameOf, arrivals, movedIn };
   const adoptedAssets = [];
 
   for (const file of driveFiles.values()) {
@@ -1043,7 +1031,7 @@ async function mirror(pass, { userId, counts, review }) {
         if (verdict === false) { markOutside(known.asset, now, counts); continue; }
         if (verdict === null) continue;
       }
-      mirrorAsset(known.asset, file, ctx);
+      mirrorAsset(known.asset, file, ctx, known.song);
       continue;
     }
 
@@ -1109,7 +1097,18 @@ async function mirror(pass, { userId, counts, review }) {
     note('file', 'ADDED', asset, { to: folderName ?? 'Library', sizeBytes: bound.sizeBytes });
   }
 
-  for (const asset of adoptedAssets) db.unfiled.push(asset);
+  for (const asset of adoptedAssets) {
+    db.unfiled.push(asset);
+    arrivals.push({ asset, song: null });
+  }
+
+  // A file somebody put in a folder starts from what that folder says about its
+  // files. One moved there takes the folder's details, as it does when it is
+  // moved here; one that is new, or was only waiting for its folder to be
+  // known, has its blanks filled in.
+  giveDetails(arrivals, { tags: true, now });
+  giveDetails(movedIn, { take: true, tags: true, now });
+  for (const row of movedFolders) giveToMovedFolder(row, { now });
 
   // A file the Changes feed reported as removed, or one a full walk no longer
   // finds, is flagged — never deleted. Reconciliation raises it for a human.
@@ -1282,7 +1281,7 @@ function markOutside(asset, now, counts) {
  * here is one Drive owns: the app writes its own changes through to Drive first,
  * so a difference at this point was made on the Drive side.
  */
-function mirrorAsset(asset, file, { now, counts, review, mapParent, driveParentOf, place }) {
+function mirrorAsset(asset, file, { now, counts, review, mapParent, driveParentOf, place, arrivals, movedIn }, song = null) {
   const flag = (change) => { if (noteDriveChange(asset, change, now)) review.files += 1; };
   let undeleted = false;
 
@@ -1350,8 +1349,10 @@ function mirrorAsset(asset, file, { now, counts, review, mapParent, driveParentO
       flag({ kind: 'MOVED', from: place(asset.folderId), to: place(mapped) });
       note('file', 'MOVED', asset, { from: place(asset.folderId), to: place(mapped) });
       counts.refiled += 1;
+      movedIn.push({ asset, song });
     } else {
       counts.filesRelinked += 1;
+      if (asset.parked) arrivals.push({ asset, song });
     }
     asset.folderId = mapped;
     asset.updatedAt = now;

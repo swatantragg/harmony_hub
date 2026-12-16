@@ -359,15 +359,15 @@ export function ConfirmDialog({
   const [typed, setTyped] = useState('');
   const [password, setPassword] = useState('');
   const [checking, setChecking] = useState(false);
-  const [wrong, setWrong] = useState(false);
+  const [wrong, setWrong] = useState<string | null>(null);
   const needsPassword = Boolean(requirePassword) && !auth.hasStepUp();
   const ready = (!requireTyped || typed === requireTyped) && (!needsPassword || password.length > 0);
   const go = async () => {
     if (needsPassword) {
       setChecking(true);
-      const ok = await stepUp(password);
+      const refused = await stepUp(password);
       setChecking(false);
-      if (!ok) { setWrong(true); setPassword(''); return; }
+      if (refused) { setWrong(refused); setPassword(''); return; }
     }
     onConfirm();
     onClose();
@@ -409,14 +409,14 @@ export function ConfirmDialog({
             <label className="label">Your password</label>
             <PasswordInput
               value={password}
-              onChange={(v) => { setPassword(v); setWrong(false); }}
+              onChange={(v) => { setPassword(v); setWrong(null); }}
               autoComplete="current-password"
               placeholder="The password for your own account"
-              invalid={wrong}
+              invalid={Boolean(wrong)}
             />
             <div className="t-meta" style={{ marginTop: 6 }}>
               {wrong
-                ? <span style={{ color: 'var(--danger, #c0392b)' }}>That is not the password for this account.</span>
+                ? <span style={{ color: 'var(--danger, #c0392b)' }}>{wrong}</span>
                 : 'Asked because this cannot be undone — a signed-in tab is not enough on its own.'}
             </div>
           </div>

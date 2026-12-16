@@ -17,7 +17,8 @@ const COLLECTIONS = {
   // Matches RUNS_KEPT in services/reconcile.js.
   reconciliationRuns: { id: '_id', order: { field: 'startedAt', dir: -1 }, keep: true, load: 10 },
   activityLog: { id: '_id', order: { field: 'timestamp', dir: -1 }, keep: true, load: 2000, append: true },
-  notifications: { id: '_id', order: { field: 'createdAt', dir: -1 }, keep: true, load: 200, append: true },
+  // Not `append`: who has read one is kept on the row, and has to outlive a restart.
+  notifications: { id: '_id', order: { field: 'createdAt', dir: -1 }, keep: true, load: 200 },
 };
 
 const NAMES = Object.keys(COLLECTIONS);
@@ -29,6 +30,8 @@ export const db = EMPTY();
 const snapshots = new Map(NAMES.map((n) => [n, new Map()]));
 
 let flushTimer = null;
+/** After a write that failed, how long until it is tried again by itself. */
+const RETRY_MS = 10_000;
 let flushing = null;
 let pending = false;
 let ready = false;
@@ -172,15 +175,27 @@ export async function flush() {
   }
   flushing = (async () => {
     let written = 0;
+    let failure = null;
+    // One collection that cannot be written must not keep the others unsaved.
     for (const name of NAMES) {
-      written += await flushCollection(name);
+      try {
+        written += await flushCollection(name);
+      } catch (err) {
+        failure ??= err;
+      }
     }
+    if (failure) throw failure;
     return { written };
   })();
 
   try {
     const out = await flushing;
     return out;
+  } catch (err) {
+    // What was not written is still only in memory. Nothing else may change for
+    // hours, so it is tried again without waiting for the next edit.
+    persist(RETRY_MS);
+    throw err;
   } finally {
     flushing = null;
     if (pending) {
@@ -190,14 +205,25 @@ export async function flush() {
   }
 }
 
-export function persist() {
+export function persist(delayMs = 200) {
   clearTimeout(flushTimer);
   flushTimer = setTimeout(() => {
     flush().catch((err) => console.error('[db] flush failed:', err.message));
-  }, 200);
+  }, delayMs);
+  // A retry alone is no reason to keep a command-line run from ending.
+  if (delayMs > 200) flushTimer.unref();
 }
 
+/**
+ * Writes everything changed up to now, and answers when it is stored.
+ *
+ * A write already running took its rows before this call: joining it would
+ * report success for changes it never saw — at shutdown, the last ones made. So
+ * it is waited for, and then whatever it missed is written.
+ */
 export async function flushNow() {
+  clearTimeout(flushTimer);
+  if (flushing) await flushing.catch(() => null);
   clearTimeout(flushTimer);
   return flush();
 }

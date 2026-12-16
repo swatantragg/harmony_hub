@@ -103,6 +103,8 @@ export interface Asset {
   perceptual?: { frames: string[]; sampledFrames: number; computedAt: string } | null;
   songId: string | null;
   songTitle: string | null;
+  /** The details its folder gave it. One that still has that value follows the folder. */
+  fromFolder?: Partial<Record<'type' | 'contentStage' | 'shootDate' | 'language' | 'songId', string>>;
   folderId: string | null;
   folderName: string | null;
   folderTags: string[];
@@ -353,6 +355,17 @@ export interface TagSuggestion {
   reason: 'near-identical' | 'similar' | 'contains';
   confidence: number;
 }
+/** What a file put in a folder starts from: the folder's own, or sent down to it from above. */
+export interface FolderGives {
+  type: string | null;
+  contentStage: string | null;
+  shootDate: string | null;
+  language: string | null;
+  songId: string | null;
+  songTitle: string | null;
+  tags: string[];
+}
+
 export interface Folder {
   _id: string;
   name: string;
@@ -365,7 +378,14 @@ export interface Folder {
   parentId: string | null;
   parentName: string | null;
   subfolderCount: number;
+  // What its files start from; each can be changed on one file afterwards.
+  type?: string | null;
+  contentStage?: string | null;
+  shootDate?: string | null;
+  language?: string | null;
   songId: string | null;
+  /** Whether files in its subfolders get those, and its tags, too. */
+  detailsReach?: 'files' | 'tree';
   artistId: string | null;
   songTitle: string | null;
   artistName: string | null;

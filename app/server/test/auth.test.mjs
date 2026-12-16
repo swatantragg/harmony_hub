@@ -185,6 +185,9 @@ describe('sessions', () => {
     const rotated = await c.send('/api/auth/refresh', { method: 'POST' });
     assert.equal(rotated.status, 200, 'the first rotation works');
     assert.notEqual(c.jar.get('gcloud.rt'), spent, 'the cookie was replaced');
+    // And the replacement used: from here the old one can only be a copy. (Before
+    // that it may be a reload that lost the answer: see v640-fixes-auth.test.mjs.)
+    assert.equal((await c.send('/api/auth/refresh', { method: 'POST' })).status, 200);
 
     const replay = await c.send('/api/auth/refresh', {
       method: 'POST',

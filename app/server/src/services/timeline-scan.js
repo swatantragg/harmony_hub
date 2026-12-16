@@ -199,7 +199,18 @@ export function scanPending({ budget = 20, read } = {}) {
     let needLinks = 0;
     for (const { asset } of waiting.slice(0, budget)) {
       const wasLinked = hasSources(asset);
-      await scanAsset(asset, { rows, ...(read ? { read } : {}) });
+      const before = asset.timeline ?? null;
+      try {
+        await scanAsset(asset, { rows, ...(read ? { read } : {}) });
+      } catch (err) {
+        // One file that cannot be dealt with must not keep the ones after it
+        // unread, at every sync: it is put aside and tried again later.
+        console.error(`[timelines] could not read ${asset.assetId}:`, err?.message ?? err);
+        asset.timeline = {
+          ...(before ?? {}), scanFailedAt: new Date().toISOString(), failedSignature: signatureOf(asset),
+          scanError: String(err?.message ?? err).slice(0, 300),
+        };
+      }
       scanned += 1;
       if (isParsed(asset) && !wasLinked && !hasSources(asset)) needLinks += 1;
     }
